@@ -58,6 +58,8 @@ def main():
     ap.add_argument("sweep_dir")
     ap.add_argument("--head-km", type=float, required=True)
     ap.add_argument("--last-d-km", type=float, help="only the points with d >= this (the page's last solved point)")
+    ap.add_argument("--extra", nargs="*", default=[], help="more solved states (files or globs, e.g. earlier checks' newton/points/state_*.npz) "
+                    "that enter the extrapolation only (their heads must be nearer than --head-km); the start state stays the sweep's newest point")
     ap.add_argument("--order", type=int, default=2)
     ap.add_argument("--margin-km", type=float, default=2.0)
     ap.add_argument("--zs-min", type=int, default=4)
@@ -85,14 +87,23 @@ def main():
     if len(by_d) < 4:
         sys.exit(f"{a.sweep_dir}: {len(by_d)} sweep point(s) found (need 4 or more)")
     items = [by_d[k] for k in sorted(by_d, reverse=True)]
-    pts = E.profiles([p for _, p in items])
     last_d, last_path = items[-1]
-    print(f"extrap-newton: {len(items)} points, d = {items[0][0]:g} .. {last_d:g} km; newest {last_path}", flush=True)
-    xgl = pts[-1][0] + pts[-1][1]
+    ex_items = []
+    for pat in a.extra:
+        for p in sorted(glob.glob(pat)):
+            with np.load(p) as z:
+                if "meta::sweep_d" in z.files:
+                    ex_items.append((float(z["meta::sweep_d"]) / 1e3, p))
+    pts = E.profiles([p for _, p in sorted(items + ex_items, key=lambda t: -t[0])])
+    print(f"extrap-newton: {len(items)} points, d = {items[0][0]:g} .. {last_d:g} km; newest {last_path}"
+          + (f"; plus {len(ex_items)} extra state(s), d = {min(d for d, _ in ex_items):g} .. {max(d for d, _ in ex_items):g} km" if ex_items else ""), flush=True)
+    isw = min(range(len(pts)), key=lambda i: abs(pts[i][0] - last_d))          # the sweep's newest point among the profiles: the grids and the grounding line are its
+    xgl = pts[isw][0] + pts[isw][1]
     d_new = xgl - a.head_km
-    if d_new >= last_d - 0.05 or d_new <= 0:
-        sys.exit(f"head {a.head_km:g} km: d = {d_new:g} km is not beyond the newest point (d = {last_d:g} km) / not positive")
-    x_z, x_t = np.sort(pts[-1][2][0]), np.sort(pts[-1][3][0])
+    d_near = pts[-1][0]                                                         # the nearest head of all the inputs
+    if d_new >= d_near - 0.05 or d_new <= 0:
+        sys.exit(f"head {a.head_km:g} km: d = {d_new:g} km is not beyond the newest input (d = {d_near:g} km) / not positive")
+    x_z, x_t = np.sort(pts[isw][2][0]), np.sort(pts[isw][3][0])
     pred = E.predict(pts[::-1], x_z, x_t, d_new, a.head_km, [a.order], a.margin_km, a.zs_min)
     zs_p, tb_p = pred["Zs"][f"o{a.order}"], pred["Tb"][f"o{a.order}"]
     print(f"extrap-newton: head {a.head_km:g} km, d = {d_new:g} km (grounding line {xgl:.2f} km): surface extrapolated from the data "

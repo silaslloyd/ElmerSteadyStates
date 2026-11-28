@@ -10,6 +10,7 @@
 # One job per head. Does not touch the running sweep (own output folder; the segment config of the newest point, its mesh).
 #   SWEEP=sweep_gl549s100q HEAD=350 LAST_D=248.9 sbatch jobs/gl_extrap_newton.cmd
 #   SWEEP=sweep_gl549s100q HEAD=400 LAST_D=248.9 sbatch jobs/gl_extrap_newton.cmd
+# EXTRA (optional): more solved states for the extrapolation only (files, space separated: e.g. earlier checks' newton/points/state_*.npz with nearer heads).
 # SWEEP (the sweep's folder under work/gl_ssa_gl<GL>), HEAD (km: the temperate head to extrapolate to, beyond the newest point's head; d = x_gl - HEAD), LAST_D (km, optional:
 # only the points with d >= it, e.g. the newest point of the page you looked at), GL (default 549), NEWTON_TOL (default 5e-5, the sweep's),
 # FINE (m, default 100: the new mesh's band at the head, over HEAD +- PAD km, PAD default 10; FINE=0: the newest point's mesh), ORDER (default 2), OUT (default work/gl_ssa_gl<GL>/extrap_<SWEEP>_h<HEAD>). PREPARE_ONLY=1: only the start state and the bed table (no Elmer).
@@ -32,6 +33,6 @@ W=work/gl_ssa_gl$GL
 [ -n "$SWEEP" ] && [ -n "$HEAD" ] || { echo "set SWEEP (e.g. sweep_gl549s100q) and HEAD (km)"; exit 1; }
 [ -d "$W/$SWEEP" ] || { echo "no $W/$SWEEP"; exit 1; }
 echo "$(date +%T) extrapolated Newton check: $W/$SWEEP, head $HEAD km${LAST_D:+, points with d >= $LAST_D km}; newton tol $ESS_NEWTON_TOL; 128 tasks"
-python3 -u jobs/gl_extrap_newton.py $W/$SWEEP --head-km $HEAD --order ${ORDER:-2} --fine ${FINE:-100} --pad-km ${PAD:-10} ${LAST_D:+--last-d-km $LAST_D} ${OUT:+--out-dir $OUT} \
+python3 -u jobs/gl_extrap_newton.py $W/$SWEEP --head-km $HEAD --order ${ORDER:-2} --fine ${FINE:-100} --pad-km ${PAD:-10} ${LAST_D:+--last-d-km $LAST_D} ${EXTRA:+--extra $EXTRA} ${OUT:+--out-dir $OUT} \
     $( [ "$PREPARE_ONLY" = 1 ] && echo --prepare-only )
 echo "$(date +%T) done"
