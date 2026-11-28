@@ -5,6 +5,7 @@
 #   SWEEP=r ORDERS="1 2" bash plots/extrapolation_check.sh
 #   NEXT=6 STEP=25 bash plots/extrapolation_check.sh   # only 6 profiles, 25 km apart (default: every 12.5 km down to the grounding line)
 #   HEAD=350 bash plots/extrapolation_check.sh   # a single extrapolation: the head at 350 km
+#   EXTRA="work/gl_ssa_gl549/extrap_sweep_gl549s100q_h350/newton/points/state_01989.npz" HEAD=500 bash plots/extrapolation_check.sh   # more solved states (e.g. an extrapolation check's)
 #   RETRO=1 bash plots/extrapolation_check.sh   # instead: each solved point predicted from the ones before it
 #   REMOTE=0 bash plots/extrapolation_check.sh     # only fetch and open
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
@@ -18,6 +19,7 @@ if [ $SWEEP = base ]; then
 else
     S="$W/sweep_gl549s100$SWEEP/seg_*/points/state_*.npz"
 fi
+S="$S $EXTRA"
 if [ "${REMOTE:-1}" = 1 ]; then
     $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 plots/extrapolation_check.py $S --orders $ORDERS --margin ${MARGIN:-2} --zs-min ${ZSMIN:-4} ${HEAD:+--head $HEAD} ${NEXT:+--next $NEXT} --step ${STEP:-12.5} ${RETRO:+--retro} --out $OUT'" || exit 1
 fi
