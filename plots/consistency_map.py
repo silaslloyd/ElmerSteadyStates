@@ -48,6 +48,7 @@ def main():
             cur.append(t)
     cls = {"green": ([], [], [], "consistent"), "orange": ([], [], [], "hydrologically forbidden"), "red": ([], [], [], "thermally forbidden")}
     counts = {k: 0 for k in cls}
+    xgl = 0.0                                    # the grounding line: the head can be anywhere from the divide (0) to it
     for g in groups:
         m = re.match(r"Tsurf_([0-9.]+)_K", g[0])
         if not m:
@@ -57,6 +58,7 @@ def main():
             if str(r.get("converged", "1")).strip() in ("0", "False", ""):
                 continue
             xh, d = num(r.get("x_head_km")), num(r.get("d_km"))
+            xgl = max(xgl, num(r.get("x_gl_km"), 0.0) or 0.0)
             if xh is None:
                 continue
             cold = int(num(r.get("n_cold_above_Tm"), 0) or 0)
@@ -73,6 +75,7 @@ def main():
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
+    fig.update_xaxes(range=[-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0)])      # the full range: divide (x = 0) to the grounding line
     fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title="temperate head position x (km)",
                       yaxis_title="surface temperature Tsurf (K)", height=700, legend=dict(title="point"), plot_bgcolor="#eef1f8")
     fig.write_html(out, include_plotlyjs="cdn")
