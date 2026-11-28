@@ -112,7 +112,7 @@ def main():
         tl = sorted(last)
         print("last consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {last[t]:.2f} km" for t in tl))
         fig.add_trace(go.Scatter(x=[last[t] for t in tl], y=tl, mode="lines+markers", name="last consistent point of each Tsurf",
-                                 line=dict(color="darkgreen", width=2.5, dash="dash"), marker=dict(color="darkgreen", size=6, symbol="diamond"),
+                                 line=dict(color="darkgreen", width=2.5), marker=dict(color="darkgreen", size=6, symbol="diamond"),
                                  hovertext=[f"Tsurf {t:.2f} K: last consistent head at x = {last[t]:.2f} km" for t in tl], hoverinfo="text"))
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
