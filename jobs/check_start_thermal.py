@@ -19,13 +19,16 @@ if "--d-km" in sys.argv:
     dkm = float(sys.argv[sys.argv.index("--d-km") + 1])
     args = [a for a in args if a != str(dkm) and a != sys.argv[sys.argv.index("--d-km") + 1]]
 folder = args[0]
+TOL = 1e-6                                           # K: within it of melting counts as AT melting (rounding), above it as above
+d_start = None
 for name in ("start.npz", "heat.npz"):
     path = os.path.join(folder, name)
     if not os.path.exists(path):
         print(f"{name}: not there")
         continue
     s = load_state(path)
-    d = dkm * 1e3 if dkm is not None else float(s.meta["sweep_d"]) if "sweep_d" in s.meta else None
+    d = dkm * 1e3 if dkm is not None else float(s.meta["sweep_d"]) if "sweep_d" in s.meta else d_start     # heat.npz: the d of start.npz
+    d_start = d if d_start is None else d_start
     if d is None:
         print(f"{name}: no sweep_d in the file, give --d-km")
         continue
@@ -34,9 +37,12 @@ for name in ("start.npz", "heat.npz"):
     _, xpos, grounded = _bed(s.frozen, s.diag)
     cold = grounded & (ct < 0)
     ex = np.where(cold, Tb - T0, -np.inf)
-    hot = ex > 0.0
-    print(f"{name}: patch d = {d / 1e3:.2f} km (head x = {(xg - d) / 1e3:.2f} km); cold bed nodes {int(cold.sum())}, "
-          f"{int(hot.sum())} above melting; largest bed temperature {Tb[cold].max() - T0:+.4f} K relative to melting")
+    hot = ex > TOL
+    at = (np.abs(ex) <= TOL) & cold
+    print(f"{name}: patch d = {d / 1e3:.2f} km (head x = {(xg - d) / 1e3:.2f} km); cold bed nodes {int(cold.sum())}: "
+          f"{int(hot.sum())} above melting (> {TOL:g} K), {int(at.sum())} at melting; largest bed temperature {Tb[cold].max() - T0:+.4f} K relative to melting")
+    if at.any():
+        print(f"    at-melting nodes span x = {xpos[at].min() / 1e3:.1f} .. {xpos[at].max() / 1e3:.1f} km")
     if hot.any():
         i = np.argsort(-ex)[:5]
         for j in i:
