@@ -18,10 +18,11 @@ for f in slurms/gl_sweep_*.out slurms/gl_bisect_*.out slurms/gl_extrap_newton_*.
     J=$(basename "$f" .out | grep -o '[0-9]*$')
     # the log lines carry a time of day only: today's part of the log starts after its last midnight rollover (a time smaller than the line before)
     # a line without a time of its own (e.g. "extrap-newton: RESULT ...") takes the time of the last line before it that has one
-    awk -v s="$S" -v j="$J" '
+    awk -v s="$S" -v j="$J" -v now="$NOW" '
         /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/ { if (prev != "" && $1 < prev) start = n + 1; prev = $1 }
         { L[++n] = $0 }
-        END { for (i = (start ? start : 1); i <= n; i++) {
+        END { if (prev > now) exit          # the last timed line is later than the clock: nothing was logged since midnight, the whole log is yesterday
+              for (i = (start ? start : 1); i <= n; i++) {
                 timed = (L[i] ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/)
                 if (timed) { split(L[i], a, " "); lt = a[1] }
                 if (lt != "" && lt >= s && L[i] ~ /sweep: (bisect )?d = [0-9.]+ km: (converged|FAILED)|RESULT|did not converge|boundary of the consistent|bisection: Newton failed/) {
