@@ -1,0 +1,29 @@
+#!/bin/bash
+# On the Mac: ONE plotly scatter page, Tsurf on y, the temperate head position x (km) on x, every converged sweep / bisection point
+# coloured green (consistent), red (thermally forbidden), orange (hydrologically forbidden). Built on tethys over ssh (plots/consistency_map.py),
+# fetched and opened.
+#   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/consistency_map.sh
+#   ONLY="q r" bash plots/consistency_map.sh     # only these sweeps (base p m q n r t)
+#   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open
+D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
+W=work/gl_ssa_gl549
+SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
+ONLY=${ONLY:-"base p m q n r t"}
+if [ "${REMOTE:-1}" = 1 ]; then
+    S=""
+    for k in $ONLY; do
+        [ -n "$S" ] && S="$S --"
+        case $k in
+            base) S="$S Tsurf_268.15_K $W/sweep_gl549s100/seg_s*/sweep.csv $W/sweep_gl549s100_25/seg_u*/sweep.csv $W/sweep_gl549s100/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100_25/seg_*/bisect_*/bisect.csv";;
+            p) S="$S Tsurf_269.15_K $W/sweep_gl549s100p/seg_*/sweep.csv $W/sweep_gl549s100p/seg_*/bisect_*/bisect.csv";;
+            m) S="$S Tsurf_267.15_K $W/sweep_gl549s100m/seg_*/sweep.csv $W/sweep_gl549s100m/seg_*/bisect_*/bisect.csv";;
+            q) S="$S Tsurf_270.15_K $W/sweep_gl549s100q/seg_*/sweep.csv $W/sweep_gl549s100q/seg_*/bisect_*/bisect.csv";;
+            n) S="$S Tsurf_266.15_K $W/sweep_gl549s100n/seg_*/sweep.csv $W/sweep_gl549s100n/seg_*/bisect_*/bisect.csv";;
+            r) S="$S Tsurf_271.15_K $W/sweep_gl549s100r/seg_*/sweep.csv $W/sweep_gl549s100r/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100r_c/seg_*/sweep.csv $W/sweep_gl549s100r_c/seg_*/bisect_*/bisect.csv";;
+            t) S="$S Tsurf_272.15_K $W/sweep_gl549s100t/seg_*/sweep.csv $W/sweep_gl549s100t/seg_*/bisect_*/bisect.csv";;
+        esac
+    done
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 plots/consistency_map.py $S --out $W/consistency_map.html'" || exit 1
+fi
+rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/consistency_map.html" ~/Downloads/ || exit 1
+open ~/Downloads/consistency_map.html
