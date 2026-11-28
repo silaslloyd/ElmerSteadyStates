@@ -1,9 +1,17 @@
 #!/bin/bash
 # The sweep points that CONVERGED since a time today (HH:MM:SS), from the slurm logs of the sweeps, bisections and extrapolation checks.
 # Only today's lines (the logs have no dates: each log is read from its last midnight rollover). One line each: time, job, iterations, grounding line, head x (km), checks, CONSISTENT / inconsistent. Also the jobs that have ended.
-#   cd <the repo> && bash jobs/new_points.sh 14:26:53
+#   cd <the repo> && bash jobs/new_points.sh          # the points since the last run
+#   bash jobs/new_points.sh 14:26:53                   # since a given time instead
 cd "$(dirname "$0")/.." || exit 1
-S=${1:?give the time of the last check, e.g. 14:26:53}
+# SINCE: the time of the last run of this script (kept in ~/.new_points_last); today's 00:00:00 the first time / on a new day. An argument
+# (HH:MM:SS) overrides it. The time of THIS run is stored when it ends.
+STAMP=$HOME/.new_points_last
+NOW=$(date +%T)
+if [ -n "$1" ]; then S=$1
+elif [ -f "$STAMP" ] && [ "$(cut -d' ' -f1 "$STAMP")" = "$(date +%F)" ]; then S=$(cut -d' ' -f2 "$STAMP")
+else S=00:00:00; fi
+echo "-- since $S (now $NOW)"
 for f in slurms/gl_sweep_*.out slurms/gl_bisect_*.out slurms/gl_extrap_newton_*.out; do
     [ -f "$f" ] || continue
     [ -n "$(find "$f" -newermt "$(date +%F) 00:00" 2>/dev/null)" ] || continue      # only logs written today
@@ -22,3 +30,4 @@ squeue -u "$USER" -h -o "%i" | sort > /tmp/q_now.$$
 ls slurms/gl_sweep_*.out slurms/gl_bisect_*.out slurms/gl_extrap_newton_*.out 2>/dev/null | grep -o '[0-9]*\.out' | sed 's/\.out//' | sort > /tmp/q_all.$$
 find slurms -name 'gl_*.out' -newermt "$(date +%F) $S" 2>/dev/null | grep -o '[0-9]*\.out' | sed 's/\.out//' | sort | comm -23 - /tmp/q_now.$$
 rm -f /tmp/q_now.$$ /tmp/q_all.$$
+echo "$(date +%F) $NOW" > "$STAMP"
