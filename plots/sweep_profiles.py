@@ -8,7 +8,9 @@ One sweep per group of states, groups separated by --; the first state of a grou
 grounded bed when it has no meta::sweep_d. Tsurf is the state's p. Groups without a readable state are left out.
 Needs numpy and plotly.
 """
+import csv
 import os
+import re
 import sys
 
 import numpy as np
@@ -80,6 +82,41 @@ def one(path):
     return d, xgl, surf, (np.array(bx), np.array(bt)), hyd
 
 
+_CSV = {}
+
+
+def _rows(f):
+    if f not in _CSV:
+        try:
+            with open(f) as fh:
+                _CSV[f] = list(csv.DictReader(fh))
+        except OSError:
+            _CSV[f] = []
+    return _CSV[f]
+
+
+def consistency(path):
+    """True / False: the consistency flag of a point, from the csv of its folder (sweep.csv or bisect.csv, the row of its d; check.csv for a
+    fully temperate state); None: not recorded"""
+    folder, base = os.path.dirname(path), os.path.basename(path)
+    flag = lambda r: {"1": True, "0": False}.get(str(r.get("consistent", "")).strip())
+    if base == "steady_temperate.npz":
+        rows = _rows(os.path.join(folder, "check.csv"))
+        return flag(rows[0]) if rows else None
+    m = re.match(r"state_(\d+)\.npz$", base)
+    if not m:
+        return None
+    top = os.path.dirname(folder)
+    for name in ("sweep.csv", "bisect.csv"):
+        for r in _rows(os.path.join(top, name)):
+            try:
+                if round(float(r["d_km"]) * 10) == int(m.group(1)) and str(r.get("converged", "1")).strip() == "1":
+                    return flag(r)
+            except (KeyError, ValueError):
+                continue
+    return None
+
+
 def load_group(paths):
     pts = []
     for p in paths:
@@ -94,7 +131,7 @@ def load_group(paths):
     xgl = next((q[2] for q in pts if q[2] is not None), None)
     known = [q[1] for q in pts if q[1] is not None]
     top = xgl if xgl is not None else (max(known) + 25 if known else 0.0)   # the whole grounded bed
-    pts = [(p, d if d is not None else top, s, b, h) for p, d, xg, s, b, h in pts]
+    pts = [(p, d if d is not None else top, s, b, h, consistency(p)) for p, d, xg, s, b, h in pts]
     pts.sort(key=lambda q: -q[1])
     nh = sum(q[4] is None for q in pts)
     if nh:
@@ -129,8 +166,13 @@ def main():
         ds = [q[1] for q in pts]
         lo, hi = min(ds), max(ds)
         seen = set()
-        for p, d, s, b, h in pts:
-            c = sample_colorscale("Viridis", [0.0 if hi == lo else (d - lo) / (hi - lo)])[0]
+        for p, d, s, b, h, cons in pts:
+            fr = 0.0 if hi == lo else (d - lo) / (hi - lo)
+            if cons is False:                                   # an inconsistent state: shades of grey (dark to light with d), not coloured
+                g = int(round(70 + 130 * fr))
+                c = f"rgb({g},{g},{g})"
+            else:
+                c = sample_colorscale("Viridis", [fr])[0]
             lab = f"d = {d:.1f} km"
             first = lab not in seen                  # two states at the same d (overlapping segments, a bisection point): one legend entry, both toggle together
             seen.add(lab)
