@@ -48,6 +48,7 @@ def main():
             cur.append(t)
     cls = {"green": ([], [], [], "consistent"), "orange": ([], [], [], "hydrologically forbidden"), "red": ([], [], [], "thermally forbidden")}
     counts = {k: 0 for k in cls}
+    allp = []                                    # (x head km, Tsurf, class) of every point
     xgl = 0.0                                    # the grounding line: the head can be anywhere from the divide (0) to it
     for g in groups:
         m = re.match(r"Tsurf_([0-9.]+)_K", g[0])
@@ -74,7 +75,39 @@ def main():
                       f"cold nodes above melting: {cold}; hydrology: {r.get('hydro_status', 'n/a')}"
                       + (f"<br>{'bisection' if f.endswith('bisect.csv') else 'sweep'}" ))
             counts[k] += 1
+            allp.append((xh, ts, k))
     fig = go.Figure()
+    # phase-space shading: every cell of the (x, Tsurf) plane takes the class of its nearest data point (distances in units of
+    # LX km and LT K); cells farther than REACH from every point (beyond how far a sweep has got) stay blank
+    LX, LT, REACH = 25.0, 1.0, 1.2
+    if allp:
+        try:
+            import numpy as np
+            from scipy.spatial import cKDTree
+            P = np.array([(x / LX, t / LT) for x, t, _ in allp])
+            code = np.array([{"green": 0, "orange": 1, "red": 2}[k] for _, _, k in allp], float)
+            gx = np.linspace(-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0), 400)
+            gt = np.linspace(min(t for _, t, _ in allp) - 0.6, max(t for _, t, _ in allp) + 0.6, 160)
+            XX, TT = np.meshgrid(gx, gt)
+            dist, idx = cKDTree(P).query(np.c_[XX.ravel() / LX, TT.ravel() / LT])
+            Z = np.where(dist < REACH, code[idx], np.nan).reshape(XX.shape)
+            col = [[0, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(255,150,0,0.28)"],
+                   [2 / 3, "rgba(255,150,0,0.28)"], [2 / 3, "rgba(220,30,30,0.28)"], [1, "rgba(220,30,30,0.28)"]]
+            fig.add_trace(go.Heatmap(x=gx, y=gt, z=Z, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
+                                     xgap=0, ygap=0, name="shading"))
+        except Exception as e:                     # noqa: BLE001
+            print(f"no shading: {e}")
+    # the first consistent point (smallest head x) of each Tsurf row, joined
+    first = {}
+    for x, t, k in allp:
+        if k == "green" and (t not in first or x < first[t]):
+            first[t] = x
+    if first:
+        ts_ = sorted(first)
+        print("first consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {first[t]:.2f} km" for t in ts_))
+        fig.add_trace(go.Scatter(x=[first[t] for t in ts_], y=ts_, mode="lines+markers", name="first consistent point of each Tsurf",
+                                 line=dict(color="darkgreen", width=2.5), marker=dict(color="darkgreen", size=6),
+                                 hovertext=[f"Tsurf {t:.2f} K: first consistent head at x = {first[t]:.2f} km" for t in ts_], hoverinfo="text"))
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
