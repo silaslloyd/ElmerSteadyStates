@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.." || exit 1
 S=${1:?give the time of the last check, e.g. 14:26:53}
 for f in slurms/gl_sweep_*.out slurms/gl_bisect_*.out slurms/gl_extrap_newton_*.out; do
     [ -f "$f" ] || continue
+    [ -n "$(find "$f" -newermt "$(date +%F) 00:00" 2>/dev/null)" ] || continue      # only logs written today
     J=$(basename "$f" .out | grep -o '[0-9]*$')
     # the log lines carry a time of day only: today's part of the log starts after its last midnight rollover (a time smaller than the line before)
     awk -v s="$S" -v j="$J" '
