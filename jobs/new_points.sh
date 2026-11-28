@@ -22,8 +22,9 @@ for f in slurms/gl_sweep_*.out slurms/gl_bisect_*.out slurms/gl_extrap_newton_*.
         { L[++n] = $0 }
         END { for (i = (start ? start : 1); i <= n; i++) {
                 split(L[i], a, " ")
-                if (a[1] >= s && L[i] ~ /sweep: d = .*: converged|RESULT|did not converge/) {
-                    l = L[i]; sub(/sweep: d = [0-9.]+ km: /, "", l); print a[1], j ":", substr(l, 10, 230) } } }' "$f"
+                if (a[1] >= s && L[i] ~ /sweep: (bisect )?d = [0-9.]+ km: (converged|FAILED)|RESULT|did not converge|boundary of the consistent|bisection: Newton failed/) {
+                    l = L[i]; t = (L[i] ~ /sweep: bisect d = /) ? "bisect " : ""
+                    sub(/sweep: (bisect )?d = [0-9.]+ km: /, t, l); print a[1], j ":", substr(l, 10, 230) } } }' "$f"
 done | sort
 echo "-- ended since the last check (jobs no longer in the queue):"
 squeue -u "$USER" -h -o "%i" | sort > /tmp/q_now.$$
