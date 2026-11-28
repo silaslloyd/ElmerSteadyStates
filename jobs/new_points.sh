@@ -17,14 +17,16 @@ for f in slurms/gl_sweep_*.out slurms/gl_bisect_*.out slurms/gl_extrap_newton_*.
     [ -n "$(find "$f" -newermt "$(date +%F) 00:00" 2>/dev/null)" ] || continue      # only logs written today
     J=$(basename "$f" .out | grep -o '[0-9]*$')
     # the log lines carry a time of day only: today's part of the log starts after its last midnight rollover (a time smaller than the line before)
+    # a line without a time of its own (e.g. "extrap-newton: RESULT ...") takes the time of the last line before it that has one
     awk -v s="$S" -v j="$J" '
         /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/ { if (prev != "" && $1 < prev) start = n + 1; prev = $1 }
         { L[++n] = $0 }
         END { for (i = (start ? start : 1); i <= n; i++) {
-                split(L[i], a, " ")
-                if (a[1] >= s && L[i] ~ /sweep: (bisect )?d = [0-9.]+ km: (converged|FAILED)|RESULT|did not converge|boundary of the consistent|bisection: Newton failed/) {
+                timed = (L[i] ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/)
+                if (timed) { split(L[i], a, " "); lt = a[1] }
+                if (lt != "" && lt >= s && L[i] ~ /sweep: (bisect )?d = [0-9.]+ km: (converged|FAILED)|RESULT|did not converge|boundary of the consistent|bisection: Newton failed/) {
                     l = L[i]; t = (L[i] ~ /sweep: bisect d = /) ? "bisect " : ""
-                    sub(/sweep: (bisect )?d = [0-9.]+ km: /, t, l); print a[1], j ":", substr(l, 10, 230) } } }' "$f"
+                    sub(/sweep: (bisect )?d = [0-9.]+ km: /, t, l); print lt, j ":", (timed ? substr(l, 10, 230) : substr(l, 1, 230)) } } }' "$f"
 done | sort
 echo "-- ended since the last check (jobs no longer in the queue):"
 squeue -u "$USER" -h -o "%i" | sort > /tmp/q_now.$$
