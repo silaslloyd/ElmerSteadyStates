@@ -72,6 +72,9 @@ def _common(prev):
     return lambda x: np.interp(x, px, pv)
 
 
+ENV_TOL = 0.01          # K: the bed temperature change between the last two solved profiles below which a point is on the envelope
+
+
 def predict(prev, x_z, x_t, d, head, orders, margin, zs_min=4):
     """prev: the solved points, the latest (nearest in d) first. Returns {'Zs': {...}, 'Tb': {...}} with x and the
     prediction per order (o<order>), 'previous' (the latest point) and 'x_a' (the last x extrapolated from data).
@@ -110,13 +113,18 @@ def predict(prev, x_z, x_t, d, head, orders, margin, zs_min=4):
                         nb = c0 & (x >= x0 - 50.0)
                         sl = np.polyfit(x[nb], V[0][nb], 1)[0] if nb.sum() > 2 else 0.0
                         k = max(sl, 0.0) / max(Tm - T0, 1e-9)
-                        seg = (x > xa) & (x <= x0)             # between the last x with data and the latest head: the latest profile's values
+                        # where the last two solved profiles no longer differ (< ENV_TOL K) they lie on the envelope: nothing to extrapolate there
+                        # (the per-x extrapolation of differences that small is noise); xe: the last x that is still extrapolated
+                        x1 = (hs[1] if len(hs) > 1 else hs[0]) - margin
+                        bad = (x < x1 - 20.0) & (np.abs(V[0] - V[1]) >= ENV_TOL) if len(V) > 1 else np.zeros(len(x), bool)
+                        xe = min(float(xa), float(x[bad].max()) if bad.any() else float(x.min()))
+                        seg = (x > xe) & (x <= x0)             # from there to the latest head: the latest profile's values
                         out[seg & (x < head)] = V[0][seg & (x < head)]
                         far = (x > x0) & (x < head)            # beyond it: the same envelope curve for every head
                         out[far] = Tm - (Tm - T0) * np.exp(-k * (x[far] - x0))
-                        dlt = float(np.interp(xa, x, V[0])) - float(out[ia])      # the join at x_a without a step: the offset dies out upstream
-                        w = np.clip((x - (xa - 30.0)) / 30.0, 0.0, 1.0)
-                        out[x <= xa] += dlt * (w * w * (3.0 - 2.0 * w))[x <= xa]
+                        w = np.clip((x - (xe - 30.0)) / 30.0, 0.0, 1.0)             # the extrapolated change dies out smoothly into it
+                        w = w * w * (3.0 - 2.0 * w)
+                        out = np.where(x <= xe, out * (1.0 - w) + V[0] * w, out)
                         out = np.minimum(out, Tm)
                 res[name]["x_a"] = float(xa)
             out[x >= head] = V[0][x >= head]                   # the new patch: unchanged
@@ -237,6 +245,8 @@ def main():
             orders.append(int(a[j]))
             j += 1
         del a[i:j]
+    global ENV_TOL
+    ENV_TOL = opt("--env-tol", ENV_TOL, float)
     margin = opt("--margin", 2.0, float)
     zs_min = opt("--zs-min", 4, int)
     heads = []                                         # --head KM (repeatable): extrapolate only to these heads
