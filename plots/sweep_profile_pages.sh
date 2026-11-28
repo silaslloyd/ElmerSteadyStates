@@ -18,6 +18,7 @@ if [ "${REMOTE:-1}" = 1 ]; then
         else S="$S $W/branch_gl549s100$k/steady_temperate.npz $W/sweep_gl549s100$k/seg_*/points/state_*.npz $W/sweep_gl549s100$k/seg_*/bisect_*/points/state_*.npz $W/extrap_sweep_gl549s100${k}*_h*/newton/points/state_*.npz $W/sweep_gl549s100${k}_x/seg_*/points/state_*.npz $W/sweep_gl549s100${k}_x/seg_*/bisect_*/points/state_*.npz"
             [ $k = r ] && S="$S $W/sweep_gl549s100r_c/seg_*/points/state_*.npz $W/sweep_gl549s100r_c/seg_*/bisect_*/points/state_*.npz $W/sweep_gl549s100r_cx/seg_*/points/state_*.npz $W/sweep_gl549s100r_cx/seg_*/bisect_*/points/state_*.npz"
             [ $k = t ] && S="$S $W/sweep_gl549s100tx/seg_*/points/state_*.npz $W/sweep_gl549s100tx/seg_*/bisect_*/points/state_*.npz"
+            [ $k = p ] && S="$S $W/sweep_gl549s100p_c*/seg_*/points/state_*.npz $W/sweep_gl549s100p_c*/seg_*/bisect_*/points/state_*.npz"
             [ $k = q ] && S="$S $W/sweep_gl549s100q480/seg_*/points/state_*.npz $W/sweep_gl549s100q480/seg_*/bisect_*/points/state_*.npz $W/sweep_gl549s100q482/seg_*/points/state_*.npz"; fi
     done
     $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 plots/sweep_profiles.py $S --out $W/sweep_profiles.html'" || exit 1
