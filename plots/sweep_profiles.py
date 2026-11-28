@@ -166,13 +166,16 @@ def main():
         ds = [q[1] for q in pts]
         lo, hi = min(ds), max(ds)
         seen = set()
+        dc = [q[1] for q in pts if q[5] is not False]            # the colour scale runs over the CONSISTENT states: the first one is its start
+        di = [q[1] for q in pts if q[5] is False]
+        lc, hc = (min(dc), max(dc)) if dc else (lo, hi)
+        li, hi_ = (min(di), max(di)) if di else (lo, hi)
         for p, d, s, b, h, cons in pts:
-            fr = 0.0 if hi == lo else (d - lo) / (hi - lo)
             if cons is False:                                   # an inconsistent state: shades of grey (dark to light with d), not coloured
-                g = int(round(70 + 130 * fr))
+                g = int(round(70 + 130 * (0.0 if hi_ == li else (d - li) / (hi_ - li))))
                 c = f"rgb({g},{g},{g})"
             else:
-                c = sample_colorscale("Viridis", [fr])[0]
+                c = sample_colorscale("Viridis", [0.0 if hc == lc else (d - lc) / (hc - lc)])[0]
             lab = f"d = {d:.1f} km"
             first = lab not in seen                  # two states at the same d (overlapping segments, a bisection point): one legend entry, both toggle together
             seen.add(lab)
