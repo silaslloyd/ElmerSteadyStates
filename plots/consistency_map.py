@@ -57,6 +57,9 @@ def main():
         for f, r in rows_of(g[1:]):
             if str(r.get("converged", "1")).strip() in ("0", "False", ""):
                 continue
+            if str(r.get("hydro_status", "")).strip() == "no-diag":
+                print(f"skip {f}: no hydrology diagnostics in the state")
+                continue
             xh, d = num(r.get("x_head_km")), num(r.get("d_km"))
             xgl = max(xgl, num(r.get("x_gl_km"), 0.0) or 0.0)
             if xh is None:
