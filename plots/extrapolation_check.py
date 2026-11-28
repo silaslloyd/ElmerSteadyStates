@@ -78,7 +78,8 @@ def predict(prev, x_z, x_t, d, head, orders, margin, zs_min=4):
     At fixed x: every x upstream of the new head with enough earlier cold values (surface: --zs-min, default four; bed temperature: two) is extrapolated in d (linear
     through the two nearest, the saturating exponential where a third point shows the rise levelling off); between the
     last such x and the new head: the surface a STRAIGHT LINE to the latest point's value at the head, the bed temperature
-    its envelope continued to the head (then the temperate value: the mask); the new patch unchanged."""
+    ONE envelope curve (the latest profile's cold side continued, saturating to melting, the same for every head) up to the head (then the
+    temperate value: the mask); the new patch unchanged."""
     ds, hs = [q[0] for q in prev], [q[1] for q in prev]
     res = {"Zs": dict(x=x_z), "Tb": dict(x=x_t)}
     for name, x, j in (("Zs", x_z, 2), ("Tb", x_t, 3)):
@@ -102,12 +103,21 @@ def predict(prev, x_z, x_t, d, head, orders, margin, zs_min=4):
                 if rest.any() and head > xa:
                     if name == "Zs":                           # the surface: a straight line to the temperate surface at the head
                         out[rest] = out[ia] + (vb - out[ia]) * (x[rest] - xa) / (head - xa)
-                    else:                                      # the bed temperature: along its envelope (all points lie on one curve
-                        near = full & (x >= xa - 50.0)         # upstream of their heads), the slope at x_a continued, saturating
-                        slope = np.polyfit(x[near], out[near], 1)[0] if near.sum() > 2 else 0.0   # to the melting value
-                        Ta = min(out[ia], Tm)
-                        k = max(slope, 0.0) / max(Tm - Ta, 1e-9)
-                        out[rest] = Tm - (Tm - Ta) * np.exp(-k * (x[rest] - xa))
+                    else:                                      # the bed temperature: ONE envelope curve for every head (below)
+                        x0 = hs[0] - margin                    # the latest solved profile's cold side is on the envelope; beyond its head
+                        c0 = x <= x0                           # the envelope continues it: slope over the last 50 km, saturating to melting
+                        T0 = float(np.interp(x0, x[c0], V[0][c0]))
+                        nb = c0 & (x >= x0 - 50.0)
+                        sl = np.polyfit(x[nb], V[0][nb], 1)[0] if nb.sum() > 2 else 0.0
+                        k = max(sl, 0.0) / max(Tm - T0, 1e-9)
+                        seg = (x > xa) & (x <= x0)             # between the last x with data and the latest head: the latest profile's values
+                        out[seg & (x < head)] = V[0][seg & (x < head)]
+                        far = (x > x0) & (x < head)            # beyond it: the same envelope curve for every head
+                        out[far] = Tm - (Tm - T0) * np.exp(-k * (x[far] - x0))
+                        dlt = float(np.interp(xa, x, V[0])) - float(out[ia])      # the join at x_a without a step: the offset dies out upstream
+                        w = np.clip((x - (xa - 30.0)) / 30.0, 0.0, 1.0)
+                        out[x <= xa] += dlt * (w * w * (3.0 - 2.0 * w))[x <= xa]
+                        out = np.minimum(out, Tm)
                 res[name]["x_a"] = float(xa)
             out[x >= head] = V[0][x >= head]                   # the new patch: unchanged
             res[name][f"o{od}"] = out
