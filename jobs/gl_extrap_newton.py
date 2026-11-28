@@ -152,6 +152,8 @@ def main():
         cfg_run = os.path.join(work, "refined", name + ".toml")
         write_config(cfg, cfg_run, pts_m, "{work}/" + name)
         mdir = os.path.join(work, name)
+        if len(os.path.abspath(mdir)) + len("/footprint") > 128:      # Elmer reads only 128 characters of the mesh path: fail now, not after the setup
+            sys.exit(f"mesh path {os.path.abspath(mdir)}/footprint is longer than 128 characters: use a shorter OUT")
         print(f"extrap-newton: new mesh {mdir}: {a.fine:g} m band over [{a.head_km - a.pad_km:g}, {a.head_km + a.pad_km:g}] km, "
               f"graded over {a.grade_km:g} km; res_points {pts_m}; config {cfg_run}", flush=True)
         st0, st1, st2 = (os.path.join(mdir, f) for f in ("state0.npz", "start0.npz", "start1.npz"))
