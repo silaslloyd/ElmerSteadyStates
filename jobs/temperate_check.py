@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ess.masks import _get, _on  # noqa: E402
-from ess.spectrum import _bed, cs_sheet_params, patch_hydrology_cs, patch_mask  # noqa: E402
+from ess.spectrum import _bed, cs_sheet_params, melt_rate, patch_hydrology_cs, patch_mask, phi0_bed  # noqa: E402
 from ess.statefile import find_name, load_state  # noqa: E402
 
 COLS = ["d_km", "x_gl_km", "x_head_km", "converged", "newton_its", "rms_F", "n_cold_above_Tm", "hydro_ok", "hydro_status", "consistent", "h_min"]
@@ -61,7 +61,13 @@ def main():
         diag = dict(s.diag)
         o = np.argsort(g_ct)
         diag["Pressure"] = (g_ct[o], hydrostatic_pressure(s, g_ct, xpos)[o])
-        ok, status, hrow, _ = patch_hydrology_cs(diag, s.layout, s.x, s.frozen, xg, xg, hp, rhoi=RHOI, Lw=LW, rhow=RHOW, gravity=GRAV)
+        m = melt_rate(diag, g_ct, RHOI, LW)
+        phi = phi0_bed(diag, g_ct, RHOW, GRAV, s.layout, s.x)
+        gr = grounded
+        print(f"   inputs on {int(gr.sum())} grounded bed nodes: melt {np.nanmin(m[gr]):.3g} .. {np.nanmax(m[gr]):.3g} m/a ({int(np.isnan(m[gr]).sum())} NaN); "
+              f"Phi0 {np.nanmin(phi[gr]):.4g} .. {np.nanmax(phi[gr]):.4g} ({int(np.isnan(phi[gr]).sum())} NaN); "
+              f"hydrostatic P {np.nanmin(diag['Pressure'][1]):.4g} .. {np.nanmax(diag['Pressure'][1]):.4g}")
+        ok, status, hrow, _ = patch_hydrology_cs(diag, s.layout, s.x, s.frozen, xg, xg, dict(hp, verbose=True), rhoi=RHOI, Lw=LW, rhow=RHOW, gravity=GRAV)
         bad = status == "no-diag"
         row = dict(d_km=xg / 1e3, x_gl_km=xg / 1e3, x_head_km=0.0, converged=1, newton_its=0, rms_F=0.0, n_cold_above_Tm=ncold,
                    hydro_ok="" if bad else int(bool(ok)), hydro_status=f"{status} (hydrostatic pressure)",
