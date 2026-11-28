@@ -98,16 +98,22 @@ def main():
         except Exception as e:                     # noqa: BLE001
             print(f"no shading: {e}")
     # the first consistent point (smallest head x) of each Tsurf row, joined
-    first = {}
+    first, last = {}, {}
     for x, t, k in allp:
-        if k == "green" and (t not in first or x < first[t]):
-            first[t] = x
+        if k == "green":
+            first[t] = min(x, first.get(t, x))
+            last[t] = max(x, last.get(t, x))
     if first:
         ts_ = sorted(first)
         print("first consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {first[t]:.2f} km" for t in ts_))
         fig.add_trace(go.Scatter(x=[first[t] for t in ts_], y=ts_, mode="lines+markers", name="first consistent point of each Tsurf",
                                  line=dict(color="darkgreen", width=2.5), marker=dict(color="darkgreen", size=6),
                                  hovertext=[f"Tsurf {t:.2f} K: first consistent head at x = {first[t]:.2f} km" for t in ts_], hoverinfo="text"))
+        tl = sorted(last)
+        print("last consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {last[t]:.2f} km" for t in tl))
+        fig.add_trace(go.Scatter(x=[last[t] for t in tl], y=tl, mode="lines+markers", name="last consistent point of each Tsurf",
+                                 line=dict(color="darkgreen", width=2.5, dash="dash"), marker=dict(color="darkgreen", size=6, symbol="diamond"),
+                                 hovertext=[f"Tsurf {t:.2f} K: last consistent head at x = {last[t]:.2f} km" for t in tl], hoverinfo="text"))
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
