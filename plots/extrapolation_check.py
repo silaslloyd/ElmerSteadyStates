@@ -5,7 +5,7 @@ of the NEXT patch lengths beyond the last solved point, --step km apart (default
 --next N of them), each from all the solved points. --retro instead: every solved point predicted from the points before it (to compare with what
 the sweep found).
 
-  python3 plots/extrapolation_check.py STATE [STATE ...] [--orders 2] [--head KM ...] [--next N] [--step 12.5] [--margin 2] [--retro] [--out page.html]
+  python3 plots/extrapolation_check.py STATE [STATE ...] [--orders 2] [--head KM ...] [--next N] [--step 12.5] [--margin 2] [--zs-min 4] [--retro] [--out page.html]
 
 Rule (surface Zs and bed temperature at the ice base, each at FIXED x): downstream of the new head (the new patch) the
 latest point's value, unchanged; upstream of it every x with at least two earlier values where it was still cold
@@ -72,10 +72,10 @@ def _common(prev):
     return lambda x: np.interp(x, px, pv)
 
 
-def predict(prev, x_z, x_t, d, head, orders, margin):
+def predict(prev, x_z, x_t, d, head, orders, margin, zs_min=4):
     """prev: the solved points, the latest (nearest in d) first. Returns {'Zs': {...}, 'Tb': {...}} with x and the
     prediction per order (o<order>), 'previous' (the latest point) and 'x_a' (the last x extrapolated from data).
-    At fixed x: every x upstream of the new head with enough earlier cold values (surface: three, bed temperature: two) is extrapolated in d (linear
+    At fixed x: every x upstream of the new head with enough earlier cold values (surface: --zs-min, default four; bed temperature: two) is extrapolated in d (linear
     through the two nearest, the saturating exponential where a third point shows the rise levelling off); between the
     last such x and the new head: the surface a STRAIGHT LINE to the latest point's value at the head, the bed temperature
     its envelope continued to the head (then the temperate value: the mask); the new patch unchanged."""
@@ -87,8 +87,9 @@ def predict(prev, x_z, x_t, d, head, orders, margin):
         Tm = V.max()
         for od in orders:
             out, deg = extrapolate_values(x, V, ds, hs, d, head, order=od, join=False, margin=margin, saturate=True)
-            kmin = min(2, od) if name == "Zs" else 1          # the surface needs three earlier cold values, the bed temperature two
-            full = (deg >= kmin) & (x < head)
+            nmin = zs_min if name == "Zs" else 2               # earlier cold values needed: the surface zs_min, the bed temperature 2
+            ncold = (x[None, :] < (np.array(hs) - margin)[:, None]).sum(axis=0)
+            full = (deg >= 1) & (ncold >= nmin) & (x < head)
             if name == "Zs":
                 out = np.maximum(out, V[0])                    # cold ice is higher: never below the latest surface
             else:
@@ -113,7 +114,7 @@ def predict(prev, x_z, x_t, d, head, orders, margin):
     return res
 
 
-def cases(pts, orders=(1, 2), margin=2.0):
+def cases(pts, orders=(1, 2), margin=2.0, zs_min=4):
     """for each point k >= 1: predicted from the longer patches before it; dict(d, head, n, Zs, Tb) with 'actual' added"""
     res = []
     for k in range(1, len(pts)):
@@ -121,14 +122,14 @@ def cases(pts, orders=(1, 2), margin=2.0):
         prev = pts[:k][::-1]
         x_z = np.sort(pts[k][2][0])
         x_t = np.sort(pts[k][3][0])
-        c = dict(d=d, head=head, n=len(prev), **predict(prev, x_z, x_t, d, head, orders, margin))
+        c = dict(d=d, head=head, n=len(prev), **predict(prev, x_z, x_t, d, head, orders, margin, zs_min))
         c["Zs"]["actual"] = _on(x_z, pts[k][2])
         c["Tb"]["actual"] = _on(x_t, pts[k][3])
         res.append(c)
     return res
 
 
-def forward(pts, ds_new, orders=(2,), margin=2.0):
+def forward(pts, ds_new, orders=(2,), margin=2.0, zs_min=4):
     """the extrapolation to patch lengths beyond the solved points: each from ALL the points (not chained), on the last
     point's x grid. dicts like cases() without 'actual'"""
     prev = pts[::-1]                                   # the shortest patch (the latest) first
@@ -137,7 +138,7 @@ def forward(pts, ds_new, orders=(2,), margin=2.0):
     res = []
     for d in ds_new:
         head = xgl - d
-        c = dict(d=d, head=head, n=len(prev), **predict(prev, x_z, x_t, d, head, orders, margin))
+        c = dict(d=d, head=head, n=len(prev), **predict(prev, x_z, x_t, d, head, orders, margin, zs_min))
         res.append(c)
         o = f"o{orders[-1]}"
         if len(ds_new) <= 3:                           # a few extrapolations: the numbers at some x
@@ -227,6 +228,7 @@ def main():
             j += 1
         del a[i:j]
     margin = opt("--margin", 2.0, float)
+    zs_min = opt("--zs-min", 4, int)
     heads = []                                         # --head KM (repeatable): extrapolate only to these heads
     while "--head" in a:
         heads.append(opt("--head", None, float))
@@ -238,7 +240,7 @@ def main():
     if len(pts) < 2:
         sys.exit("fewer than two sweep points")
     if retro:                                          # every point predicted from the longer patches before it
-        cs = cases(pts, orders, margin)
+        cs = cases(pts, orders, margin, zs_min)
         table(cs, orders)
     else:                                              # the next patch lengths beyond the last solved point
         if heads:
@@ -247,7 +249,7 @@ def main():
         else:
             n = nxt if nxt else int(np.ceil(pts[-1][0] / step - 1e-9)) - 1      # down to the grounding line (d > 0)
             dl = [pts[-1][0] - step * (k + 1) for k in range(n)]
-        cs = forward(pts, dl, orders, margin)
+        cs = forward(pts, dl, orders, margin, zs_min)
     page(pts, cs, orders, out)
     np.savez(os.path.splitext(out)[0] + ".npz", **{f"d{c['d']:.1f}_{n}_{k}": c[n][k] for c in cs for n in ("Zs", "Tb")
                                                    for k in c[n]})
