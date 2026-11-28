@@ -13,8 +13,9 @@ TAG=${TAG:-R0025}
 SWEEP=${SWEEP:-sweep_gl549s100r}
 N=${N:-05239}
 OUT=$W/remesh_$TAG/remesh_profiles_$TAG.html
+ORIGF=${ORIG:+$W/$ORIG}; ORIGF=${ORIGF:-$W/$SWEEP/seg_*/points/state_$N.npz}      # the original point: ORIG, else the sweep's
 if [ "${REMOTE:-1}" = 1 ]; then
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/remesh_profiles.py \$(ls ${ORIG:+$W/$ORIG}${ORIG:-$W/$SWEEP/seg_*/points/state_$N.npz} | head -1) $W/remesh_$TAG/seg_$TAG/points/state_$N.npz --zoom ${ZOOM:-2} --out $OUT'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/remesh_profiles.py \$(ls $ORIGF | head -1) $W/remesh_$TAG/seg_$TAG/points/state_$N.npz --zoom ${ZOOM:-2} --out $OUT'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$OUT" ~/Downloads/ || exit 1
 open ~/Downloads/remesh_profiles_$TAG.html
