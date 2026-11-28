@@ -14,7 +14,8 @@ if [ "${REMOTE:-1}" = 1 ]; then
     for k in $ONLY; do
         [ -n "$S" ] && S="$S --"
         if [ $k = base ]; then S="$S $W/branch_gl549s100/steady_temperate.npz $W/sweep_gl549s100/seg_s*/points/state_*.npz $W/sweep_gl549s100_25/seg_u*/points/state_*.npz"
-        else S="$S $W/branch_gl549s100$k/steady_temperate.npz $W/sweep_gl549s100$k/seg_*/points/state_*.npz"; fi
+        else S="$S $W/branch_gl549s100$k/steady_temperate.npz $W/sweep_gl549s100$k/seg_*/points/state_*.npz"
+            [ $k = r ] && S="$S $W/sweep_gl549s100r_c/seg_*/points/state_*.npz"; fi
     done
     $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 plots/sweep_profiles.py $S --out $W/sweep_profiles.html'" || exit 1
 fi
