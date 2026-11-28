@@ -147,7 +147,7 @@ def main():
         c0 = load_config(cfg)
         base = c0["case"]["res_points"]
         front_km = float(c0["case"].get("front_km", base[-1][0]))
-        name = "ex_" + os.path.basename(out.rstrip("/"))
+        name = "x_" + os.path.basename(out.rstrip("/")).replace("extrap_sweep_", "")   # short: Elmer reads only 128 characters of the mesh path
         pts_m = banded_points(base, a.head_km - a.pad_km, a.head_km + a.pad_km, a.fine, a.grade_km, front_km)
         cfg_run = os.path.join(work, "refined", name + ".toml")
         write_config(cfg, cfg_run, pts_m, "{work}/" + name)
