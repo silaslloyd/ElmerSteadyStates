@@ -15,7 +15,12 @@ Newton check of the extrapolated start (plots/extrapolation_check.py) for ONE ne
 4. NEWTON on the fixed-mask problem at that d (`ess sweep --d-start-km d --d-end-km d --gl-rounds 1`: the patch mask for d, the
    grounded mask frozen; the contact check after the solve is only reported), from the heat state: the iterations and rms(F)
    are in the log ("sweep d=... it k rms(F)") and in OUT/newton/sweep.csv.
-The segment config is that of the newest point (work/refined/<tag>.toml, its mesh and the sweep's map steps). Output folder
+MESH. The newest point's mesh is fine only around ITS segment's heads, so a head far beyond it (e.g. 350 km when the segment's band is at 250 km)
+would be solved with a coarse mesh at the head. Unless --fine 0, the extrapolated start state is therefore put on a NEW mesh with a FINE m
+band (default 100 m, as the sweep's) over [head - PAD, head + PAD] km (default 10), graded to the config's own size over GRADE km
+(default 10): ess setup / init / transfer, jobs/shelf_break.py (as jobs/sweep_refined.py and gl_remesh_point.py), the patch mask set again on
+it; the heat solve and the Newton then run on that mesh (config <work>/refined/ex_<out folder>.toml). --fine 0: the newest point's config
+(work/refined/<tag>.toml: its mesh and the sweep's map steps). Output folder
 (default <work>/extrap_<sweep>_h<head>): start.npz, heat.npz, newton/. --prepare-only: only step 1-2 and the table (no Elmer).
 Run it on a compute node (jobs/gl_extrap_newton.cmd).
 """
@@ -30,6 +35,8 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "plots"))
+sys.path.insert(0, os.path.join(ROOT, "jobs"))
+from ess.config import load_config  # noqa: E402
 from ess.masks import _on  # noqa: E402
 from ess.spectrum import patch_mask  # noqa: E402
 from ess.statefile import find_name, load_state, save_state  # noqa: E402
@@ -56,6 +63,10 @@ def main():
     ap.add_argument("--zs-min", type=int, default=4)
     ap.add_argument("--chunks", type=int, default=20, help="heat solve: at most this many chunks")
     ap.add_argument("--heat-tol", type=float, default=1e-4)
+    ap.add_argument("--fine", type=float, default=100.0, help="resolution (m) of the new mesh's band at the head; 0: keep the newest point's mesh")
+    ap.add_argument("--pad-km", type=float, default=10.0, help="the band's extent either side of the head (km)")
+    ap.add_argument("--grade-km", type=float, default=10.0, help="grading length to the config's own resolution (km)")
+    ap.add_argument("--shelf-break", default="--strip-divide-r-km 1520.8 --r-break-km 450 --factor 30 --width-km 10")
     ap.add_argument("--out-dir")
     ap.add_argument("--prepare-only", action="store_true")
     a = ap.parse_args()
@@ -110,7 +121,7 @@ def main():
     kct = find_name(frozen, "ColdTempMask")
     g_ct, ct, xg = patch_mask(frozen, s.diag, d_new * 1e3)
     frozen[kct] = (g_ct, ct)
-    start = os.path.join(out, "start.npz")
+    start = os.path.join(out, "start.npz" if a.fine <= 0 else "start_oldmesh.npz")
     save_state(start, s.layout, x_new, s.p, frozen, s.diag, sweep_d=d_new * 1e3, x_gl=xg, extrapolated=1,
                extrap_head_km=a.head_km)
     print(f"extrap-newton: start state {start} (Zs {np.min(x_new[sl[bz.name]] - s.x[sl[bz.name]]):+.1f} .. "
@@ -128,20 +139,52 @@ def main():
     if a.prepare_only:
         print("extrap-newton: --prepare-only: done")
         return
+    py = sys.executable
+    cfg_run = cfg
+    if a.fine > 0:
+        # 3a. the new mesh: a FINE m band at the head, the extrapolated state transferred onto it, the patch mask set on it again
+        from sweep_refined import banded_points, write_config
+        c0 = load_config(cfg)
+        base = c0["case"]["res_points"]
+        front_km = float(c0["case"].get("front_km", base[-1][0]))
+        name = "ex_" + os.path.basename(out.rstrip("/"))
+        pts_m = banded_points(base, a.head_km - a.pad_km, a.head_km + a.pad_km, a.fine, a.grade_km, front_km)
+        cfg_run = os.path.join(work, "refined", name + ".toml")
+        write_config(cfg, cfg_run, pts_m, "{work}/" + name)
+        mdir = os.path.join(work, name)
+        print(f"extrap-newton: new mesh {mdir}: {a.fine:g} m band over [{a.head_km - a.pad_km:g}, {a.head_km + a.pad_km:g}] km, "
+              f"graded over {a.grade_km:g} km; res_points {pts_m}; config {cfg_run}", flush=True)
+        st0, st1, st2 = (os.path.join(mdir, f) for f in ("state0.npz", "start0.npz", "start1.npz"))
+        if not os.path.exists(st0):
+            run([py, "-u", "-m", "ess", "setup", cfg_run])
+            run([py, "-u", "-m", "ess", "init", cfg_run, "--out", st0])
+        if not os.path.exists(st1):
+            run([py, "-u", "-m", "ess", "transfer", cfg_run, "--state", st0, "--from", start, "--out", st1])
+        if not os.path.exists(st2):
+            run([py, "jobs/shelf_break.py", st1, st2] + a.shelf_break.split() + ["--force"])
+        s2 = load_state(st2)
+        fz2 = dict(s2.frozen)
+        try:
+            g2, ct2, xg2 = patch_mask(fz2, s2.diag, d_new * 1e3)
+        except Exception as e:                   # noqa: BLE001
+            sys.exit(f"the patch mask on the new mesh ({st2}): {e!r}; frozen {sorted(fz2)}, diag {sorted(s2.diag)}")
+        fz2[find_name(fz2, "ColdTempMask")] = (g2, ct2)
+        start = os.path.join(out, "start.npz")
+        save_state(start, s2.layout, s2.x, s2.p, fz2, s2.diag, sweep_d=d_new * 1e3, x_gl=xg2, extrapolated=1, extrap_head_km=a.head_km)
+        print(f"extrap-newton: start state on the new mesh {start} (grounding line {xg2 / 1e3:.2f} km, patch d = {d_new:g} km)", flush=True)
     lua = ["--lua", "ess_tbed_x={" + ",".join(f"{v:.1f}" for v in grid) + "}",
            "--lua", "ess_tbed_t={" + ",".join(f"{v:.5f}" for v in tt) + "}", "--lua", LUA_TBED]
-    py = sys.executable
 
     # 3b. steady heat on that geometry, the whole grounded bed Dirichlet at the extrapolated bed temperature
     heat = os.path.join(out, "heat.npz")
     env = dict(os.environ, ESS_SEA_SPRING_DT=os.environ.get("ESS_SEA_SPRING_DT", "50"))
-    run([py, "-u", "-m", "ess", "run", cfg, "--state", start, "--heat-only", "--gl", "frozen", "--bed", "temperate", "--no-remask",
+    run([py, "-u", "-m", "ess", "run", cfg_run, "--state", start, "--heat-only", "--gl", "frozen", "--bed", "temperate", "--no-remask",
          "--chunks", str(a.chunks), "--steps", "2", "--dt", "1e6", "--until-tol", f"{a.heat_tol:g}", "--out", heat] + lua, env=env)
 
     # 4. Newton on the fixed-mask problem at d_new from the heat state
     env = {k: v for k, v in os.environ.items() if k != "ESS_SEA_SPRING_DT"}
     nd = os.path.join(out, "newton")
-    run([py, "-u", "-m", "ess", "sweep", cfg, "--state", heat, "--d-start-km", f"{d_new:g}", "--d-end-km", f"{d_new:g}",
+    run([py, "-u", "-m", "ess", "sweep", cfg_run, "--state", heat, "--d-start-km", f"{d_new:g}", "--d-end-km", f"{d_new:g}",
          "--gl-rounds", "1", "--out", nd], env=env)
     import csv
     rows = list(csv.DictReader(open(os.path.join(nd, "sweep.csv"))))
