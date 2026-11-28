@@ -72,6 +72,7 @@ def _common(prev):
     return lambda x: np.interp(x, px, pv)
 
 
+BED_EXTRAP = False      # True (--bed-extrap): also extrapolate the bed temperature per x in d (noisy where profiles cross)
 ENV_TOL = 0.01          # K: the bed temperature change between the last two solved profiles below which a point is on the envelope
 
 
@@ -118,6 +119,8 @@ def predict(prev, x_z, x_t, d, head, orders, margin, zs_min=4):
                         x1 = (hs[1] if len(hs) > 1 else hs[0]) - margin
                         bad = (x < x1 - 20.0) & (np.abs(V[0] - V[1]) >= ENV_TOL) if len(V) > 1 else np.zeros(len(x), bool)
                         xe = min(float(xa), float(x[bad].max()) if bad.any() else float(x.min()))
+                        if not BED_EXTRAP:                     # default: the latest solved profile everywhere (the profiles cross, no usable trend)
+                            xe = float(x.min()) - 1.0
                         seg = (x > xe) & (x <= x0)             # from there to the latest head: the latest profile's values
                         out[seg & (x < head)] = V[0][seg & (x < head)]
                         far = (x > x0) & (x < head)            # beyond it: the same envelope curve for every head
@@ -245,7 +248,8 @@ def main():
             orders.append(int(a[j]))
             j += 1
         del a[i:j]
-    global ENV_TOL
+    global ENV_TOL, BED_EXTRAP
+    BED_EXTRAP = "--bed-extrap" in sys.argv
     ENV_TOL = opt("--env-tol", ENV_TOL, float)
     margin = opt("--margin", 2.0, float)
     zs_min = opt("--zs-min", 4, int)
