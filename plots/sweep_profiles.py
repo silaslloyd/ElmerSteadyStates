@@ -132,11 +132,10 @@ def main():
         for p, d, s, b, h in pts:
             c = sample_colorscale("Viridis", [0.0 if hi == lo else (d - lo) / (hi - lo)])[0]
             lab = f"d = {d:.1f} km"
-            if lab in seen:
-                lab += " (" + os.path.basename(p) + ")"
+            first = lab not in seen                  # two states at the same d (overlapping segments, a bisection point): one legend entry, both toggle together
             seen.add(lab)
             vis = k == 0
-            fig.add_trace(go.Scatter(x=s[0], y=s[1], mode="lines", name=lab, legendgroup=lab, visible=vis, line=dict(color=c, width=1.5)), 1, 1)
+            fig.add_trace(go.Scatter(x=s[0], y=s[1], mode="lines", name=lab, legendgroup=lab, showlegend=first, visible=vis, line=dict(color=c, width=1.5)), 1, 1)
             fig.add_trace(go.Scatter(x=b[0], y=b[1], mode="lines", name=lab, legendgroup=lab, showlegend=False, visible=vis, line=dict(color=c, width=1.5)), 2, 1)
             fig.add_trace(go.Scatter(x=h[0] if h is not None else [], y=h[1] if h is not None else [], mode="lines", name=lab, legendgroup=lab,
                                      showlegend=False, visible=vis, line=dict(color=c, width=1.5)), 3, 1)
