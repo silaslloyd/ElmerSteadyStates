@@ -7,7 +7,7 @@ pressure" in hydro_status). Writes check.csv beside each state, in the sweep.csv
 
     python3 jobs/temperate_check.py [--work work/gl_ssa_gl549] [--config FILE.toml]
 
---config: where [hydrology] is read (default: the newest work/.../refined/*.toml). Physical constants are those of run_sweep_marine.
+--config: where [hydrology] is read (default: the newest work/.../refined/*.toml). Physical constants: the config's parameters.lua (the model's units, MPa m a), as in the sweep.
 """
 import argparse
 import csv
@@ -20,13 +20,14 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ess.masks import _get, _on  # noqa: E402
 from ess.spectrum import _bed, cs_sheet_params, melt_rate, patch_hydrology_cs, patch_mask, phi0_bed  # noqa: E402
+from ess.case import eval_lua_parameters  # noqa: E402
+from ess.config import load_config  # noqa: E402
 from ess.statefile import find_name, load_state  # noqa: E402
 
 COLS = ["d_km", "x_gl_km", "x_head_km", "converged", "newton_its", "rms_F", "n_cold_above_Tm", "hydro_ok", "hydro_status", "consistent", "h_min"]
-RHOI, LW, RHOW, GRAV = 917.0, 3.34e5, 1028.0, 9.81 * 3.15576e7 ** 2
 
 
-def hydrostatic_pressure(s, g_ct, xpos):
+def hydrostatic_pressure(s, g_ct, xpos, rhoi, grav):
     """rho_i g (Zs - Zb) at the bed nodes g_ct (x xpos, m): Zs from the state's Zs field on the min-y side, interpolated at the bed node's x;
     Zb the mapped bed coordinate there"""
     fields = s.layout.split(s.x)
@@ -39,7 +40,7 @@ def hydrostatic_pressure(s, g_ct, xpos):
     o = np.argsort(xs)
     zs_b = np.interp(xpos, xs[o], zs[o])
     zb = _on(*cz, g_ct)
-    return RHOI * GRAV * np.maximum(zs_b - zb, 0.0)
+    return rhoi * grav * np.maximum(zs_b - zb, 0.0)
 
 
 def main():
@@ -47,11 +48,12 @@ def main():
     ap.add_argument("--work", default="work/gl_ssa_gl549")
     ap.add_argument("--config")
     a = ap.parse_args()
-    import tomllib
     cf = a.config or max(glob.glob(os.path.join(a.work, "refined", "*.toml")), key=os.path.getmtime)
-    with open(cf, "rb") as f:
-        hp = cs_sheet_params(tomllib.load(f))
-    print(f"hydrology parameters from {cf}: {hp}")
+    cfg = load_config(cf)
+    hp = cs_sheet_params(cfg)
+    P = eval_lua_parameters(cfg["_path"](cfg.get("case", {}).get("parameters", "case/parameters.lua")))   # the model's own units (MPa m a)
+    RHOI, LW, RHOW, GRAV = P["rhoi"], P["Lw"], P["rhow"], P["gravity"]
+    print(f"hydrology parameters from {cf}: {hp}; rhoi {RHOI:.4g}, rhow {RHOW:.4g}, g {GRAV:.4g}, Lw {LW:.4g} (parameters.lua)")
     for st in sorted(glob.glob(os.path.join(a.work, "branch_gl549s100*", "steady_temperate.npz"))):
         s = load_state(st)
         _, _, xg = patch_mask(s.frozen, s.diag, 1e12)           # every grounded node temperate; xg the grounding line (m)
@@ -60,7 +62,7 @@ def main():
         ncold = int((grounded & (ct < 0)).sum())                 # cold nodes the state itself has (0 for a fully temperate bed)
         diag = dict(s.diag)
         o = np.argsort(g_ct)
-        diag["Pressure"] = (g_ct[o], hydrostatic_pressure(s, g_ct, xpos)[o])
+        diag["Pressure"] = (g_ct[o], hydrostatic_pressure(s, g_ct, xpos, RHOI, GRAV)[o])
         m = melt_rate(diag, g_ct, RHOI, LW)
         phi = phi0_bed(diag, g_ct, RHOW, GRAV, s.layout, s.x)
         gr = grounded
