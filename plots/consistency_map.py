@@ -57,7 +57,7 @@ def main():
         for f, r in rows_of(g[1:]):
             if str(r.get("converged", "1")).strip() in ("0", "False", ""):
                 continue
-            if str(r.get("hydro_status", "")).strip() == "no-diag":
+            if str(r.get("hydro_status", "")).strip().startswith("no-diag"):
                 print(f"skip {f}: no hydrology diagnostics in the state")
                 continue
             xh, d = num(r.get("x_head_km")), num(r.get("d_km"))
