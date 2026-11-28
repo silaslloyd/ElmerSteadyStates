@@ -15,7 +15,7 @@ if [ "${REMOTE:-1}" = 1 ]; then
         [ -n "$S" ] && S="$S --"
         # the bisections the sweep spawned (ess sweep --bisect-spawn: <seg>/bisect_<d1>_<d2>/points) are included; a pattern with no file is skipped
         if [ $k = base ]; then S="$S $W/branch_gl549s100/steady_temperate.npz $W/sweep_gl549s100/seg_s*/points/state_*.npz $W/sweep_gl549s100_25/seg_u*/points/state_*.npz $W/sweep_gl549s100/seg_*/bisect_*/points/state_*.npz $W/sweep_gl549s100_25/seg_*/bisect_*/points/state_*.npz $W/extrap_sweep_gl549s100_h*/newton/points/state_*.npz $W/extrap_sweep_gl549s100_25_h*/newton/points/state_*.npz"
-        else S="$S $W/branch_gl549s100$k/steady_temperate.npz $W/sweep_gl549s100$k/seg_*/points/state_*.npz $W/sweep_gl549s100$k/seg_*/bisect_*/points/state_*.npz $W/extrap_sweep_gl549s100${k}_h*/newton/points/state_*.npz $W/sweep_gl549s100${k}_x/seg_*/points/state_*.npz $W/sweep_gl549s100${k}_x/seg_*/bisect_*/points/state_*.npz"
+        else S="$S $W/branch_gl549s100$k/steady_temperate.npz $W/sweep_gl549s100$k/seg_*/points/state_*.npz $W/sweep_gl549s100$k/seg_*/bisect_*/points/state_*.npz $W/extrap_sweep_gl549s100${k}*_h*/newton/points/state_*.npz $W/sweep_gl549s100${k}_x/seg_*/points/state_*.npz $W/sweep_gl549s100${k}_x/seg_*/bisect_*/points/state_*.npz"
             [ $k = r ] && S="$S $W/sweep_gl549s100r_c/seg_*/points/state_*.npz $W/sweep_gl549s100r_c/seg_*/bisect_*/points/state_*.npz"; fi
     done
     $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 plots/sweep_profiles.py $S --out $W/sweep_profiles.html'" || exit 1
