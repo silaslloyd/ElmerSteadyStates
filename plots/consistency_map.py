@@ -128,23 +128,36 @@ def main():
                                      xgap=0, ygap=0, name="shading"))
         except Exception as e:                     # noqa: BLE001
             print(f"no shading: {e}")
-    # the first consistent point (smallest head x) of each Tsurf row, joined
-    first, last = {}, {}
+    # the two edges of the consistent window, per Tsurf. A row only marks an edge where that edge is BRACKETED by the data: the left edge
+    # (the smallest consistent x) needs a not-consistent point further left (or the divide, x ~ 0), the right edge (the largest consistent x)
+    # a not-consistent point further right. A row with data near one edge only (a margin tracker's) marks that edge alone; where an edge is
+    # not bracketed the line is broken there instead of jumping across to the other edge.
+    byT = {}
     for x, t, k in allp:
-        if k == "green":
-            first[t] = min(x, first.get(t, x))
-            last[t] = max(x, last.get(t, x))
-    if first:
-        ts_ = sorted(first)
-        print("first consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {first[t]:.2f} km" for t in ts_))
-        fig.add_trace(go.Scatter(x=[first[t] for t in ts_], y=ts_, mode="lines+markers", name="lower-x edge: first consistent point of each Tsurf",
-                                 line=dict(color="#1b7837", width=2.5), marker=dict(color="#1b7837", size=7),
-                                 hovertext=[f"Tsurf {t:.2f} K: first consistent head at x = {first[t]:.2f} km" for t in ts_], hoverinfo="text"))
-        tl = sorted(last)
-        print("last consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {last[t]:.2f} km" for t in tl))
-        fig.add_trace(go.Scatter(x=[last[t] for t in tl], y=tl, mode="lines+markers", name="upper-x edge: last consistent point of each Tsurf",
-                                 line=dict(color="#2166ac", width=2.5, dash="dash"), marker=dict(color="#2166ac", size=8, symbol="diamond"),
-                                 hovertext=[f"Tsurf {t:.2f} K: last consistent head at x = {last[t]:.2f} km" for t in tl], hoverinfo="text"))
+        byT.setdefault(t, []).append((x, k))
+    left, right = {}, {}
+    for t, pts in byT.items():
+        cons = [x for x, k in pts if k == "green"]
+        if not cons:
+            continue
+        lo, hi = min(cons), max(cons)
+        if lo <= 1.0 or any(k != "green" and x < lo for x, k in pts):
+            left[t] = lo
+        if any(k != "green" and x > hi for x, k in pts):
+            right[t] = hi
+    ts_all = sorted(byT)
+    if left or right:
+        print("left edge per Tsurf: " + ", ".join(f"{t:.2f} K at x = {left[t]:.2f} km" for t in sorted(left)))
+        print("right edge per Tsurf: " + ", ".join(f"{t:.2f} K at x = {right[t]:.2f} km" for t in sorted(right)))
+    for edge, name, colour, dash, sym in ((left, "left edge of the consistent window (smallest x)", "#1b7837", "solid", "circle"),
+                                          (right, "right edge of the consistent window (largest x)", "#2166ac", "dash", "diamond")):
+        if not edge:
+            continue
+        ex = [edge.get(t) for t in ts_all]                     # None where the edge is not bracketed: the line breaks
+        fig.add_trace(go.Scatter(x=ex, y=ts_all, mode="lines+markers", name=name, connectgaps=False,
+                                 line=dict(color=colour, width=2.5, dash=dash), marker=dict(color=colour, size=7, symbol=sym),
+                                 hovertext=[f"Tsurf {t:.2f} K: {name.split(' (')[0]} at x = {edge[t]:.2f} km" if t in edge else "" for t in ts_all],
+                                 hoverinfo="text"))
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
