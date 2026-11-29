@@ -108,26 +108,6 @@ def main():
             counts[k] += 1
             allp.append((xh, ts, k))
     fig = go.Figure()
-    # phase-space shading: every cell of the (x, Tsurf) plane takes the class of its nearest data point (distances in units of
-    # LX km and LT K); cells farther than REACH from every point (beyond how far a sweep has got) stay blank
-    LX, LT, REACH = 25.0, 1.0, 1.2
-    if allp:
-        try:
-            import numpy as np
-            from scipy.spatial import cKDTree
-            P = np.array([(x / LX, t / LT) for x, t, _ in allp])
-            code = np.array([{"green": 0, "orange": 1, "red": 2}[k] for _, _, k in allp], float)
-            gx = np.linspace(-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0), 400)
-            gt = np.linspace(min(t for _, t, _ in allp) - 0.6, max(t for _, t, _ in allp) + 0.6, 160)
-            XX, TT = np.meshgrid(gx, gt)
-            dist, idx = cKDTree(P).query(np.c_[XX.ravel() / LX, TT.ravel() / LT])
-            Z = np.where(dist < REACH, code[idx], np.nan).reshape(XX.shape)
-            col = [[0, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(255,150,0,0.28)"],
-                   [2 / 3, "rgba(255,150,0,0.28)"], [2 / 3, "rgba(220,30,30,0.28)"], [1, "rgba(220,30,30,0.28)"]]
-            fig.add_trace(go.Heatmap(x=gx, y=gt, z=Z, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
-                                     xgap=0, ygap=0, name="shading"))
-        except Exception as e:                     # noqa: BLE001
-            print(f"no shading: {e}")
     # the two edges of the consistent window, per Tsurf. A row only marks an edge where that edge is BRACKETED by the data: the left edge
     # (the smallest consistent x) needs a not-consistent point further left (or the divide, x ~ 0), the right edge (the largest consistent x)
     # a not-consistent point further right. A row with data near one edge only (a margin tracker's) marks that edge alone, never the other;
@@ -149,6 +129,38 @@ def main():
     if left or right:
         print("left edge per Tsurf: " + ", ".join(f"{t:.2f} K at x = {left[t]:.2f} km" for t in sorted(left)))
         print("right edge per Tsurf: " + ", ".join(f"{t:.2f} K at x = {right[t]:.2f} km" for t in sorted(right)))
+    # phase-space shading: every cell of the (x, Tsurf) plane takes the class of its nearest data point (distances in units of
+    # LX km and LT K); cells farther than REACH from every point (beyond how far a sweep has got) stay blank
+    LX, LT, REACH = 25.0, 1.0, 1.2
+    if allp:
+        try:
+            import numpy as np
+            from scipy.spatial import cKDTree
+            P = np.array([(x / LX, t / LT) for x, t, _ in allp])
+            code = np.array([{"green": 0, "orange": 1, "red": 2}[k] for _, _, k in allp], float)
+            gx = np.linspace(-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0), 400)
+            gt = np.linspace(min(t for _, t, _ in allp) - 0.6, max(t for _, t, _ in allp) + 0.6, 160)
+            XX, TT = np.meshgrid(gx, gt)
+            dist, idx = cKDTree(P).query(np.c_[XX.ravel() / LX, TT.ravel() / LT])
+            if left or right:
+                # the rule: at each Tsurf, between the left and the right edge green, left of the left edge orange, right of the right edge red;
+                # the edges interpolated linearly in Tsurf between the rows where they are bracketed (nearest value beyond the last row); rows
+                # colder than every consistent point: all orange. Cells far from every data point stay blank.
+                cons_t = [t for t, pts in byT.items() if any(k == "green" for _, k in pts)]
+                Lg = np.interp(gt, sorted(left), [left[t] for t in sorted(left)]) if left else np.full(gt.shape, -np.inf)
+                Rg = np.interp(gt, sorted(right), [right[t] for t in sorted(right)]) if right else np.full(gt.shape, np.inf)
+                C = np.where(XX < Lg[:, None], 1.0, np.where(XX > Rg[:, None], 2.0, 0.0))
+                if cons_t:
+                    C[gt < min(cons_t) - 1e-9, :] = 1.0
+                Z = np.where(dist.reshape(XX.shape) < REACH, C, np.nan)
+            else:
+                Z = np.where(dist < REACH, code[idx], np.nan).reshape(XX.shape)
+            col = [[0, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(255,150,0,0.28)"],
+                   [2 / 3, "rgba(255,150,0,0.28)"], [2 / 3, "rgba(220,30,30,0.28)"], [1, "rgba(220,30,30,0.28)"]]
+            fig.add_trace(go.Heatmap(x=gx, y=gt, z=Z, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
+                                     xgap=0, ygap=0, name="shading"))
+        except Exception as e:                     # noqa: BLE001
+            print(f"no shading: {e}")
     for edge, name, dash, sym in ((left, "left edge of the consistent window (smallest x)", "solid", "circle"),
                                   (right, "right edge of the consistent window (largest x)", "dash", "diamond")):
         if not edge:
