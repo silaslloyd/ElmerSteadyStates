@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Track a consistency boundary in the surface temperature: from a bracket at the known Tsurf (a CONSISTENT state and an INCONSISTENT one,
+head positions on either side of the boundary), step Tsurf by DT (default 0.1 K) and find where the boundary has moved to, step after step.
+One job, one node, nothing submitted from inside. Every T step:
+  1. the consistent state of the last step, Tsurf -> the new value: Newton at its own d on its own mesh (`ess sweep --d-start = --d-end`,
+     --p = the new Tsurf); a Newton that fails is retried in halves of the T step (up to 3 halvings);
+  2. that state is consistent (inconsistent) at the new Tsurf: a short sweep from it away from (towards) the old inconsistent side, in chunks of
+     EXT km (jobs/gl_sweep.cmd, STEP km steps, START_CONS given: a change from the start to the first point is bisected too), the first change
+     of consistency bisected in the same job to BISECT km; no change in the chunk: the next chunk from its last point, twice as long (up to MAXEXT);
+  3. the tightest bracket (consistent point, inconsistent point) is the next step's: margin.csv gets a row (T, the bracket's d and head x (km),
+     its width, the state file); the next chunk length is 1.5 x the last shift of the boundary + 2 x BISECT (at least EXT_MIN).
+Which boundary (the lower one, dry bed, or the upper one, cold nodes above melting) follows from the bracket: the direction from the consistent
+state to the inconsistent one.
+Environment: C_STATE (the consistent state file; its Tsurf is the start), I_STATE or I_D (the inconsistent state file, or its d in km),
+C_CFG (the consistent state's config; default from its path: seg_<tag>/ -> refined/<tag>.toml, extrap_sweep_<X>/newton/ -> refined/x_<X>.toml),
+LABEL (the track's name, default mg; output work/gl_ssa_gl549/margin_<LABEL>/ and sweep_<LABEL>_t..), PFX (the segment prefix: ONE per track, default y;
+segment folders <PFX><step 2 digits><chunk letter><head 4 digits>, never reused by another track), DT (K, signed, 0.1), NSTEPS (6), BISECT (2 km),
+EXT (first chunk length, 10 km), EXT_MIN (6), MAXEXT (40), STEP (5 km: the sweep's steps), TAG (the branch, default from the start Tsurf: gl549s100 + p q r t for +1..+4 K, m n o for -1..-3 K), FINE (head band, m, 100),
+DRY=1 (print only). Resubmitting continues from the last row of margin.csv.
+"""
+import csv
+import glob
+import os
+import re
+import subprocess
+import sys
+import time
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.chdir(ROOT)
+W = "work/gl_ssa_gl549"
+E = os.environ.get
+DRY = E("DRY", "0") == "1"
+LABEL = E("LABEL", "mg")
+PFX = E("PFX", "y")
+DT = float(E("DT", "0.1"))
+NSTEPS = int(E("NSTEPS", "6"))
+BISECT = float(E("BISECT", "2"))
+EXT0 = float(E("EXT", "10"))
+EXT_MIN = float(E("EXT_MIN", "6"))
+MAXEXT = float(E("MAXEXT", "40"))
+STEP = float(E("STEP", "5"))
+TAG = E("TAG")                                   # the branch of the start Tsurf (default from it: gl549s100 + m n / p q r t)
+FINE = E("FINE", "100")
+MDIR = f"{W}/margin_{LABEL}"
+CSV = f"{MDIR}/margin.csv"
+COLS = ["k", "T", "c_d_km", "c_head_km", "i_d_km", "i_head_km", "x_gl_km", "width_km", "boundary_head_km", "c_state", "c_cfg"]
+LETTERS = "abcdefghij"
+
+
+def log(msg):
+    print(f"{time.strftime('%H:%M:%S')} track: {msg}", flush=True)
+
+
+def sh(script, **env):
+    """a job script with bash (not sbatch) and this environment; the exit code"""
+    e = {k: v for k, v in os.environ.items() if not k.startswith("BIS_")}
+    e.update({k: str(v) for k, v in env.items()})
+    log(f"$ {' '.join(f'{k}={v}' for k, v in env.items())} bash {script}")
+    return 0 if DRY else subprocess.run(["bash", script], env=e).returncode
+
+
+def ess(*args):
+    """python3 -m ess ...; the exit code"""
+    log("$ python3 -m ess " + " ".join(str(a) for a in args))
+    return 0 if DRY else subprocess.run([sys.executable, "-u", "-m", "ess", *[str(a) for a in args]]).returncode
+
+
+def rows(path):
+    try:
+        return list(csv.DictReader(open(path)))
+    except OSError:
+        return []
+
+
+def state_name(d_km):
+    return f"state_{int(round(d_km * 10)):05d}.npz"
+
+
+def read_state(path):
+    """(Tsurf, d in km) of a sweep point file"""
+    with np.load(path) as z:
+        return float(z["p"]), float(z["meta::sweep_d"]) / 1e3
+
+
+def with_p(src, dst, p):
+    """a copy of a state file with another Tsurf (Tsurf is taken from the state)"""
+    with np.load(src) as z:
+        d = {k: z[k] for k in z.files}
+    d["p"] = np.float64(p)
+    np.savez(dst, **d)
+
+
+def tag_for(T):
+    """the branch tag of a Tsurf (base 268.15 K; +1..+4 K: p q r t, -1 -2 -3 K: m n o)"""
+    k = int(round(T - 268.15))
+    return "gl549s100" + ("" if k == 0 else "pqrt"[k - 1] if 0 < k <= 4 else "mno"[-k - 1] if -3 <= k < 0 else "")
+
+
+def cfg_of(state):
+    m = re.search(r"/extrap_sweep_([^/]+)/newton/", state)
+    if m:
+        return f"{W}/refined/x_{m.group(1)}.toml"
+    m = re.search(r"/seg_([^/]+)/", state)
+    if m:
+        return f"{W}/refined/{m.group(1)}.toml"
+    sys.exit(f"track: no config known for {state}: give C_CFG")
+
+
+def points_of(out):
+    """every converged point (sweep and in-job bisection) of the sweep folder sweep_<out>: dicts d, head, xgl, cons, state, cfg"""
+    res = []
+    for seg in sorted(glob.glob(os.path.join(W, f"sweep_{out}", "seg_*"))):
+        tag = os.path.basename(seg)[len("seg_"):]
+        for name in ("sweep.csv", "bisect.csv"):
+            for r in rows(os.path.join(seg, name)):
+                try:
+                    if int(float(r["converged"])) != 1 or r.get("consistent", "") == "":
+                        continue
+                    d = float(r["d_km"])
+                    res.append(dict(d=d, head=float(r["x_head_km"]), xgl=float(r["x_gl_km"]), cons=int(float(r["consistent"])),
+                                    state=os.path.join(seg, "points", state_name(d)), cfg=os.path.join(W, "refined", tag + ".toml")))
+                except (KeyError, ValueError):
+                    continue
+    return res
+
+
+def solve_at(state, cfg, d, p, out):
+    """Newton at the same d, Tsurf p, on cfg's mesh, from state: the point dict, or None"""
+    ess("sweep", cfg, "--state", state, "--p", f"{p:.4f}", "--d-start-km", f"{d:g}", "--d-end-km", f"{d:g}", "--gl-rounds", 1, "--out", out)
+    for r in reversed(rows(os.path.join(out, "sweep.csv"))):
+        try:
+            if int(float(r["converged"])) == 1 and r.get("consistent", "") != "":
+                dd = float(r["d_km"])
+                return dict(d=dd, head=float(r["x_head_km"]), xgl=float(r["x_gl_km"]), cons=int(float(r["consistent"])),
+                            state=os.path.join(out, "points", state_name(dd)), cfg=cfg)
+        except (KeyError, ValueError):
+            continue
+    return None
+
+
+def advance(pt, p_from, p_to, odir, depth=0):
+    """the state pt carried from Tsurf p_from to p_to at its own d (halving the T step where Newton fails)"""
+    tag = f"T{int(round((p_to - 268.15) * 1000)):+05d}" + (f"_h{depth}" if depth else "")
+    start = os.path.join(odir, tag + "_start.npz")
+    os.makedirs(odir, exist_ok=True)
+    if not DRY:
+        with_p(pt["state"], start, p_to)
+    else:
+        start = pt["state"]
+    got = solve_at(start, pt["cfg"], pt["d"], p_to, os.path.join(odir, tag))
+    if got is not None:
+        return got
+    if depth >= 3:
+        return None
+    mid = 0.5 * (p_from + p_to)
+    log(f"Newton failed at Tsurf {p_to:.3f} K: halving the step ({p_from:.3f} -> {mid:.3f} -> {p_to:.3f})")
+    h = advance(pt, p_from, mid, odir, depth + 1)
+    return None if h is None else advance(h, mid, p_to, odir, depth + 1)
+
+
+def find_flip(start, pts, u):
+    """first adjacent pair along u (+1 / -1: the direction of d) whose consistency differs, starting from the start point: (consistent, inconsistent) or None"""
+    seq = [start] + sorted((p for p in pts if u * (p["d"] - start["d"]) > 1e-6), key=lambda p: u * p["d"])
+    for a, b in zip(seq, seq[1:]):
+        if a["cons"] != b["cons"]:
+            return (a, b) if a["cons"] else (b, a)
+    return None
+
+
+def search(start, u, ext, k, T0):
+    """from the start point along u: chunks of ext km (a sweep with bisection each) until the consistency changes: (consistent, inconsistent) or None"""
+    cur, chunk = start, 0
+    while chunk < len(LETTERS):
+        d_to = min(max(cur["d"] + u * ext, 1.0), cur["xgl"] - 1.0)
+        if abs(d_to - cur["d"]) < 0.5:
+            log(f"the end of the grounded bed (d = {d_to:g} km) reached without a change of consistency")
+            return None
+        out = f"{LABEL}_t{k:02d}{LETTERS[chunk]}"
+        rc = sh("jobs/gl_sweep.cmd", TAG=TAG or tag_for(T0), OUT=out, TAGP=f"{PFX}{k:02d}{LETTERS[chunk]}", STEP=min(STEP, ext), D_END=f"{d_to:g}",
+                FROM_POINT=cur["state"], START_CONS=cur["cons"], BISECT=f"{BISECT:g}", BISECT_SPAWN=0, FINE=FINE)
+        pts = points_of(out)
+        log(f"chunk {out}: exit {rc}, {len(pts)} converged points" + (f", d {min(p['d'] for p in pts):g} .. {max(p['d'] for p in pts):g} km" if pts else ""))
+        pair = find_flip(cur, pts, u)
+        if pair:
+            return pair
+        if not pts:
+            log("no converged point in the chunk: the search stops")
+            return None
+        cur = max(pts, key=lambda p: u * p["d"])
+        ext = min(2 * ext, MAXEXT)
+        chunk += 1
+    return None
+
+
+def main():
+    os.makedirs(MDIR, exist_ok=True)
+    done = rows(CSV)
+    if done:
+        last = done[-1]
+        c = dict(d=float(last["c_d_km"]), head=float(last["c_head_km"]), xgl=float(last["x_gl_km"]), cons=1, state=last["c_state"], cfg=last["c_cfg"])
+        i_d = float(last["i_d_km"])
+        k0, T = int(last["k"]), float(last["T"])
+        log(f"resuming after step {k0} (Tsurf {T:.3f} K): boundary head x = {last['boundary_head_km']} km")
+    else:
+        cs = E("C_STATE")
+        if not cs:
+            sys.exit("track: C_STATE (the consistent state file) and I_STATE or I_D (the inconsistent one) are needed")
+        T, d_c = read_state(cs) if not DRY or os.path.exists(cs) else (269.15, 150.0)
+        i_d = float(E("I_D")) if E("I_D") else read_state(E("I_STATE"))[1]
+        cfg = E("C_CFG") or cfg_of(cs)
+        with np.load(cs) as z:
+            xgl = float(z["meta::x_gl"]) / 1e3 if "meta::x_gl" in z.files else 548.93
+        c = dict(d=d_c, head=xgl - d_c, xgl=xgl, cons=1, state=cs, cfg=cfg)
+        k0 = 0
+        log(f"start: Tsurf {T:.3f} K, consistent d = {d_c:g} km (head x = {c['head']:.2f}), inconsistent d = {i_d:g} km; steps of {DT:+g} K")
+    T0 = T
+    sigma = 1.0 if i_d > c["d"] else -1.0
+    if abs(i_d - c["d"]) < 1e-6:
+        sys.exit("track: the consistent and the inconsistent state are at the same d")
+    ext = max(EXT0, EXT_MIN)
+    shift_prev = None
+    b_prev = 0.5 * (c["d"] + i_d)
+    if len(done) >= 2:
+        shift_prev = abs(0.5 * (float(done[-1]["c_d_km"]) + float(done[-1]["i_d_km"])) - 0.5 * (float(done[-2]["c_d_km"]) + float(done[-2]["i_d_km"])))
+        ext = float(np.clip(1.5 * shift_prev + 2 * BISECT, EXT_MIN, MAXEXT))
+    for k in range(k0 + 1, k0 + NSTEPS + 1):
+        T_new = round(T + DT, 4)
+        odir = os.path.join(MDIR, f"step{k:02d}")
+        log(f"== step {k}: Tsurf {T:.3f} -> {T_new:.3f} K; the boundary was at d = {b_prev:g} km (head x = {c['xgl'] - b_prev:.2f}); search chunk {ext:g} km")
+        pt = advance(c, T, T_new, odir)
+        if pt is None:
+            log(f"Newton did not converge at Tsurf {T_new:.3f} K even in halved steps: the track stops")
+            return 1
+        log(f"the old consistent state at Tsurf {T_new:.3f} K: {'consistent' if pt['cons'] else 'INCONSISTENT'} (d = {pt['d']:g} km)")
+        # consistent: the boundary lies further along sigma; inconsistent: back along -sigma
+        u = sigma if pt["cons"] else -sigma
+        pair = search(pt, u, ext, k, T0)
+        if pair is None:
+            log("no bracket found: the track stops")
+            return 1
+        cs_, is_ = pair
+        b = 0.5 * (cs_["d"] + is_["d"])
+        row = dict(k=k, T=f"{T_new:.4f}", c_d_km=f"{cs_['d']:g}", c_head_km=f"{cs_['head']:.3f}", i_d_km=f"{is_['d']:g}", i_head_km=f"{is_['head']:.3f}",
+                   x_gl_km=f"{cs_['xgl']:.3f}", width_km=f"{abs(cs_['d'] - is_['d']):.3f}", boundary_head_km=f"{cs_['xgl'] - b:.3f}",
+                   c_state=cs_["state"], c_cfg=cs_["cfg"])
+        new = not os.path.exists(CSV)
+        with open(CSV, "a", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=COLS)
+            if new:
+                w.writeheader()
+            w.writerow(row)
+        log(f"Tsurf {T_new:.3f} K: boundary between head x = {cs_['head']:.2f} (consistent) and {is_['head']:.2f} km (inconsistent), "
+            f"width {abs(cs_['d'] - is_['d']):.2f} km; it moved {abs(b - b_prev):.2f} km")
+        ext = float(np.clip(1.5 * abs(b - b_prev) + 2 * BISECT, EXT_MIN, MAXEXT))
+        c, i_d, T, b_prev = cs_, is_["d"], T_new, b
+        sigma = 1.0 if i_d > c["d"] else -1.0
+    log("done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

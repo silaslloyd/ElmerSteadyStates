@@ -173,6 +173,8 @@ def main():
     ap.add_argument("--lua-ramp", metavar="NAME=V1,V2,..",
                     help="before the first segment, at the start's d: Newton at each value in turn (the last the --lua "
                          "one), each from the one before (e.g. dT=0.2,0.25 then --lua dT=0.3)")
+    ap.add_argument("--start-consistent", choices=["0", "1"],
+                    help="the consistency of the start state (1 consistent): a change from it to the first point is bisected too")
     ap.add_argument("--map-steps", type=int,
                     help="Newton's map: this many steps of [map] dt (the horizon n_steps x dt; the steady states are "
                          "the same, an unstable mode's growth over the map is not)")
@@ -238,7 +240,7 @@ def main():
             cur = got[1]
         src, prev, ramp_start = cur, None, (tag, cur)
         log(f"ramp done: {rk} = {lua.get(rk)} at d = {d0:g} km ({os.path.relpath(src, ROOT)})")
-    prev_cons = None                             # the consistency of the last converged point (the next segment's start)
+    prev_cons = a.start_consistent               # the consistency of the last converged point (the next segment's start); the first segment's: given
     sgn = -1.0 if a.d_end_km < d0 else 1.0       # either direction: d down (the head inland) or up (towards the GL)
     while (a.d_end_km - d0) * sgn > 1e-6:
         s = load_state(src)
