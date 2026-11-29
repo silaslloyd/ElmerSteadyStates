@@ -70,6 +70,7 @@ def main():
     from plotly.subplots import make_subplots
     n = min(nm, V.shape[1])
     T = float(z["dt"]) * int(z["n_steps"])
+    tsurf = float(z["p"]) if "p" in z.files else float("nan")          # the surface temperature of the state (K), in every title
     # a complex mode: its real part (the oscillation at one phase) and its imaginary part (a quarter period later)
     # side by side, both scaled by the same factor (the largest |v|), so their sizes compare; a real mode: the real
     # panel only, the imaginary panel empty
@@ -115,7 +116,7 @@ def main():
         mus = f"{m_.real:.6f}" + (f" {'+' if m_.imag >= 0 else '-'} {abs(m_.imag):.6f}i" if abs(m_.imag) > 0 else "")
         tsc = lambda r: (f"<b style='color:#d62728'>GROWING x e in {1 / r / 1e3:,.1f} kyr</b>" if r > 0 else
                          f"<b>decaying x 1/e in {-1 / r / 1e3:,.1f} kyr</b>" if r < 0 else "<b>neutral</b>")
-        titles.append(f"mode {i}: mu = {mus} (|mu| {abs(m_):.6f} over {T:g} yr): {tsc(sg.real)}{osc}"
+        titles.append(f"Tsurf {tsurf:.2f} K &mdash; mode {i}: mu = {mus} (|mu| {abs(m_):.6f} over {T:g} yr): {tsc(sg.real)}{osc}"
                       + f"<br>sigma {sg.real:+.3e}/yr"
                       + (f"; BE-corrected {complex(sbe[i]).real:+.3e}/yr: {tsc(complex(sbe[i]).real)}" if sbe is not None else "")
                       + (f", residual {float(res[i]):.1e}" if res is not None else "")
