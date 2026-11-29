@@ -5,14 +5,23 @@
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/stability_modes.sh
 #   N=02739 bash plots/stability_modes.sh        # another state (default 05239: +3 K, x = 25 km)
 #   MODES=10 ROCK=1 bash plots/stability_modes.sh   # more modes (default 6); ROCK=1 adds the bedrock
-#   IMAG=1 bash plots/stability_modes.sh        # the imaginary part in the top panel (only for oscillating modes)
+#   IMAG=1 bash plots/stability_modes.sh         # the imaginary part in the top panel (only for oscillating modes)
+#   ALL=1 bash plots/stability_modes.sh          # every Ritz pair of the Arnoldi checkpoint (20, not only the 10 stability.npz keeps); MODES=n for fewer
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
 N=${N:-05239}
-OUT=$W/stability/state_$N/modes_$N.html
+if [ -n "$ALL" ]; then
+    # ALL=1: plots/stability_all_modes.py first (stability_all.npz: the first MODES (20) Ritz pairs of arnoldi.npz, vectors included)
+    PRE="python3 plots/stability_all_modes.py $W/stability/state_$N --modes ${MODES:-20} &&"
+    FILE=stability_all.npz; PAGE=modes_all_$N.html
+else
+    PRE=""; FILE=stability.npz; PAGE=modes_$N.html
+fi
+OUT=$W/stability/state_$N/$PAGE
+NM=${MODES:-$([ -n "$ALL" ] && echo 20 || echo 6)}        # the number of modes: 6, or 20 with ALL=1
 if [ "${REMOTE:-1}" = 1 ]; then
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/plot_modes_2d.py $W/stability/state_$N/stability.npz --modes ${MODES:-6} ${ROCK:+--rock} ${IMAG:+--imag} --out $OUT'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && $PRE python3 plots/plot_modes_2d.py $W/stability/state_$N/$FILE --modes $NM ${ROCK:+--rock} ${IMAG:+--imag} --out $OUT'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$OUT" ~/Downloads/ || exit 1
-open ~/Downloads/modes_$N.html
+open ~/Downloads/$PAGE
