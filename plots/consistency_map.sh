@@ -3,12 +3,12 @@
 # coloured green (consistent), red (thermally forbidden), orange (hydrologically forbidden). Built on tethys over ssh (plots/consistency_map.py),
 # fetched and opened.
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/consistency_map.sh
-#   ONLY="q r" bash plots/consistency_map.sh     # only these sweeps (base p m q n r t)
+#   ONLY="q r" bash plots/consistency_map.sh     # only these sweeps (base p m q n r t; margin = the margin trackers, each point at its own Tsurf)
 #   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
-ONLY=${ONLY:-"base p m q n r t"}
+ONLY=${ONLY:-"base p m q n r t margin"}
 if [ "${REMOTE:-1}" = 1 ]; then
     S=""
     for k in $ONLY; do
@@ -20,6 +20,7 @@ if [ "${REMOTE:-1}" = 1 ]; then
             q) S="$S Tsurf_270.15_K $W/branch_gl549s100q/check.csv $W/sweep_gl549s100q/seg_*/sweep.csv $W/sweep_gl549s100q/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100q/seg_*/bisect.csv $W/extrap_sweep_gl549s100q*_h*/newton/sweep.csv $W/sweep_gl549s100q_x/seg_*/sweep.csv $W/sweep_gl549s100q_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100q_x/seg_*/bisect.csv $W/sweep_gl549s100q480/seg_*/sweep.csv $W/sweep_gl549s100q480/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100q480/seg_*/bisect.csv $W/sweep_gl549s100q482/seg_*/sweep.csv";;
             n) S="$S Tsurf_266.15_K $W/branch_gl549s100n/check.csv $W/sweep_gl549s100n/seg_*/sweep.csv $W/sweep_gl549s100n/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100n/seg_*/bisect.csv $W/extrap_sweep_gl549s100n*_h*/newton/sweep.csv $W/sweep_gl549s100n_x/seg_*/sweep.csv $W/sweep_gl549s100n_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100n_x/seg_*/bisect.csv";;
             r) S="$S Tsurf_271.15_K $W/branch_gl549s100r/check.csv $W/sweep_gl549s100r/seg_*/sweep.csv $W/sweep_gl549s100r/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100r/seg_*/bisect.csv $W/extrap_sweep_gl549s100r*_h*/newton/sweep.csv $W/sweep_gl549s100r_x/seg_*/sweep.csv $W/sweep_gl549s100r_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100r_x/seg_*/bisect.csv $W/sweep_gl549s100r_c/seg_*/sweep.csv $W/sweep_gl549s100r_c/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100r_c/seg_*/bisect.csv $W/sweep_gl549s100r_cx/seg_*/sweep.csv $W/sweep_gl549s100r_cx/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100r_cx/seg_*/bisect.csv $W/sweep_gl549s100r_f*/seg_*/sweep.csv $W/sweep_gl549s100r_f*/seg_*/bisect.csv $W/sweep_gl549s100r_f*/seg_*/bisect_*/bisect.csv";;
+            margin) S="$S Tsurf_auto $W/sweep_*_t[0-9][0-9]*/seg_*/sweep.csv $W/sweep_*_t[0-9][0-9]*/seg_*/bisect.csv $W/sweep_*_t[0-9][0-9]*/seg_*/bisect_*/bisect.csv";;
             t) S="$S Tsurf_272.15_K $W/branch_gl549s100t/check.csv $W/sweep_gl549s100t/seg_*/sweep.csv $W/sweep_gl549s100t/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t/seg_*/bisect.csv $W/extrap_sweep_gl549s100t*_h*/newton/sweep.csv $W/sweep_gl549s100t_x/seg_*/sweep.csv $W/sweep_gl549s100t_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t_x/seg_*/bisect.csv $W/sweep_gl549s100tx/seg_*/sweep.csv $W/sweep_gl549s100tx/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100tx/seg_*/bisect.csv";;
         esac
     done

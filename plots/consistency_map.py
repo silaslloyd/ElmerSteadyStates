@@ -5,10 +5,35 @@ orange = hydrologically forbidden (thermally fine, but the patch's water sheet i
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
     python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--out FILE.html]
+
+A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
+margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf.
 """
 import csv
+import glob
+import os
 import re
 import sys
+
+import numpy as np
+
+_TCACHE = {}
+
+
+def tsurf_of(csvfile):
+    """the surface temperature (K) of the points beside a sweep.csv / bisect.csv: p of any state in its points/ folder (None if none)"""
+    d = os.path.dirname(csvfile)
+    if d not in _TCACHE:
+        t = None
+        for st in sorted(glob.glob(os.path.join(d, "points", "state_*.npz"))):
+            try:
+                with np.load(st) as z:
+                    t = round(float(z["p"]), 3)
+                break
+            except Exception:                                  # noqa: BLE001
+                continue
+        _TCACHE[d] = t
+    return _TCACHE[d]
 
 import plotly.graph_objects as go
 
@@ -52,10 +77,16 @@ def main():
     xgl = 0.0                                    # the grounding line: the head can be anywhere from the divide (0) to it
     for g in groups:
         m = re.match(r"Tsurf_([0-9.]+)_K", g[0])
-        if not m:
-            sys.exit(f"first item of a group must be Tsurf_<K>_K..., got {g[0]}")
-        ts = float(m.group(1))
+        auto = g[0] == "Tsurf_auto"
+        if not m and not auto:
+            sys.exit(f"first item of a group must be Tsurf_<K>_K or Tsurf_auto, got {g[0]}")
+        ts = None if auto else float(m.group(1))
         for f, r in rows_of(g[1:]):
+            if auto:
+                ts = tsurf_of(f)
+                if ts is None:
+                    print(f"skip {f}: no state file beside it to read Tsurf from")
+                    continue
             if str(r.get("converged", "1")).strip() in ("0", "False", ""):
                 continue
             if str(r.get("hydro_status", "")).strip().startswith("no-diag"):
