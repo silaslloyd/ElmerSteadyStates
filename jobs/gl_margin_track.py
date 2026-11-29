@@ -11,7 +11,8 @@ One job, one node, nothing submitted from inside. Every T step:
      its width, the state file); the next chunk length is 1.5 x the last shift of the boundary + 2 x BISECT (at least EXT_MIN).
 Which boundary (the lower one, dry bed, or the upper one, cold nodes above melting) follows from the bracket: the direction from the consistent
 state to the inconsistent one.
-Environment: C_STATE (the consistent state file; its Tsurf is the start), I_STATE or I_D (the inconsistent state file, or its d in km),
+Environment: C_STATE (the consistent state file; its Tsurf is the start), I_STATE or I_D (the inconsistent state file, or its d in km); or instead
+BRACKET_FROM (space-separated globs of sweep.csv / bisect.csv files, their points/ beside them) and X_NEAR (km): the change of consistency nearest that head,
 C_CFG (the consistent state's config; default from its path: seg_<tag>/ -> refined/<tag>.toml, extrap_sweep_<X>/newton/ -> refined/x_<X>.toml),
 LABEL (the track's name, default mg; output work/gl_ssa_gl549/margin_<LABEL>/ and sweep_<LABEL>_t..), PFX (the segment prefix: ONE per track, default y;
 segment folders <PFX><step 2 digits><chunk letter><head 4 digits>, never reused by another track), DT (K, signed, 0.1), NSTEPS (6), BISECT (2 km),
@@ -127,6 +128,32 @@ def points_of(out):
     return res
 
 
+def bracket_from(globs, x_near):
+    """the tightest-looking flip of consistency among the converged points of these sweep.csv / bisect.csv files (their points/ folders beside them):
+    the neighbouring pair (in head x) whose consistency differs and whose middle is nearest x_near: (consistent point, inconsistent point)"""
+    pts = {}
+    for g in globs:
+        for f in sorted(glob.glob(g)):
+            for r in rows(f):
+                try:
+                    if int(float(r["converged"])) != 1 or r.get("consistent", "") == "":
+                        continue
+                    d = float(r["d_km"])
+                    st = os.path.join(os.path.dirname(f), "points", state_name(d))
+                    if os.path.exists(st) or DRY:
+                        pts[round(d, 2)] = dict(d=d, head=float(r["x_head_km"]), xgl=float(r["x_gl_km"]), cons=int(float(r["consistent"])), state=st, cfg=None)
+                except (KeyError, ValueError):
+                    continue
+    seq = sorted(pts.values(), key=lambda q: q["head"])
+    flips = [(a, b) for a, b in zip(seq, seq[1:]) if a["cons"] != b["cons"]]
+    if not flips:
+        sys.exit(f"track: no change of consistency among {len(seq)} points of {globs}")
+    a, b = min(flips, key=lambda ab: abs(0.5 * (ab[0]["head"] + ab[1]["head"]) - x_near))
+    for q in (a, b):
+        log(f"bracket point: head x = {q['head']:g} km (d = {q['d']:g}), {'consistent' if q['cons'] else 'inconsistent'}, {q['state']}")
+    return (a, b) if a["cons"] else (b, a)
+
+
 def solve_at(state, cfg, d, p, out):
     """Newton at the same d, Tsurf p, on cfg's mesh, from state: the point dict, or None"""
     ess("sweep", cfg, "--state", state, "--p", f"{p:.4f}", "--d-start-km", f"{d:g}", "--d-end-km", f"{d:g}", "--gl-rounds", 1, "--out", out)
@@ -206,13 +233,19 @@ def main():
         log(f"resuming after step {k0} (Tsurf {T:.3f} K): boundary head x = {last['boundary_head_km']} km")
     else:
         cs = E("C_STATE")
-        if not cs:
-            sys.exit("track: C_STATE (the consistent state file) and I_STATE or I_D (the inconsistent one) are needed")
-        T, d_c = read_state(cs) if not DRY or os.path.exists(cs) else (269.15, 150.0)
-        i_d = float(E("I_D")) if E("I_D") else read_state(E("I_STATE"))[1]
-        cfg = E("C_CFG") or cfg_of(cs)
-        with np.load(cs) as z:
-            xgl = float(z["meta::x_gl"]) / 1e3 if "meta::x_gl" in z.files else 548.93
+        if E("BRACKET_FROM"):                      # the bracket found in the sweeps' csv files, nearest X_NEAR
+            bc, bi = bracket_from(E("BRACKET_FROM").split(), float(E("X_NEAR", "0")))
+            cs, d_c, i_d, xgl = bc["state"], bc["d"], bi["d"], bc["xgl"]
+            cfg = E("C_CFG") or cfg_of(cs)
+            T = read_state(cs)[0] if os.path.exists(cs) else 269.15
+        else:
+            if not cs:
+                sys.exit("track: C_STATE (the consistent state file) and I_STATE or I_D (the inconsistent one), or BRACKET_FROM and X_NEAR, are needed")
+            T, d_c = read_state(cs) if not DRY or os.path.exists(cs) else (269.15, 150.0)
+            i_d = float(E("I_D")) if E("I_D") else read_state(E("I_STATE"))[1]
+            cfg = E("C_CFG") or cfg_of(cs)
+            with np.load(cs) as z:
+                xgl = float(z["meta::x_gl"]) / 1e3 if "meta::x_gl" in z.files else 548.93
         c = dict(d=d_c, head=xgl - d_c, xgl=xgl, cons=1, state=cs, cfg=cfg)
         k0 = 0
         log(f"start: Tsurf {T:.3f} K, consistent d = {d_c:g} km (head x = {c['head']:.2f}), inconsistent d = {i_d:g} km; steps of {DT:+g} K")
