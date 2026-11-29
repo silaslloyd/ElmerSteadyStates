@@ -137,13 +137,13 @@ def main():
     if first:
         ts_ = sorted(first)
         print("first consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {first[t]:.2f} km" for t in ts_))
-        fig.add_trace(go.Scatter(x=[first[t] for t in ts_], y=ts_, mode="lines+markers", name="first consistent point of each Tsurf",
-                                 line=dict(color="darkgreen", width=2.5), marker=dict(color="darkgreen", size=6),
+        fig.add_trace(go.Scatter(x=[first[t] for t in ts_], y=ts_, mode="lines+markers", name="lower-x edge: first consistent point of each Tsurf",
+                                 line=dict(color="#1b7837", width=2.5), marker=dict(color="#1b7837", size=7),
                                  hovertext=[f"Tsurf {t:.2f} K: first consistent head at x = {first[t]:.2f} km" for t in ts_], hoverinfo="text"))
         tl = sorted(last)
         print("last consistent point per Tsurf: " + ", ".join(f"{t:.2f} K at x = {last[t]:.2f} km" for t in tl))
-        fig.add_trace(go.Scatter(x=[last[t] for t in tl], y=tl, mode="lines+markers", name="last consistent point of each Tsurf",
-                                 line=dict(color="darkgreen", width=2.5), marker=dict(color="darkgreen", size=6, symbol="diamond"),
+        fig.add_trace(go.Scatter(x=[last[t] for t in tl], y=tl, mode="lines+markers", name="upper-x edge: last consistent point of each Tsurf",
+                                 line=dict(color="#2166ac", width=2.5, dash="dash"), marker=dict(color="#2166ac", size=8, symbol="diamond"),
                                  hovertext=[f"Tsurf {t:.2f} K: last consistent head at x = {last[t]:.2f} km" for t in tl], hoverinfo="text"))
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
