@@ -6,6 +6,8 @@ K) and all their steady-state hydrology (the water sheet thickness on the bed, m
   python3 plots/sweep_profiles.py STATE [STATE ...] [-- STATE [STATE ...]] ... --out page.html
 One sweep per group of states, groups separated by --; the first state of a group (e.g. steady_temperate.npz) is drawn as d = whole
 grounded bed when it has no meta::sweep_d. Tsurf is the state's p. Groups without a readable state are left out.
+The SIA steady state (plots/data/sia_profile.npz) is one more slider position, at Tsurf 278.15 K (--sia-tsurf K, --no-sia): its surface in the "temperate fit" of plot_section.py --sia
+(fitted to the surface of the warmest sweep's point whose patch length is nearest the SIA's, over the SIA's temperate range), its basal temperature, the cold/temperate transition marked.
 Needs numpy and plotly.
 """
 import csv
@@ -129,6 +131,8 @@ def load_group(paths):
     with np.load(next(q[0] for q in pts)) as zz:
         tsurf = float(zz["p"])
     xgl = next((q[2] for q in pts if q[2] is not None), None)
+    if xgl is not None:
+        _XGL.setdefault("v", xgl)
     known = [q[1] for q in pts if q[1] is not None]
     top = xgl if xgl is not None else (max(known) + 25 if known else 0.0)   # the whole grounded bed
     pts = [(p, d if d is not None else top, s, b, h, consistency(p)) for p, d, xg, s, b, h in pts]
@@ -139,9 +143,58 @@ def load_group(paths):
     return tsurf, pts
 
 
+SIA_FILE = os.path.join(HERE, "data", "sia_profile.npz")
+_XGL = {}                                    # the grounding line (km), from the first state that has it
+
+
+def add_sia(fig, go, owner, k, xgl, ref, path=SIA_FILE):
+    """the dimensionless SIA steady state (plots/data/sia_profile.npz) as its own slider position (owner index k): its surface and bed in the
+    "temperate fit" of plots/plot_section.py --sia (x scale from the grounding line's position, the geometry scaled vertically and translated, both by
+    least squares on the reference surface `ref` = (x km, Zs) over the profile's TEMPERATE range x_t .. grounding line), its basal temperature
+    T0 + 5 K Tb (jobs/sia_start.py's bed value; Tb = 0 melting) in the second panel, no water sheet. Returns the fit text, or None (no file / no
+    cold-temperate transition / no reference)."""
+    try:
+        z = np.load(path)
+        xd, bd, hd, tb = z["x"], z["bed"], z["h"], z["Tb"]
+    except Exception as e:                                           # noqa: BLE001
+        print(f"no SIA state: {e}")
+        return None
+    fl = hd * 920.0 / 1003.27 < -bd                                  # RHO_I, RHO_W of case/parameters.lua (plot_section.py)
+    i = int(np.argmax(fl)) if fl.any() else len(xd) - 1
+    xd, bd, hd, tb = xd[:i + 1], bd[:i + 1], hd[:i + 1], tb[:i + 1]
+    warm = tb >= -1e-9
+    if not warm.any() or warm[0] or xgl is None or ref is None:
+        return None
+    xk = xd / xd[-1] * xgl                                           # km
+    xt = float(xk[int(np.argmax(warm))])
+    mt = xk >= xt
+    target = np.interp(xk[mt], ref[0], ref[1])
+    (Z, c), *_ = np.linalg.lstsq(np.c_[bd[mt] + hd[mt], np.ones(int(mt.sum()))], target, rcond=None)
+    zs_fit, zb_fit = Z * (bd + hd) + c, Z * bd + c
+    rms = float(np.sqrt(np.mean((zs_fit[mt] - target) ** 2)))
+    col = "#8e44ad"
+    lab = "SIA steady state"
+    fig.add_trace(go.Scatter(x=xk, y=zs_fit, mode="lines", name=lab, legendgroup="sia", visible=False, line=dict(color=col, width=2.6, dash="dash")), 1, 1)
+    fig.add_trace(go.Scatter(x=xk, y=zb_fit, mode="lines", name="SIA bed (fitted)", legendgroup="sia", showlegend=False, visible=False,
+                             line=dict(color=col, width=1.2, dash="dot")), 1, 1)
+    fig.add_trace(go.Scatter(x=[xt], y=[float(np.interp(xt, xk, zs_fit))], mode="markers", name=f"cold / temperate transition, x = {xt:.0f} km",
+                             legendgroup="sia", visible=False, marker=dict(symbol="diamond", size=12, color=col)), 1, 1)
+    fig.add_trace(go.Scatter(x=xk, y=273.15 + 5.0 * np.minimum(tb, 0.0), mode="lines", name=lab, legendgroup="sia", showlegend=False, visible=False,
+                             line=dict(color=col, width=2.6, dash="dash")), 2, 1)
+    fig.add_trace(go.Scatter(x=[], y=[], mode="lines", name=lab, legendgroup="sia", showlegend=False, visible=False), 3, 1)
+    owner += [k] * 5
+    return (f"SIA steady state (temperate fit): transition at x = {xt:.1f} km of {xgl:.1f} km (temperate fraction {1 - xt / xgl:.3f}), z scale {Z:.0f} m, "
+            f"translated {c:+.0f} m, rms surface misfit {rms:.1f} m over {xt:.0f} .. {xgl:.0f} km")
+
+
 def main():
     a = sys.argv[1:]
     out = "sweep_profiles.html"
+    sia_T = 278.15                               # the SIA steady state's Tsurf: its own slider position (--sia-tsurf K; --no-sia: none)
+    if "--no-sia" in a:
+        a.remove("--no-sia"); sia_T = None
+    if "--sia-tsurf" in a:
+        i = a.index("--sia-tsurf"); sia_T = float(a[i + 1]); del a[i:i + 2]
     if "--out" in a:
         i = a.index("--out"); out = a[i + 1]; del a[i:i + 2]
     groups, cur = [], []
@@ -188,6 +241,25 @@ def main():
     titles = [f"Tsurf = {ts:.2f} K: {len(pts)} sweep points, d {max(q[1] for q in pts):.1f} to {min(q[1] for q in pts):.1f} km" for ts, pts in sweeps]
     steps = [dict(method="update", label=f"{ts:.2f}", args=[{"visible": [o == k for o in owner]}, {"title": titles[k]}])
              for k, (ts, _) in enumerate(sweeps)]
+    if sia_T is not None:
+        # the reference surface of the temperate fit: the point of the warmest sweep whose patch length d is nearest the SIA's own temperate length
+        ref, sh = None, None
+        try:
+            z = np.load(SIA_FILE)
+            fl = z["h"] * 920.0 / 1003.27 < -z["bed"]
+            i = int(np.argmax(fl)) if fl.any() else len(z["x"]) - 1
+            wm = z["Tb"][:i + 1] >= -1e-9
+            sh = 1.0 - float(z["x"][int(np.argmax(wm))] / z["x"][i]) if wm.any() and not wm[0] else None
+        except Exception:                                            # noqa: BLE001
+            pass
+        if sh is not None and _XGL.get("v"):
+            d_sia = sh * _XGL["v"]
+            ref = min(sweeps[-1][1], key=lambda q: abs(q[1] - d_sia))[2]
+        txt = add_sia(fig, go, owner, len(sweeps), _XGL.get("v"), ref)
+        if txt:
+            print(txt)
+            titles.append(f"SIA steady state (Tsurf = {sia_T:g} K), fitted to the temperate range of the Tsurf = {sweeps[-1][0]:.2f} K sweep")
+            steps.append(dict(method="update", label=f"{sia_T:g} (SIA)", args=[{"visible": [o == len(sweeps) for o in owner]}, {"title": titles[-1]}]))
     fig.update_xaxes(title_text="x (km)", row=3, col=1)
     # y axes fixed to the extremes over all sweeps (a little padding), so the slider does not rescale them
     for row, k in ((1, 2), (2, 3), (3, 4)):
