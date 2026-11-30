@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--deg N] [--no-sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -321,9 +321,9 @@ def main():
     frac = "--frac" in a                         # x axis = the fraction of the grounded bed that is temperate, (x_gl - x_head) / x_gl
     if frac:
         a.remove("--frac")
-    sia, sia_T = "--no-sia" not in a, 278.15                  # the SIA steady state: a marker at its temperate fraction and Tsurf (278.15 K, --sia-tsurf K to change), joined to the data by a dashed line
-    if "--no-sia" in a:
-        a.remove("--no-sia")
+    sia, sia_T = "--sia" in a, 278.15                  # the SIA steady state: a marker at its temperate fraction and Tsurf (278.15 K, --sia-tsurf K to change), joined to the data by a dashed line
+    if "--sia" in a:
+        a.remove("--sia")
     if "--sia-tsurf" in a:
         i = a.index("--sia-tsurf"); sia_T = float(a[i + 1]); del a[i:i + 2]
     global POLY_DEG
