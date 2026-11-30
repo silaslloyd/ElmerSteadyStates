@@ -10,7 +10,7 @@ free-slip side walls instead (cos(n pi y / W), wavelength 2 W / n).
        one x, as ess/spanwise.py needs), the calving front --shelf-km (15) beyond the grounding line (the steady
        unbuttressed shelf beyond carries no information the front's sea pressure does not), periodic sides (METIS with periodic partners together), res_points --fine-x m from --fine-from-km to 1005 km, --head-fine m over the head
        +- 10 km, 250 m over the grounding line band; Newton's map --map-steps; with --solver iterative (default) the
-       Stokes P1 + bubbles (ess init: a cheap inexact solve; Newton and stability: GCR + --stokes-prec ILU0 to
+       Stokes P1 + bubbles (ess init: a cheap inexact solve; Newton and stability: GCR + --stokes-prec ILU2 to
        --stokes-tol 1e-8), heat Krylov + ILU to 1e-10 (a direct MUMPS solve grows much faster than the node count in 3D);
     2. ess setup / init, the state carried across (by x columns: y-uniform), the shelf break;
     3. Newton at the source's d (the contact grounding-line rounds): a y-uniform steady state stays one, only the
@@ -79,7 +79,7 @@ def main():
     ap.add_argument("--gl-rounds", type=int, default=6)
     ap.add_argument("--shelf-km", type=float, default=15.0,
                     help="the calving front this far beyond the source's grounding line (0: the config's front)")
-    ap.add_argument("--stokes-prec", default="ILU0", help="iterative Stokes preconditioner of the Newton/stability runs")
+    ap.add_argument("--stokes-prec", default="ILU2", help="iterative Stokes preconditioner of the Newton/stability runs")
     ap.add_argument("--stokes-tol", type=float, default=1e-8, help="their Stokes tolerance (heat stays at 1e-10)")
     ap.add_argument("--stop-after", choices=("mesh", "newton"))
     ap.add_argument("--gl-rel", action="store_true",
@@ -134,7 +134,7 @@ def main():
         # GCR + Jacobi, 20 iterations), as the 3D strip configs: on the 100 km x 50 row strip at 256 ranks P2/P1 + ILU4,
         # bubbles + ILU8 and + ILU4 overflowed Elmer's ILU, and GCR + ILU1 made no progress at all from the initial
         # conditions (relative residual 1.0 through 5000 iterations). The Newton and stability runs: GCR + --stokes-prec
-        # (ILU0, as the marine strip runs of jobs/scaling_sweep.sh) to --stokes-tol, set through ESS_LINEAR_STOKES /
+        # (ILU2: ILU0 stalled at relative residual 0.995 on the 1 km strip, job 32532) to --stokes-tol, set through ESS_LINEAR_STOKES /
         # ESS_STOKES_PREC for those steps only.
         for k, v in (("linear_stokes", '"block"'), ("stokes_block_file", '"elmer/stokes_cheap.sif.in"'),
                      ("linear_heat", '"iterative"'), ("iterative_tol", "1e-10"), ("stokes_element", '"Bubbles"'),

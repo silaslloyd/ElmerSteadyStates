@@ -28,5 +28,5 @@ export ESS_NEWTON_TOL=${NEWTON_TOL:-1.25e-5}
 echo "$(date +%T) spanwise stability of $FROM_STATE (d $D_KM km): ${WIDTH_KM:-100} km x ${NY:-50}, ${SLURM_NTASKS:-?} ranks"
 python3 -u jobs/stability_spanwise.py ${CFG:-configs/flowline_rect_coarse.toml} ${GL_REL:+--gl-rel} --from-state $FROM_STATE --d-km $D_KM \
     --width-km ${WIDTH_KM:-100} --ny ${NY:-50} ${WALLS:+--walls} --fine-x ${FINE_X:-1000} --head-fine ${HEAD_FINE:-250} --gl-fine ${GL_FINE:-250} --map-steps ${MAP_STEPS:-10} --m ${M:-30} \
-    --solver ${SOLVER:-iterative} --shelf-km ${SHELF_KM:-15} --stokes-prec ${STOKES_PREC:-ILU0} --stokes-tol ${STOKES_TOL:-1e-8} ${STOP_AFTER:+--stop-after $STOP_AFTER}
+    --solver ${SOLVER:-iterative} --shelf-km ${SHELF_KM:-15} --stokes-prec ${STOKES_PREC:-ILU2} --stokes-tol ${STOKES_TOL:-1e-8} ${STOP_AFTER:+--stop-after $STOP_AFTER}
 echo "$(date +%T) done"
