@@ -38,7 +38,7 @@ def main():
     def prof(name):
         b = blk[name]
         xs = np.array([xo.get(g, np.nan) for g in b.gids]) / 1e3
-        v = x[sl[b.name]] / b.scale
+        v = x[sl[b.name]]                         # the saved state vector is in physical units (m): no division by the block scale
         bed = np.array([bo.get(g, np.nan) for g in b.gids])
         k = np.isfinite(xs)
         o = np.argsort(xs[k])
@@ -63,9 +63,12 @@ def main():
         print(f"{xg[j]:7.0f} {Bed[j]:9.1f} {Zb[j]:9.1f} {Zs[j]:9.1f} {H[j]:8.1f} {f[j]:13.1f} {abs(fp):15.2f}")
     print()
     print("fixed-geometry first-order estimate (ice thickness left as it is: the real answer needs a new Newton solve on the raised bed):")
+    print(f"  (the profile ends at x = {xg[-1]:.0f} km: targets beyond that are off this mesh)")
     for t in targets:
         j = int(np.argmin(np.abs(xg - t)))
-        if np.isfinite(f[j]):
+        if t > xg[-1]:
+            print(f"  x = {t:g} km: beyond the end of the domain ({xg[-1]:.0f} km): no bed there")
+        elif np.isfinite(f[j]):
             print(f"  grounding line at x = {t:g} km: bed up by {max(-f[j], 0.0):.0f} m (f there = {f[j]:+.0f} m)")
         else:
             print(f"  x = {t:g} km: no bed value there (beyond the grid or on the shelf)")
