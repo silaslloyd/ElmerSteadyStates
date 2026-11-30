@@ -109,9 +109,10 @@ def main():
             allp.append((xh, ts, k))
     fig = go.Figure()
     # the two edges of the consistent window, per Tsurf. A row only marks an edge where that edge is BRACKETED by the data: the left edge
-    # (the smallest consistent x) needs a not-consistent point further left (or the divide, x ~ 0), the right edge (the largest consistent x)
-    # a not-consistent point further right. A row with data near one edge only (a margin tracker's) marks that edge alone, never the other;
+    # (the smallest consistent x) needs a not-consistent point within BRACKET km to its left (or the divide, x ~ 0), the right edge (the largest
+    # consistent x) one within BRACKET km to its right. A row with data near one edge only (a margin tracker's) marks that edge alone, never the other;
     # each edge's line joins the rows where it is bracketed.
+    BRACKET = 55.0      # km: a not-consistent point farther than this from the consistent run does not bracket the edge (the sweeps' steps are 25-50 km, bisected to 2)
     byT = {}
     for x, t, k in allp:
         byT.setdefault(t, []).append((x, k))
@@ -121,9 +122,9 @@ def main():
         if not cons:
             continue
         lo, hi = min(cons), max(cons)
-        if lo <= 1.0 or any(k != "green" and x < lo for x, k in pts):
+        if lo <= 1.0 or any(k != "green" and lo - BRACKET <= x < lo for x, k in pts):
             left[t] = lo
-        if any(k != "green" and x > hi for x, k in pts):
+        if any(k != "green" and hi < x <= hi + BRACKET for x, k in pts):
             right[t] = hi
     ts_all = sorted(byT)
     if left or right:
@@ -147,8 +148,9 @@ def main():
                 # the edges interpolated linearly in Tsurf between the rows where they are bracketed (nearest value beyond the last row); rows
                 # colder than every consistent point: all orange. Cells far from every data point stay blank.
                 cons_t = [t for t, pts in byT.items() if any(k == "green" for _, k in pts)]
-                Lg = np.interp(gt, sorted(left), [left[t] for t in sorted(left)]) if left else np.full(gt.shape, -np.inf)
-                Rg = np.interp(gt, sorted(right), [right[t] for t in sorted(right)]) if right else np.full(gt.shape, np.inf)
+                # colder than the coldest row where an edge is known: that edge is unknown, so no orange / red is claimed there
+                Lg = np.interp(gt, sorted(left), [left[t] for t in sorted(left)], left=-np.inf) if left else np.full(gt.shape, -np.inf)
+                Rg = np.interp(gt, sorted(right), [right[t] for t in sorted(right)], left=np.inf) if right else np.full(gt.shape, np.inf)
                 C = np.where(XX < Lg[:, None], 1.0, np.where(XX > Rg[:, None], 2.0, 0.0))
                 if cons_t:
                     C[gt < min(cons_t) - 1e-9, :] = 1.0
