@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--out FILE.html]
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--out FILE.html]\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -22,7 +22,66 @@ _TCACHE = {}
 SPAN = 8.0     # K: how far the edges are continued beyond their coldest / warmest refined rows (clipped at the divide and the grounding line)
 
 
-def curve_edge(edge, refined, xgl, span=1.5, n=200, brackets=None):
+FITINFO = {}
+
+
+def _poly_curve(edge, refined, xgl, span, n):
+    """x(Tsurf) of an edge as a weighted least-squares POLYNOMIAL (degree 1-4 by AIC; sigma 2 km on the refined rows, 25 km on the others), instead of an
+    interpolation through the points (a refined point is only known to the bisection's 2 km, and the rows between the sweeps' gaps have no data to
+    interpolate). Rows at the divide / the grounding line are only bounds and are left out of the fit. The same polynomial continues the curve
+    beyond the data (colder, warmer) until it reaches the grounding line / the divide, its slope turns round, or `span` K are used. None if there are
+    fewer than 5 rows, they span under 0.8 K, or no degree gives a monotone curve. Returns (solid (T, x), [(way, T, x), ..]) like curve_edge."""
+    pts = sorted((t, x) for t, x in edge.items() if 1.0 < x < xgl - 1.0)
+    if len(pts) < 5:
+        return None
+    T = np.array([q[0] for q in pts])
+    X = np.array([q[1] for q in pts])
+    if T[-1] - T[0] < 0.8:
+        return None
+    sig = np.array([2.0 if t in refined else 25.0 for t in T])
+    tc = float(T.mean())
+    trend = np.sign((X[-1] - X[0]) / (T[-1] - T[0]))                  # the sign of dx/dT
+    best = None
+    for deg in range(1, min(4, len(T) - 2) + 1):
+        q = np.polyfit(T - tc, X, deg, w=1.0 / sig)
+        fx = lambda t, q=q: np.polyval(q, np.asarray(t, float) - tc)    # noqa: E731
+        dq = np.polyder(q)
+        res = float(np.sum(((fx(T) - X) / sig) ** 2))
+        aic = res + 2.0 * (deg + 1)
+        if np.any(trend * np.polyval(dq, np.linspace(T[0], T[-1], 400) - tc) <= 0):
+            continue                                                   # not monotone over the data
+        if best is None or aic < best[0]:
+            best = (aic, deg, q, fx, dq, res)
+    if best is None:
+        return None
+    _, deg, q, fx, dq, res = best
+    solid = (np.linspace(T[0], T[-1], n), fx(np.linspace(T[0], T[-1], n)))
+    out = []
+    for way, t_end, sgn in (("colder", T[0], -1.0), ("warmer", T[-1], 1.0)):
+        h = np.linspace(0.0, span, 801)
+        tt = t_end + sgn * h
+        xx = fx(tt)
+        bad = (xx < 0) | (xx > xgl) | (trend * np.polyval(dq, tt - tc) <= 0)
+        k = int(np.argmax(bad)) if bad.any() else len(h)
+        if k >= 2:
+            tt, xx = tt[:k], xx[:k]
+            if k < len(h):                                              # the limit reached: end exactly on it
+                lim = 0.0 if xx[-1] + (fx(t_end + sgn * h[k]) - xx[-1]) < 0 else xgl
+                x2 = float(fx(t_end + sgn * h[k]))
+                if x2 < 0 or x2 > xgl:
+                    lim = 0.0 if x2 < 0 else xgl
+                    fr = (lim - xx[-1]) / (x2 - xx[-1])
+                    tt = np.append(tt, tt[-1] + fr * (t_end + sgn * h[k] - tt[-1]))
+                    xx = np.append(xx, lim)
+            out.append((way, tt, xx))
+    rms = float(np.sqrt(np.mean((fx(T) - X) ** 2)))
+    FITINFO.update(deg=deg, rms=rms, n=len(T))
+    print(f"edge fit: degree {deg} polynomial x(T), {len(T)} rows, rms residual {rms:.2f} km"
+          + "".join(f"; continued {w} to x = {xx[-1]:.1f} km at {tt[-1]:.2f} K" for w, tt, xx in out))
+    return solid, out
+
+
+def curve_edge(edge, refined, xgl, span=1.5, n=200, brackets=None, fit=None):
     """A smooth curve x(Tsurf) through the refined boundary points of an edge (dict Tsurf -> head x km; refined: the Tsurf of the bisected rows) and the bracketed rows beyond them,
     shape-preserving (monotone cubic, PCHIP), and its continuation beyond the coldest and the warmest of them: the end slope and a curvature from the
     three points at that end, the curvature kept only while the slope keeps its sign over the span; clipped to the divide (x = 0) / grounding line.
@@ -30,6 +89,10 @@ def curve_edge(edge, refined, xgl, span=1.5, n=200, brackets=None):
     continuation that would not reach the grounding line (colder) / the divide (warmer) between the two is bent, a quadratic with the smooth curve's end slope,
     so that it reaches it halfway between them: the edges then close the window where the data allow.
     Returns ((T, x) arrays of the curve, [(way, T array, x array) of the continuations])."""
+    if fit == "poly":
+        r = _poly_curve(edge, refined, xgl, span, n)
+        if r is not None:
+            return r
     R = sorted(refined)
     if len(R) < 2:
         return None, []
@@ -105,12 +168,12 @@ def curve_edge(edge, refined, xgl, span=1.5, n=200, brackets=None):
     return solid, out
 
 
-def edge_poly(edge, refined, xgl, span=None, brackets=None):
+def edge_poly(edge, refined, xgl, span=None, brackets=None, fit=None):
     """(T, x) arrays of an edge's whole curve, sorted in Tsurf: the colder continuation, the smooth curve through the refined rows, the warmer
     continuation (curve_edge). None when the edge has fewer than two refined rows."""
     if not edge:
         return None
-    solid, ext = curve_edge(edge, refined, xgl, span=span or SPAN, brackets=brackets)
+    solid, ext = curve_edge(edge, refined, xgl, span=span or SPAN, brackets=brackets, fit=fit)
     if solid is None:
         return None
     T, X = [np.asarray(solid[0], float)], [np.asarray(solid[1], float)]
@@ -229,6 +292,9 @@ def num(v, default=None):
 def main():
     a = sys.argv[1:]
     out = "consistency_map.html"
+    frac = "--frac" in a                         # x axis = the fraction of the grounded bed that is temperate, (x_gl - x_head) / x_gl
+    if frac:
+        a.remove("--frac")
     if "--out" in a:
         i = a.index("--out"); out = a[i + 1]; del a[i:i + 2]
     groups, cur = [], []
@@ -319,7 +385,7 @@ def main():
             brk = closing_brackets(byT, xgl or 548.93)
             if brk:
                 print("the window must close: " + "; ".join(f"{w}: empty at {a:.2f} K, consistent at {b:.2f} K" for w, (a, b) in brk.items()))
-            polyL = edge_poly(left, refined_l, xgl or 548.93, brackets=brk)
+            polyL = edge_poly(left, refined_l, xgl or 548.93, brackets=brk, fit="poly")
             polyR = edge_poly(right, refined_r, xgl or 548.93, brackets=brk)
             d_lo, d_hi = min(t for _, t, _ in allp), max(t for _, t, _ in allp)
             t_lo, t_hi = d_lo - 0.6, d_hi + 0.6
@@ -452,10 +518,12 @@ def main():
                                  marker=dict(color="#1b7837", size=7, symbol=sym),
                                  hovertext=[f"Tsurf {t:.2f} K: {label} edge at x = {edge[t]:.2f} km" + (" (refined)" if t in refined else "") for t in et],
                                  hoverinfo="text"))
-        solid, ext = curve_edge(edge, refined, xgl or 548.93, span=SPAN, brackets=brk)
+        FITINFO.clear()
+        solid, ext = curve_edge(edge, refined, xgl or 548.93, span=SPAN, brackets=brk, fit="poly" if label == "left" else None)
         if solid is None:
             continue
-        fig.add_trace(go.Scatter(x=solid[1], y=solid[0], mode="lines", name=f"{label} edge: smooth curve through the refined boundary points",
+        how = f"degree {FITINFO['deg']} polynomial fit x(T)" if FITINFO.get("deg") else "smooth curve through the refined boundary points"
+        fig.add_trace(go.Scatter(x=solid[1], y=solid[0], mode="lines", name=f"{label} edge: {how}",
                                  line=dict(color="#1b7837", width=2.5), hoverinfo="skip"))
         for way, tt, xx in ext:
             if len(xx) < 2 or np.ptp(xx) + np.ptp(tt) < 1e-6:
@@ -467,7 +535,27 @@ def main():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
     fig.update_xaxes(range=[-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0)])      # the full range: divide (x = 0) to the grounding line
-    fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title="temperate head position x (km)",
+    xtitle = "temperate head position x (km)"
+    if frac:
+        # x -> f = 1 - x / x_gl: f = 1 the whole grounded bed temperate (head at the divide), f = 0 a patch of zero length. Done on the finished figure,
+        # so every curve, point, shading, arrow and edge is transformed the same way (the shading grids are reversed to keep x increasing).
+        X_gl = xgl or 548.93
+        for tr in fig.data:
+            if tr.x is None:
+                continue
+            xf = 1.0 - np.array(tr.x, dtype=float) / X_gl
+            if tr.type in ("heatmap", "contour"):
+                tr.x = xf[::-1]
+                tr.z = np.asarray(tr.z)[:, ::-1]
+            else:
+                tr.x = xf
+        for an in fig.layout.annotations:
+            if an.xref == "x":
+                an.x = 1.0 - an.x / X_gl
+                an.ax = 1.0 - an.ax / X_gl
+        fig.update_xaxes(range=[-0.02, 1.02])
+        xtitle = "fraction of the grounded bed that is temperate (1 = all of it, head at the divide; 0 = none)"
+    fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title=xtitle,
                       yaxis_title="surface temperature Tsurf (K)", height=820, margin=dict(b=200), legend=dict(title="point", x=1.02, xanchor="left", y=1, yanchor="top"), plot_bgcolor="#eef1f8")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: " + ", ".join(f"{k} {n}" for k, n in counts.items()))
