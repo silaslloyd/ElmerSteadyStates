@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--deg N] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--deg N] [--no-sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -295,12 +295,37 @@ def num(v, default=None):
         return default
 
 
+def sia_head(path=None):
+    """the dimensionless SIA steady state (plots/data/sia_profile.npz, as plots/plot_section.py --sia): where its bed turns from cold to temperate (Tb >= 0
+    from there to the profile's flotation point = its grounding line), as a fraction of the grounded length. Returns (x_t / x_gl, the temperate
+    fraction 1 - x_t / x_gl) or None (no file / no cold-temperate transition)."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "sia_profile.npz")
+    try:
+        z = np.load(path)
+        x, h, b, tb = z["x"], z["h"], z["bed"], z["Tb"]
+    except Exception as e:                                           # noqa: BLE001
+        print(f"no SIA state: {e}")
+        return None
+    fl = h * 920.0 / 1003.27 < -b                                    # RHO_I, RHO_W of case/parameters.lua (plot_section.py)
+    i = int(np.argmax(fl)) if fl.any() else len(x) - 1
+    warm = tb[:i + 1] >= -1e-9
+    if not warm.any() or warm[0]:
+        return None
+    xt = float(x[int(np.argmax(warm))])
+    return xt / float(x[i]), 1.0 - xt / float(x[i])
+
+
 def main():
     a = sys.argv[1:]
     out = "consistency_map.html"
     frac = "--frac" in a                         # x axis = the fraction of the grounded bed that is temperate, (x_gl - x_head) / x_gl
     if frac:
         a.remove("--frac")
+    sia, sia_T = "--no-sia" not in a, None                  # the SIA steady state as a vertical line at its temperate fraction; --sia-tsurf T: a marker at that Tsurf too
+    if "--no-sia" in a:
+        a.remove("--no-sia")
+    if "--sia-tsurf" in a:
+        i = a.index("--sia-tsurf"); sia_T = float(a[i + 1]); del a[i:i + 2]
     global POLY_DEG
     if "--deg" in a:
         i = a.index("--deg"); POLY_DEG = int(a[i + 1]); del a[i:i + 2]
@@ -551,6 +576,18 @@ def main():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
     fig.update_xaxes(range=[-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0)])      # the full range: divide (x = 0) to the grounding line
+    sh = sia_head() if sia and allp else None
+    if sh is not None:
+        xh_sia = sh[0] * (xgl or 548.93)                         # the head position on this run's grounded length
+        tl = [min(t for _, t, _ in allp) - 0.6, max(t for _, t, _ in allp) + 0.6]
+        fig.add_trace(go.Scatter(x=[xh_sia, xh_sia], y=tl, mode="lines", line=dict(color="black", width=2.5, dash="dash"),
+                                 name=f"SIA steady state: temperate from x = {xh_sia:.0f} km ({100 * sh[1]:.1f}% of the grounded bed)",
+                                 hovertext=f"SIA steady state: cold/temperate transition at x = {xh_sia:.1f} km, temperate fraction {sh[1]:.3f} (its Tsurf is not in the file)",
+                                 hoverinfo="text"))
+        if sia_T is not None:
+            fig.add_trace(go.Scatter(x=[xh_sia], y=[sia_T], mode="markers", name=f"SIA steady state at Tsurf {sia_T:g} K",
+                                     marker=dict(symbol="diamond", size=14, color="black", line=dict(color="white", width=1.5)), hoverinfo="skip"))
+        print(f"SIA steady state: cold/temperate transition at x = {xh_sia:.1f} km, temperate fraction {sh[1]:.3f}")
     xtitle = "temperate head position x (km)"
     if frac:
         # x -> f = 1 - x / x_gl: f = 1 the whole grounded bed temperate (head at the divide), f = 0 a patch of zero length. Done on the finished figure,
