@@ -33,6 +33,8 @@ def main():
     ap.add_argument("out", help="the new tables' directory")
     ap.add_argument("--params", default=os.path.join(ROOT, "case", "parameters_fine2x.lua"))
     ap.add_argument("--ics", default=os.path.join(ROOT, "case", "marine_ics"), help="the tables to take the grid and the rest from")
+    ap.add_argument("--bed", default=None, help="a bed table x(m) b(m) (jobs/linear_bed.py) in place of the ics' bed_dim.xy: the grid is extended to its end "
+                    "(spacing of the ics' grid), the other tables are resampled onto it (clamped beyond their end)")
     a = ap.parse_args()
 
     P = read_lua_params(a.params)
@@ -44,7 +46,10 @@ def main():
     xp, Hp, sp = prof[:, 0], prof[:, 1], prof[:, 2]
     xg, Hg = xp[-1], Hp[-1]
     grid = np.loadtxt(os.path.join(a.ics, "zs_dim.xy"))[:, 0]
-    bed_t = np.loadtxt(os.path.join(a.ics, "bed_dim.xy"))
+    bed_t = np.loadtxt(a.bed if a.bed else os.path.join(a.ics, "bed_dim.xy"))
+    if a.bed and bed_t[-1, 0] > grid[-1]:
+        dx = grid[1] - grid[0]
+        grid = np.arange(0.0, bed_t[-1, 0] + 0.5 * dx, dx)
     bed = np.interp(grid, bed_t[:, 0], bed_t[:, 1])
 
     # the shelf: H' = H (a - kappa H^2) / (a x) from the grounding line (RK4 on the table's grid)
@@ -71,7 +76,12 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     for name in os.listdir(a.ics):
         if name.endswith(".xy") and name not in ("zs_dim.xy", "zb_dim.xy"):
-            shutil.copy(os.path.join(a.ics, name), os.path.join(a.out, name))
+            if a.bed:                                       # on the (longer) grid; the bed is the given table
+                t = np.loadtxt(os.path.join(a.ics, name))
+                v = bed if name == "bed_dim.xy" else np.interp(grid, t[:, 0], t[:, 1])
+                np.savetxt(os.path.join(a.out, name), np.c_[grid, v], fmt="%.8g")
+            else:
+                shutil.copy(os.path.join(a.ics, name), os.path.join(a.out, name))
     np.savetxt(os.path.join(a.out, "zs_dim.xy"), np.c_[grid, zs], fmt="%.8g")
     np.savetxt(os.path.join(a.out, "zb_dim.xy"), np.c_[grid, zb], fmt="%.8g")
     print(f"ssa_tables: grounding line {xg / 1e3:.2f} km, H_g {Hg:.1f} m; shelf thickness {Hs[1]:.1f} m at the first shelf point, "

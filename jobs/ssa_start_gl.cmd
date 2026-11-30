@@ -13,6 +13,9 @@
 #
 #   GL=549 sbatch jobs/ssa_start_gl.cmd
 #   GL=549 RES=125 TAG=gl549 ARGS="--max-chunks 100" sbatch jobs/ssa_start_gl.cmd
+# BED_SHIFT (m, default none): the bed of case/marine_ics (linear) shifted up by this much and extended (jobs/linear_bed.py), the calving front moved with the
+# grounding line (FRONT_KM, default GL + 530.43: the shelf of the 585.57 km start) and the shelf break with it. A grounding line far seaward of the stable
+# one needs a shallower bed (24 m: ~1000 km):   GL=1000 BED_SHIFT=24 TAG=gl1000 sbatch jobs/ssa_start_gl.cmd
 # GL (km, default 549), RES (m, default 125), TAG (default gl<GL>), ARGS (more options of gl_branch.py; default "--max-chunks 100").
 # Every step is resumable: resubmitting resumes (raise --max-chunks to continue past the cap).
 set -e
@@ -35,13 +38,21 @@ CFG=configs/flowline_gl_fine_ssa_gl$GL.toml
 W=work/gl_ssa_gl$GL
 TABLES=case/marine_ics_ssa_gl$GL
 mkdir -p $W
-python3 jobs/ssa_start_gl_cfg.py --gl-km $GL --out $CFG
-[ -f $W/ssa_profile.csv ] || python3 diag/ssa_profile.py --params case/parameters_fine2x.lua --gl-km $GL --out $W/ssa_profile
-python3 jobs/ssa_tables.py $W/ssa_profile.csv $TABLES
+BEDARG=""; FRONTARG=""; RB=450
+if [ -n "$BED_SHIFT" ]; then
+    FRONT_KM=${FRONT_KM:-$(python3 -c "print(round($GL + 1116 - 585.57, 2))")}
+    END_KM=$(python3 -c "print(int($FRONT_KM) + 150)")
+    python3 jobs/linear_bed.py --shift $BED_SHIFT --end-km $END_KM --out $W/bed_shifted.xy
+    BEDARG="--bed $W/bed_shifted.xy"; FRONTARG="--front-km $FRONT_KM"
+    RB=$(python3 -c "print(round(450 - ($GL - 585.57), 2))")       # the shelf break of the 585.57 km start moves with the grounding line
+fi
+python3 jobs/ssa_start_gl_cfg.py --gl-km $GL $FRONTARG --out $CFG
+[ -f $W/ssa_profile.csv ] || python3 diag/ssa_profile.py --params case/parameters_fine2x.lua $BEDARG --gl-km $GL --out $W/ssa_profile
+python3 jobs/ssa_tables.py $W/ssa_profile.csv $TABLES $BEDARG
 if [ ! -f $W/start1.npz ]; then
     python3 -u -m ess setup $CFG
     python3 -u -m ess init $CFG --out $W/state0.npz
-    python3 -u jobs/shelf_break.py $W/state0.npz $W/start1.npz --strip-divide-r-km 1520.8 --r-break-km 450 --factor 30 --width-km 10 --force
+    python3 -u jobs/shelf_break.py $W/state0.npz $W/start1.npz --strip-divide-r-km 1520.8 --r-break-km $RB --factor 30 --width-km 10 --force
 fi
 python3 - <<PY
 import sys
