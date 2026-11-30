@@ -23,11 +23,12 @@ SPAN = 8.0     # K: how far the edges are continued beyond their coldest / warme
 
 
 FITINFO = {}
+MIN_DEG = 3          # the lowest degree the automatic choice tries (cubic); fewer rows than that allow: fewer
 POLY_DEG = None      # --deg N: force this polynomial degree for the edge fits (default: chosen by AIC)
 
 
 def _poly_curve(edge, refined, xgl, span, n):
-    """x(Tsurf) of an edge as a weighted least-squares POLYNOMIAL (degree 1-4 by AIC; sigma 2 km on the refined rows, 25 km on the others), instead of an
+    """x(Tsurf) of an edge as a weighted least-squares POLYNOMIAL (degree MIN_DEG (cubic) to 4 by AIC; sigma 2 km on the refined rows, 25 km on the others), instead of an
     interpolation through the points (a refined point is only known to the bisection's 2 km, and the rows between the sweeps' gaps have no data to
     interpolate). Rows at the divide / the grounding line are only bounds and are left out of the fit. The same polynomial continues the curve
     beyond the data (colder, warmer) until it reaches the grounding line / the divide, its slope turns round, or `span` K are used. None if there are
@@ -43,7 +44,7 @@ def _poly_curve(edge, refined, xgl, span, n):
     tc = float(T.mean())
     trend = np.sign((X[-1] - X[0]) / (T[-1] - T[0]))                  # the sign of dx/dT
     best = None
-    for deg in ([POLY_DEG] if POLY_DEG else range(1, min(4, len(T) - 2) + 1)):
+    for deg in ([POLY_DEG] if POLY_DEG else range(min(MIN_DEG, len(T) - 2), min(4, len(T) - 2) + 1)):
         if deg > len(T) - 2:
             continue
         q = np.polyfit(T - tc, X, deg, w=1.0 / sig)
