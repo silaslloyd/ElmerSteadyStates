@@ -9,6 +9,8 @@
 # SOLVER (iterative), SHELF_KM (15: the front beyond the GL), STOKES_PREC (ILU0), STOKES_TOL (1e-8), STOP_AFTER (mesh | newton: e.g. to time the wide strip first). Several nodes:
 # sbatch --nodes=2 --ntasks=128. Resubmitting resumes.
 #   FROM_STATE=... D_KM=339.2 sbatch jobs/flowline_stability_spanwise.cmd
+# The marine gl549 states (grounding line at 548.93 km, not the rect_coarse flowline's ~1039 km): CFG = the source state's own config (its seg's refined/<tag>.toml) and GL_REL=1
+#   CFG=work/gl_ssa_gl549/refined/<tag>.toml GL_REL=1 FROM_STATE=work/gl_ssa_gl549/sweep_gl549s100q.../points/state_01489.npz D_KM=148.9 NY=50 WIDTH_KM=100 STOP_AFTER=mesh sbatch --nodes=2 --ntasks=256 jobs/flowline_stability_spanwise.cmd
 set -e
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 mkdir -p slurms
@@ -24,7 +26,7 @@ unset ESS_SLIDING ESS_HEAT_LIMITER ESS_SEA_SPRING_DT ESS_STRAIN_HEAT_POSITIVE ES
 export ESS_NEWTON_TOL=${NEWTON_TOL:-1.25e-5}
 : "${FROM_STATE:?FROM_STATE}" "${D_KM:?D_KM}"
 echo "$(date +%T) spanwise stability of $FROM_STATE (d $D_KM km): ${WIDTH_KM:-100} km x ${NY:-50}, ${SLURM_NTASKS:-?} ranks"
-python3 -u jobs/stability_spanwise.py configs/flowline_rect_coarse.toml --from-state $FROM_STATE --d-km $D_KM \
+python3 -u jobs/stability_spanwise.py ${CFG:-configs/flowline_rect_coarse.toml} ${GL_REL:+--gl-rel} --from-state $FROM_STATE --d-km $D_KM \
     --width-km ${WIDTH_KM:-100} --ny ${NY:-50} ${WALLS:+--walls} --fine-x ${FINE_X:-1000} --map-steps ${MAP_STEPS:-10} --m ${M:-30} \
     --solver ${SOLVER:-iterative} --shelf-km ${SHELF_KM:-15} --stokes-prec ${STOKES_PREC:-ILU0} --stokes-tol ${STOKES_TOL:-1e-8} ${STOP_AFTER:+--stop-after $STOP_AFTER}
 echo "$(date +%T) done"

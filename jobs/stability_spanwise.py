@@ -81,6 +81,9 @@ def main():
     ap.add_argument("--stokes-prec", default="ILU0", help="iterative Stokes preconditioner of the Newton/stability runs")
     ap.add_argument("--stokes-tol", type=float, default=1e-8, help="their Stokes tolerance (heat stays at 1e-10)")
     ap.add_argument("--stop-after", choices=("mesh", "newton"))
+    ap.add_argument("--gl-rel", action="store_true",
+                    help="grounding-line band placed relative to the source's grounding line (fine to GL - 35 km, 250 m over GL -25 .. +25 km, 1 km beyond GL + 40 km): "
+                         "for a grounding line anywhere (the gl549 marine states); default: the rect_coarse geometry (1005 / 1015 / 1065 / 1080 km)")
     ap.add_argument("--shelf-break", default="--strip-divide-r-km 1520.8 --r-break-km 450 --factor 30 --width-km 10")
     a = ap.parse_args()
     cfg = load_config(a.config)
@@ -104,11 +107,15 @@ def main():
     front = float(cfg["case"].get("front_km", cfg["case"]["res_points"][-1][0]))
     if a.shelf_km > 0:
         front = min(front, round(xgl + a.shelf_km, 1))
-    if front <= 1015.0 + 1.0:
-        raise SystemExit(f"the front at {front:g} km leaves no room for the 250 m grounding-line band from 1015 km")
+    lo, b0, b1, b2 = ((xgl - 35.0, xgl - 25.0, xgl + 25.0, xgl + 40.0) if a.gl_rel else (1005.0, 1015.0, 1065.0, 1080.0))
+    lo, b0, b1, b2 = (round(v, 1) for v in (lo, b0, b1, b2))
+    if front <= b0 + 1.0:
+        raise SystemExit(f"the front at {front:g} km leaves no room for the 250 m grounding-line band from {b0:g} km")
+    if head + 20.0 >= lo:
+        raise SystemExit(f"the head ({head:.1f} km) is too close to the grounding-line band (fine-grid end {lo:g} km)")
     pts = [[0.0, 2000.0], [x0 - 10.0, 2000.0], [x0, f], [head - 20.0, f], [head - 10.0, hf], [head + 10.0, hf],
-           [head + 20.0, f], [1005.0, f], [1015.0, 250.0]]
-    pts += ([[1065.0, 250.0], [1080.0, 1000.0], [front, 1000.0]] if front > 1085.0 else [[front, 250.0]])
+           [head + 20.0, f], [lo, f], [b0, 250.0]]
+    pts += ([[b1, 250.0], [b2, 1000.0], [front, 1000.0]] if front > b2 + 5.0 else [[front, 250.0]])
     cfgf = os.path.join(work, "refined", f"{tag}.toml")
     os.makedirs(os.path.dirname(cfgf), exist_ok=True)
     write_config(a.config, cfgf, pts, "{work}/" + tag, None, a.map_steps)
@@ -136,7 +143,7 @@ def main():
     log(f"shelf cut: the calving front at {front:g} km, {front - xgl:.1f} km beyond the grounding line ({xgl:.2f} km)")
     log(f"source {a.from_state}: d {d:g} km, head {head:.2f} km; strip {a.width_km:g} km x {a.ny} rows "
         f"({a.width_km * 1e3 / a.ny:g} m across, {'free-slip walls' if a.walls else 'periodic sides'}: wavelengths "
-        f"{', '.join(f'{v:.4g}' for v in lam)} ... km), {f:g} m along over {x0:g} .. 1005 km, {hf:g} m at the head, "
+        f"{', '.join(f'{v:.4g}' for v in lam)} ... km), {f:g} m along over {x0:g} .. {lo:g} km, {hf:g} m at the head, "
         f"{a.solver} solves; config {cfgf}")
     renv = ({"ESS_LINEAR_STOKES": "iterative", "ESS_STOKES_PREC": a.stokes_prec}
             if a.solver == "iterative" else None)
