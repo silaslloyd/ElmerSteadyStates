@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--out FILE.html]\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--deg N] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -23,6 +23,7 @@ SPAN = 8.0     # K: how far the edges are continued beyond their coldest / warme
 
 
 FITINFO = {}
+POLY_DEG = None      # --deg N: force this polynomial degree for the edge fits (default: chosen by AIC)
 
 
 def _poly_curve(edge, refined, xgl, span, n):
@@ -42,14 +43,18 @@ def _poly_curve(edge, refined, xgl, span, n):
     tc = float(T.mean())
     trend = np.sign((X[-1] - X[0]) / (T[-1] - T[0]))                  # the sign of dx/dT
     best = None
-    for deg in range(1, min(4, len(T) - 2) + 1):
+    for deg in ([POLY_DEG] if POLY_DEG else range(1, min(4, len(T) - 2) + 1)):
+        if deg > len(T) - 2:
+            continue
         q = np.polyfit(T - tc, X, deg, w=1.0 / sig)
         fx = lambda t, q=q: np.polyval(q, np.asarray(t, float) - tc)    # noqa: E731
         dq = np.polyder(q)
         res = float(np.sum(((fx(T) - X) / sig) ** 2))
         aic = res + 2.0 * (deg + 1)
         if np.any(trend * np.polyval(dq, np.linspace(T[0], T[-1], 400) - tc) <= 0):
-            continue                                                   # not monotone over the data
+            if not POLY_DEG:
+                continue                                               # not monotone over the data
+            print(f"edge fit: the degree {deg} polynomial is not monotone over the data (its slope turns round); no continuation beyond the turn")
         if best is None or aic < best[0]:
             best = (aic, deg, q, fx, dq, res)
     if best is None:
@@ -295,6 +300,9 @@ def main():
     frac = "--frac" in a                         # x axis = the fraction of the grounded bed that is temperate, (x_gl - x_head) / x_gl
     if frac:
         a.remove("--frac")
+    global POLY_DEG
+    if "--deg" in a:
+        i = a.index("--deg"); POLY_DEG = int(a[i + 1]); del a[i:i + 2]
     if "--out" in a:
         i = a.index("--out"); out = a[i + 1]; del a[i:i + 2]
     groups, cur = [], []
@@ -386,7 +394,7 @@ def main():
             if brk:
                 print("the window must close: " + "; ".join(f"{w}: empty at {a:.2f} K, consistent at {b:.2f} K" for w, (a, b) in brk.items()))
             polyL = edge_poly(left, refined_l, xgl or 548.93, brackets=brk, fit="poly")
-            polyR = edge_poly(right, refined_r, xgl or 548.93, brackets=brk)
+            polyR = edge_poly(right, refined_r, xgl or 548.93, brackets=brk, fit="poly")
             d_lo, d_hi = min(t for _, t, _ in allp), max(t for _, t, _ in allp)
             t_lo, t_hi = d_lo - 0.6, d_hi + 0.6
             if polyL is not None and polyR is not None:             # the grid reaches the ends of the continued edges, at most 2.5 K beyond the data
@@ -519,7 +527,7 @@ def main():
                                  hovertext=[f"Tsurf {t:.2f} K: {label} edge at x = {edge[t]:.2f} km" + (" (refined)" if t in refined else "") for t in et],
                                  hoverinfo="text"))
         FITINFO.clear()
-        solid, ext = curve_edge(edge, refined, xgl or 548.93, span=SPAN, brackets=brk, fit="poly" if label == "left" else None)
+        solid, ext = curve_edge(edge, refined, xgl or 548.93, span=SPAN, brackets=brk, fit="poly")
         if solid is None:
             continue
         how = f"degree {FITINFO['deg']} polynomial fit x(T)" if FITINFO.get("deg") else "smooth curve through the refined boundary points"
