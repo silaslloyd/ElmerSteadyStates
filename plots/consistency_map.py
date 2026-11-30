@@ -321,7 +321,7 @@ def main():
     frac = "--frac" in a                         # x axis = the fraction of the grounded bed that is temperate, (x_gl - x_head) / x_gl
     if frac:
         a.remove("--frac")
-    sia, sia_T = "--no-sia" not in a, None                  # the SIA steady state as a vertical line at its temperate fraction; --sia-tsurf T: a marker at that Tsurf too
+    sia, sia_T = "--no-sia" not in a, 278.15                  # the SIA steady state: a marker at its temperate fraction and Tsurf (278.15 K, --sia-tsurf K to change), joined to the data by a dashed line
     if "--no-sia" in a:
         a.remove("--no-sia")
     if "--sia-tsurf" in a:
@@ -426,6 +426,8 @@ def main():
             if polyL is not None and polyR is not None:             # the grid reaches the ends of the continued edges, at most 2.5 K beyond the data
                 t_lo = max(min(t_lo, max(polyL[0][0], polyR[0][0]) - 0.05), d_lo - 2.5)
                 t_hi = min(max(t_hi, min(polyL[0][-1], polyR[0][-1]) + 0.05), d_hi + 2.5)
+            if sia and sia_T is not None:
+                t_hi = max(t_hi, sia_T + 0.4)                       # the grid (and so the shading) reaches the SIA state's Tsurf
             gx = np.linspace(-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0), 400)
             gt = np.linspace(t_lo, t_hi, max(160, int(round(160 * (t_hi - t_lo) / (d_hi - d_lo + 1.2)))))
             XX, TT = np.meshgrid(gx, gt)
@@ -579,14 +581,16 @@ def main():
     sh = sia_head() if sia and allp else None
     if sh is not None:
         xh_sia = sh[0] * (xgl or 548.93)                         # the head position on this run's grounded length
-        tl = [min(t for _, t, _ in allp) - 0.6, max(t for _, t, _ in allp) + 0.6]
+        tl = [min(t for _, t, _ in allp) - 0.6, sia_T if sia_T is not None else max(t for _, t, _ in allp) + 0.6]
         fig.add_trace(go.Scatter(x=[xh_sia, xh_sia], y=tl, mode="lines", line=dict(color="black", width=2.5, dash="dash"),
-                                 name=f"SIA steady state: temperate from x = {xh_sia:.0f} km ({100 * sh[1]:.1f}% of the grounded bed)",
+                                 name=f"SIA steady state: same temperate fraction ({100 * sh[1]:.1f}%)",
                                  hovertext=f"SIA steady state: cold/temperate transition at x = {xh_sia:.1f} km, temperate fraction {sh[1]:.3f} (its Tsurf is not in the file)",
                                  hoverinfo="text"))
         if sia_T is not None:
-            fig.add_trace(go.Scatter(x=[xh_sia], y=[sia_T], mode="markers", name=f"SIA steady state at Tsurf {sia_T:g} K",
-                                     marker=dict(symbol="diamond", size=14, color="black", line=dict(color="white", width=1.5)), hoverinfo="skip"))
+            fig.add_trace(go.Scatter(x=[xh_sia], y=[sia_T], mode="markers", name=f"SIA steady state (Tsurf {sia_T:g} K, {100 * sh[1]:.1f}% temperate)",
+                                     marker=dict(symbol="diamond", size=15, color="black", line=dict(color="white", width=1.5)),
+                                     hovertext=f"SIA steady state: Tsurf {sia_T:g} K, cold/temperate transition at x = {xh_sia:.1f} km, temperate fraction {sh[1]:.3f}",
+                                     hoverinfo="text"))
         print(f"SIA steady state: cold/temperate transition at x = {xh_sia:.1f} km, temperate fraction {sh[1]:.3f}")
     xtitle = "temperate head position x (km)"
     if frac:
