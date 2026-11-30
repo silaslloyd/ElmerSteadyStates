@@ -21,10 +21,13 @@ _TCACHE = {}
 SPAN = 8.0     # K: how far the edges are continued beyond their coldest / warmest refined rows (clipped at the divide and the grounding line)
 
 
-def curve_edge(edge, refined, xgl, span=1.5, n=200):
+def curve_edge(edge, refined, xgl, span=1.5, n=200, brackets=None):
     """A smooth curve x(Tsurf) through the refined boundary points of an edge (dict Tsurf -> head x km; refined: the Tsurf of the bisected rows) and the bracketed rows beyond them,
     shape-preserving (monotone cubic, PCHIP), and its continuation beyond the coldest and the warmest of them: the end slope and a curvature from the
     three points at that end, the curvature kept only while the slope keeps its sign over the span; clipped to the divide (x = 0) / grounding line.
+    brackets {"colder": (T_far, T_near), "warmer": (...)} (closing_brackets): the data say the window is empty at T_far and has consistent states at T_near. A
+    continuation that would not reach the grounding line (colder) / the divide (warmer) between the two is bent, a quadratic with the smooth curve's end slope,
+    so that it reaches it halfway between them: the edges then close the window where the data allow.
     Returns ((T, x) arrays of the curve, [(way, T array, x array) of the continuations])."""
     R = sorted(refined)
     if len(R) < 2:
@@ -57,9 +60,33 @@ def curve_edge(edge, refined, xgl, span=1.5, n=200):
                 s_e = ma - c * g[0] / 2 if way == "colder" else mb + c * g[1] / 2     # the slope AT the end point
         if s_e * (X[-1] - X[0]) <= 0:                                # not the overall trend of the edge: no curvature, the overall slope
             s_e, c = (X[-1] - X[0]) / (R[-1] - R[0]), 0.0
-        h = (-1.0 if way == "colder" else 1.0) * np.linspace(0.0, span, n // 4)
+        try:                                                         # C1 with the smooth curve: its own slope at this end
+            s_c = float(df(te))
+            if s_c * s_e > 0:
+                s_e = s_c
+        except Exception:                                            # noqa: BLE001
+            pass
+        sgn = -1.0 if way == "colder" else 1.0
+        span_w = span
+        h = sgn * np.linspace(0.0, span_w, 4001)
         if np.any((s_e + c * h) * s_e <= 0):
             c = 0.0                                                  # the curvature would turn the slope round: straight on
+        br = (brackets or {}).get(way)
+        lim_w = xgl if way == "colder" else 0.0
+        if br is not None and (lim_w - xe) * (-s_e if way == "colder" else s_e) > 0:
+            lo_b, hi_b = sorted(br)
+            xn = xe + s_e * h + 0.5 * c * h * h
+            hit = np.flatnonzero((xn < 0) | (xn > xgl))
+            t_hit = float(te + h[hit[0]]) if len(hit) else None
+            if t_hit is None or not (lo_b < t_hit < hi_b):
+                t_t = 0.5 * (lo_b + hi_b)
+                h_t = t_t - te
+                if sgn * h_t > 0.02:
+                    c = 2.0 * (lim_w - xe - s_e * h_t) / h_t ** 2
+                    span_w = min(span, abs(h_t) * 1.02)
+                    print(f"edge continued {way}: bent to close the window at {t_t:.2f} K (the data: empty at {br[0]:.2f} K, consistent at {br[1]:.2f} K; "
+                          f"the unconstrained continuation {'did not reach the limit' if t_hit is None else f'reached it at {t_hit:.2f} K'})")
+        h = sgn * np.linspace(0.0, span_w, 160)
         xs = xe + s_e * h + 0.5 * c * h * h
         tt = te + h
         keep = [0]
@@ -77,12 +104,12 @@ def curve_edge(edge, refined, xgl, span=1.5, n=200):
     return solid, out
 
 
-def edge_poly(edge, refined, xgl, span=None):
+def edge_poly(edge, refined, xgl, span=None, brackets=None):
     """(T, x) arrays of an edge's whole curve, sorted in Tsurf: the colder continuation, the smooth curve through the refined rows, the warmer
     continuation (curve_edge). None when the edge has fewer than two refined rows."""
     if not edge:
         return None
-    solid, ext = curve_edge(edge, refined, xgl, span=span or SPAN)
+    solid, ext = curve_edge(edge, refined, xgl, span=span or SPAN, brackets=brackets)
     if solid is None:
         return None
     T, X = [np.asarray(solid[0], float)], [np.asarray(solid[1], float)]
@@ -95,6 +122,24 @@ def edge_poly(edge, refined, xgl, span=None):
     T, X = T[o], X[o]
     keep = np.r_[True, np.diff(T) > 1e-9]
     return T[keep], X[keep]
+
+
+def closing_brackets(byT, xgl, cover=60.0, min_pts=5):
+    """Where the window must close, from the rows of the data: {"colder": (T_far, T_near), "warmer": (T_far, T_near)} with T_near the coldest (warmest) Tsurf with a
+    consistent point and T_far the nearest colder (warmer) row with at least min_pts points, none consistent, and points within `cover` km of the grounding
+    line (colder) / the divide (warmer), where the window would be: the window is empty there."""
+    gT = sorted(t for t, pts in byT.items() if any(k == "green" for _, k in pts))
+    out = {}
+    if not gT:
+        return out
+    t0, t1 = gT[0], gT[-1]
+    cold = [t for t, pts in byT.items() if t < t0 and len(pts) >= min_pts and max(x for x, _ in pts) >= xgl - cover]
+    warm = [t for t, pts in byT.items() if t > t1 and len(pts) >= min_pts and min(x for x, _ in pts) <= cover]
+    if cold:
+        out["colder"] = (max(cold), t0)
+    if warm:
+        out["warmer"] = (min(warm), t1)
+    return out
 
 
 def window_classes(polyL, polyR, gt, XX, xgl):
@@ -263,13 +308,18 @@ def main():
     # phase-space shading: every cell of the (x, Tsurf) plane takes the class of its nearest data point (distances in units of
     # LX km and LT K); cells farther than REACH from every point (beyond how far a sweep has got) stay blank
     LX, LT, REACH = 25.0, 1.0, 1.2
+    brk = {}
     if allp:
         try:
             import numpy as np
             from scipy.spatial import cKDTree
             P = np.array([(x / LX, t / LT) for x, t, _ in allp])
             code = np.array([{"green": 0, "orange": 1, "red": 2}[k] for _, _, k in allp], float)
-            polyL, polyR = edge_poly(left, refined_l, xgl or 548.93), edge_poly(right, refined_r, xgl or 548.93)
+            brk = closing_brackets(byT, xgl or 548.93)
+            if brk:
+                print("the window must close: " + "; ".join(f"{w}: empty at {a:.2f} K, consistent at {b:.2f} K" for w, (a, b) in brk.items()))
+            polyL = edge_poly(left, refined_l, xgl or 548.93, brackets=brk)
+            polyR = edge_poly(right, refined_r, xgl or 548.93, brackets=brk)
             d_lo, d_hi = min(t for _, t, _ in allp), max(t for _, t, _ in allp)
             t_lo, t_hi = d_lo - 0.6, d_hi + 0.6
             if polyL is not None and polyR is not None:             # the grid reaches the ends of the continued edges, at most 2.5 K beyond the data
@@ -401,7 +451,7 @@ def main():
                                  marker=dict(color="#1b7837", size=7, symbol=sym),
                                  hovertext=[f"Tsurf {t:.2f} K: {label} edge at x = {edge[t]:.2f} km" + (" (refined)" if t in refined else "") for t in et],
                                  hoverinfo="text"))
-        solid, ext = curve_edge(edge, refined, xgl or 548.93, span=SPAN)
+        solid, ext = curve_edge(edge, refined, xgl or 548.93, span=SPAN, brackets=brk)
         if solid is None:
             continue
         fig.add_trace(go.Scatter(x=solid[1], y=solid[0], mode="lines", name=f"{label} edge: smooth curve through the refined boundary points",
