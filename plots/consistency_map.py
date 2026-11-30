@@ -91,6 +91,40 @@ def tsurf_of(csvfile):
         _TCACHE[d] = t
     return _TCACHE[d]
 
+
+def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
+    """(x head km, Tsurf K, |mu| of the most unstable OSCILLATING (complex) Ritz mode, converged?, folder) per Arnoldi folder: state_NNNNN has d = NNNNN x 100 m,
+    x = x_gl - d (x_gl from the points' x_gl_km: 548.93); Tsurf = p of stability.npz. Folders without a complex pair or without Tsurf are skipped."""
+    out = []
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        from ess.linalg import ArnoldiState, ritz
+    except Exception as e:                                       # noqa: BLE001
+        print(f"no stability colouring: {e}")
+        return out
+    for fo in sorted(glob.glob(pattern)):
+        m = re.search(r"state_(\d+)$", fo.rstrip("/"))
+        ck, base = os.path.join(fo, "arnoldi.npz"), os.path.join(fo, "stability.npz")
+        if not m or not os.path.exists(ck) or not os.path.exists(base):
+            continue
+        try:
+            with np.load(base) as zb:
+                tsurf = float(zb["p"])
+            with np.load(ck) as z:
+                st = ArnoldiState(np.array(z["V"]), np.array(z["H"]), int(z["k"]))
+            mu, _, res = ritz(st)
+        except Exception as e:                                   # noqa: BLE001
+            print(f"skip {fo}: {e}")
+            continue
+        mu = np.asarray(mu)
+        aw = np.abs(mu)
+        cx = [i for i in range(len(mu)) if mu[i].imag > 1e-8 * max(aw[i], 1e-300)]
+        if not cx:
+            continue
+        i = max(cx, key=lambda j: aw[j])
+        out.append((548.93 - int(m.group(1)) / 10.0, tsurf, float(aw[i]), bool(res[i] <= 1e-3 * aw[i]), os.path.basename(fo.rstrip("/"))))
+    return out
+
 import plotly.graph_objects as go
 
 
@@ -221,10 +255,40 @@ def main():
                 Z = np.where(dist.reshape(XX.shape) < REACH, C, np.nan)
             else:
                 Z = np.where(dist < REACH, code[idx], np.nan).reshape(XX.shape)
+            sp = stability_points()
+            green = (Z == 0.0)
             col = [[0, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(255,150,0,0.28)"],
                    [2 / 3, "rgba(255,150,0,0.28)"], [2 / 3, "rgba(220,30,30,0.28)"], [1, "rgba(220,30,30,0.28)"]]
-            fig.add_trace(go.Heatmap(x=gx, y=gt, z=Z, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
-                                     xgap=0, ygap=0, name="shading"))
+            if len(sp) >= 3:
+                # consistent cells: ln|mu| of the most unstable oscillating mode, interpolated between the Arnoldi points (linear inside their hull, nearest
+                # outside it; the points sit on the boundaries so this fills the window between them). White = |mu| 1, red unstable, blue stable.
+                from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+                SP = np.array([(x / LX, t / LT) for x, t, *_ in sp])
+                SV = np.array([np.log(a) for _, _, a, *_ in sp])
+                Q = np.c_[XX.ravel() / LX, TT.ravel() / LT]
+                try:
+                    V = LinearNDInterpolator(SP, SV)(Q)
+                except Exception:                                    # noqa: BLE001  (collinear points: no hull)
+                    V = np.full(len(Q), np.nan)
+                V = np.where(np.isnan(V), NearestNDInterpolator(SP, SV)(Q), V).reshape(XX.shape)
+                amax = max(float(np.max(np.abs(SV))), 0.02)
+                Zg = np.where(green, V, np.nan)
+                Zo = np.where(green, np.nan, Z)
+                fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip",
+                                         xgap=0, ygap=0, name="ln|mu|", colorbar=dict(title="ln|mu| of the most<br>unstable oscillating mode<br>(white = |mu| 1)")))
+                fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
+                                         xgap=0, ygap=0, name="shading"))
+                fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)})",
+                                         marker=dict(symbol="star", size=13, color=[float(np.log(p[2])) for p in sp], colorscale="RdBu_r", cmin=-amax, cmax=amax,
+                                                     cmid=0.0, line=dict(color="black", width=1.2)),
+                                         hovertext=[f"{p[4]}: Tsurf {p[1]:.2f} K, x = {p[0]:.1f} km<br>|mu| = {p[2]:.4f} (oscillating)" + ("" if p[3] else " - not converged") for p in sp],
+                                         hoverinfo="text"))
+                print("Arnoldi points: " + ", ".join(f"{p[4]} {p[1]:.2f} K x {p[0]:.1f} |mu| {p[2]:.4f}" for p in sp))
+            else:
+                if sp:
+                    print(f"only {len(sp)} Arnoldi point(s): need 3 to interpolate, consistent cells stay green")
+                fig.add_trace(go.Heatmap(x=gx, y=gt, z=Z, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
+                                         xgap=0, ygap=0, name="shading"))
         except Exception as e:                     # noqa: BLE001
             print(f"no shading: {e}")
     # every bracketed edge row as a marker; through the refined (bisected) ones a smooth curve, continued beyond its ends (dotted)
