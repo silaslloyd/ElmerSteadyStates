@@ -423,6 +423,13 @@ def main():
                 Z = np.where(dist.reshape(XX.shape) < REACH, C, np.nan)
             else:
                 Z = np.where(dist < REACH, code[idx], np.nan).reshape(XX.shape)
+            for cid, txt, colr in ((2, "no thermal state consistent<br>with temperate fraction", "#8b1a1a"),
+                                   (1, "no hydrology state consistent<br>with temperate fraction", "#8a5200")):
+                jj, ii = np.nonzero(Z == cid)                       # the label sits on the cell of that class nearest its centroid, so always inside it
+                if len(jj):
+                    k = int(np.argmin(((jj - jj.mean()) / len(gt)) ** 2 + ((ii - ii.mean()) / len(gx)) ** 2))
+                    fig.add_annotation(x=float(gx[ii[k]]), y=float(gt[jj[k]]), xref="x", yref="y", text=txt, showarrow=False,
+                                       font=dict(size=15, color=colr), bgcolor="rgba(255,255,255,0.55)")
             sp = stability_points()
             green = (Z == 0.0)
             inw = green
@@ -561,7 +568,8 @@ def main():
         for an in fig.layout.annotations:
             if an.xref == "x":
                 an.x = 1.0 - an.x / X_gl
-                an.ax = 1.0 - an.ax / X_gl
+                if an.ax is not None:
+                    an.ax = 1.0 - an.ax / X_gl
         fig.update_xaxes(range=[-0.02, 1.02])
         xtitle = "fraction of the grounded bed that is temperate (1 = all of it, head at the divide; 0 = none)"
     fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title=xtitle,
