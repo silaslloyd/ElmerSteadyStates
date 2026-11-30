@@ -15,7 +15,7 @@ if [ -n "$J" ] && [ -f "$J" ]; then
     ID=$(echo "$J" | grep -o '[0-9]*\.out' | tr -d '.out')
     echo "=== 3D case: $J   (last written $(date -r "$J" '+%H:%M:%S'), $(( ($(date +%s) - $(date -r "$J" +%s)) / 60 )) min ago)"
     echo "  Newton:"
-    grep "rms(F)\|rejected\|converged\|not converge\|ERROR" "$J" | tail -5 | cut -c1-175 | sed 's/^/    /'
+    grep "rms(F)\|gmres\|rejected\|converged\|not converge\|ERROR" "$J" | tail -6 | cut -c1-175 | sed 's/^/    /'
     echo "  Arnoldi / stages:"
     grep -i "arnoldi\|== stage\|wrote\|ritz\|step .* of\|finished\|grounding line" "$J" | tail -3 | cut -c1-175 | sed 's/^/    /'
     [ -n "$ID" ] && sacct -j "$ID" --format=JobID,State,Elapsed -n 2>/dev/null | tail -3 | sed 's/^/  sacct /'
