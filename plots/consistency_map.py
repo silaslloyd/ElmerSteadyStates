@@ -295,17 +295,35 @@ def main():
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip", zsmooth="best",
                                          xgap=0, ygap=0, name="ln|mu|", colorbar=dict(orientation="h", x=0.4, xanchor="center", y=-0.17, yanchor="top", len=0.55, thickness=14,
                                                        title=dict(text="ln|mu| of the most unstable oscillating mode (white = |mu| 1; red unstable, blue stable; arrows: direction of increasing |mu|)", side="top"))))
-                # the zero curve: ln|mu| = 0 (|mu| = 1, marginal stability) of the interpolated field, EXTRAPOLATED over the whole plot (not only the
-                # consistent window): the fit's plane + radial trend continued beyond the Arnoldi points
+                # the zero curve: ln|mu| = 0 (|mu| = 1, marginal stability), EXTRAPOLATED from the Arnoldi points: the RBF field above if it changes sign
+                # on the plot, else a least-squares PLANE ln|mu| = a + b x + c Tsurf through the points, whose zero line is drawn where it crosses the plot
                 if np.nanmin(V) < 0.0 < np.nanmax(V):
                     fig.add_trace(go.Contour(x=gx, y=gt, z=V, contours=dict(start=0.0, end=0.0, size=1.0, coloring="lines", showlabels=False),
                                              line=dict(color="red", width=3, dash="dash"), showscale=False, hoverinfo="skip",
                                              name="|mu| = 1 (marginal, extrapolated)", showlegend=True))
-                    print("zero curve |mu| = 1 drawn (dashed red, extrapolated over the plot)")
+                    print("zero curve |mu| = 1 drawn from the interpolated field (dashed red)")
                 else:
-                    print(f"no zero curve: the fitted ln|mu| over the plot spans {np.nanmin(V):+.3f} to {np.nanmax(V):+.3f} (no sign change)")
-                    fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.01, xanchor="left", yanchor="bottom", showarrow=False, bgcolor="rgba(255,255,255,0.8)",
-                                       text=f"no |mu| = 1 curve even extrapolated: fitted |mu| over the plot spans {np.exp(np.nanmin(V)):.3f} to {np.exp(np.nanmax(V)):.3f}")
+                    A = np.c_[np.ones(len(SP)), SP]
+                    coef = np.linalg.lstsq(A, SV, rcond=None)[0]            # in the (x / LX, T / LT) units
+                    a0, bx, cT = coef[0], coef[1] / LX, coef[2] / LT      # per km, per K
+                    print(f"plane fit ln|mu| = {a0:+.3f} {bx:+.5f} x(km) {cT:+.4f} T(K); the fitted RBF field spans {np.nanmin(V):+.3f} to {np.nanmax(V):+.3f}")
+                    xs0 = np.linspace(gx[0], gx[-1], 200)
+                    drew = False
+                    if abs(cT) > 1e-12:
+                        T0 = -(a0 + bx * xs0) / cT                           # Tsurf where the plane is 0 at each x
+                        ok = (T0 >= gt[0]) & (T0 <= gt[-1])
+                        if ok.sum() > 1:
+                            fig.add_trace(go.Scatter(x=np.where(ok, xs0, np.nan), y=np.where(ok, T0, np.nan), mode="lines",
+                                                     line=dict(color="red", width=3, dash="dash"), name="|mu| = 1 (marginal, plane-extrapolated)", hoverinfo="skip"))
+                            drew = True
+                    if not drew and abs(bx) > 1e-12:
+                        Tm = 0.5 * (gt[0] + gt[-1])
+                        X0 = -(a0 + cT * Tm) / bx
+                        fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.01, xanchor="left", yanchor="bottom", showarrow=False, bgcolor="rgba(255,255,255,0.8)",
+                                           text=f"plane-extrapolated |mu| = 1 lies off the plot (at x = {X0:.0f} km for Tsurf {Tm:.1f} K)")
+                    elif not drew:
+                        fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.01, xanchor="left", yanchor="bottom", showarrow=False, bgcolor="rgba(255,255,255,0.8)",
+                                           text="|mu| does not trend to 1 on this plot")
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
                                          xgap=0, ygap=0, name="shading"))
                 fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)})",
