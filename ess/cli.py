@@ -1268,6 +1268,7 @@ def cmd_hydro_check(args):
     and the Creyts-Schoof water sheet of the temperate patch (patch_hydrology_cs), exactly as ess sweep evaluates a point. The state needs the hydrology
     diagnostics (ess run --hydro-diag). --d-km: the patch length (default the whole grounded bed: fully temperate); the state's own ColdTempMask is
     used as it is (jobs/gl_temperate_check.cmd sets it temperate everywhere). One row is appended to --csv."""
+    import csv
     cfg, model, saved = _setup(args)
     if not _marine(model):
         raise SystemExit("ess hydro-check: marine configs only")
