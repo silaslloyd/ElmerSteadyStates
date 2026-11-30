@@ -164,6 +164,8 @@ def add_sia(fig, go, owner, k, xgl, ref, path=SIA_FILE, vis=False):
     xd, bd, hd, tb = xd[:i + 1], bd[:i + 1], hd[:i + 1], tb[:i + 1]
     warm = tb >= -1e-9
     if not warm.any() or warm[0] or xgl is None or ref is None:
+        print(f"no SIA state drawn: cold/temperate transition {'found' if warm.any() and not warm[0] else 'NOT found'}, grounding line "
+              f"{'unknown (no meta::x_gl in the states)' if xgl is None else f'{xgl:.1f} km'}, reference surface {'missing' if ref is None else 'ok'}")
         return None
     xk = xd / xd[-1] * xgl                                           # km
     xt = float(xk[int(np.argmax(warm))])
@@ -258,6 +260,7 @@ def main():
                 sh = 1.0 - float(z["x"][int(np.argmax(wm))] / z["x"][i]) if wm.any() and not wm[0] else None
             except Exception:                                        # noqa: BLE001
                 pass
+            print(f"SIA steady state: slider position Tsurf {sweeps[kb][0]:.2f} K ({len(sweeps[kb][1])} points), grounding line {_XGL.get('v')}, temperate fraction {sh}")
             if sh is not None and _XGL.get("v"):
                 ref = min(sweeps[kb][1], key=lambda q: abs(q[1] - sh * _XGL["v"]))[2]
             txt = add_sia(fig, go, owner, kb, _XGL.get("v"), ref, vis=(kb == k0))
