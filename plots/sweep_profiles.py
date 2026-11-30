@@ -215,6 +215,7 @@ def main():
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06,
                         subplot_titles=("surface elevation Zs (m)", "bed temperature at the ice base (K)", "water sheet thickness on the bed, steady-state hydrology (m)"))
     owner = []                                   # per trace: the sweep it belongs to
+    k0 = min(range(len(sweeps)), key=lambda j: abs(sweeps[j][0] - sia_T)) if sia_T is not None else 0     # the slider opens at the SIA's Tsurf (the base sweep)
     for k, (ts, pts) in enumerate(sweeps):
         ds = [q[1] for q in pts]
         lo, hi = min(ds), max(ds)
@@ -232,7 +233,7 @@ def main():
             lab = f"d = {d:.1f} km"
             first = lab not in seen                  # two states at the same d (overlapping segments, a bisection point): one legend entry, both toggle together
             seen.add(lab)
-            vis = k == 0
+            vis = k == k0
             fig.add_trace(go.Scatter(x=s[0], y=s[1], mode="lines", name=lab, legendgroup=lab, showlegend=first, visible=vis, line=dict(color=c, width=1.5)), 1, 1)
             fig.add_trace(go.Scatter(x=b[0], y=b[1], mode="lines", name=lab, legendgroup=lab, showlegend=False, visible=vis, line=dict(color=c, width=1.5)), 2, 1)
             fig.add_trace(go.Scatter(x=h[0] if h is not None else [], y=h[1] if h is not None else [], mode="lines", name=lab, legendgroup=lab,
@@ -259,7 +260,7 @@ def main():
                 pass
             if sh is not None and _XGL.get("v"):
                 ref = min(sweeps[kb][1], key=lambda q: abs(q[1] - sh * _XGL["v"]))[2]
-            txt = add_sia(fig, go, owner, kb, _XGL.get("v"), ref, vis=(kb == 0))
+            txt = add_sia(fig, go, owner, kb, _XGL.get("v"), ref, vis=(kb == k0))
             if txt:
                 print(txt)
     fig.update_xaxes(title_text="x (km)", row=3, col=1)
@@ -269,8 +270,8 @@ def main():
         v = v[np.isfinite(v)]
         pad = 0.03 * (v.max() - v.min() or 1.0)
         fig.update_yaxes(range=[float(v.min() - pad), float(v.max() + pad)], row=row, col=1)
-    fig.update_layout(title=titles[0], height=1250, legend=dict(title="patch length d"), hovermode="x unified",
-                      sliders=[dict(active=0, steps=steps, currentvalue=dict(prefix="Tsurf (K) = "), pad=dict(t=40))])
+    fig.update_layout(title=titles[k0], height=1250, legend=dict(title="patch length d"), hovermode="x unified",
+                      sliders=[dict(active=k0, steps=steps, currentvalue=dict(prefix="Tsurf (K) = "), pad=dict(t=40))])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: {len(sweeps)} sweeps, Tsurf " + ", ".join(f"{ts:.2f}" for ts, _ in sweeps))
 
