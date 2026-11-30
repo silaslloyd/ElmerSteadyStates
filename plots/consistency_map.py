@@ -421,6 +421,15 @@ def main():
                 print("the window must close: " + "; ".join(f"{w}: empty at {a:.2f} K, consistent at {b:.2f} K" for w, (a, b) in brk.items()))
             polyL = edge_poly(left, refined_l, xgl or 548.93, brackets=brk, fit="poly")
             polyR = edge_poly(right, refined_r, xgl or 548.93, brackets=brk, fit="poly")
+            try:                                                   # the fitted edges, for the margin trackers' first predictions (jobs/gl_margin_track.py edge_prior)
+                import json
+                curves = {n: {"T": [round(float(v), 4) for v in pl[0]], "x": [round(float(v), 3) for v in pl[1]]}
+                          for n, pl in (("left", polyL), ("right", polyR)) if pl is not None}
+                with open(os.path.join(os.path.dirname(os.path.abspath(out)), "edge_curves.json"), "w") as fh:
+                    json.dump(curves, fh)
+                print(f"edge curves written: {os.path.join(os.path.dirname(os.path.abspath(out)), 'edge_curves.json')}")
+            except Exception as e:                                 # noqa: BLE001
+                print(f"no edge_curves.json: {e}")
             d_lo, d_hi = min(t for _, t, _ in allp), max(t for _, t, _ in allp)
             t_lo, t_hi = d_lo - 0.6, d_hi + 0.6
             if polyL is not None and polyR is not None:             # the grid reaches the ends of the continued edges, at most 2.5 K beyond the data

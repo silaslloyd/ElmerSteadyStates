@@ -17,7 +17,7 @@ C_CFG (the consistent state's config; default from its path: seg_<tag>/ -> refin
 LABEL (the track's name, default mg; output work/gl_ssa_gl549/margin_<LABEL>/ and sweep_<LABEL>_t..), PFX (the segment prefix: ONE per track, default y;
 segment folders <PFX><step 2 digits><chunk letter><head 4 digits>, never reused by another track), DT (K, signed, 0.1), NSTEPS (6), BISECT (2 km),
 EXT (first chunk length, 10 km), EXT_MIN (6), MAXEXT (40), STEP (5 km: the sweep's steps), TAG (the branch, default from the start Tsurf: gl549s100 + p q r t for +1..+4 K, m n o for -1..-3 K), FINE (head band, m, 100),
-EXTRAP (1: on; 0: off) predicts each step's boundary from the last three rows (quadratic through three, linear through two) and sets the search
+EXTRAP (1: on; 0: off) predicts each step's boundary (the first steps, with no rows of its own, from the consistency map's fitted edge curves, work/gl_ssa_gl549/edge_curves.json, if the map was built) from the last three rows (quadratic through three, linear through two) and sets the search
 chunk to reach that position plus a margin (1.5 x the last prediction error + 2 x BISECT, at least 4 km), with coarser sweep steps on the approach
 (STEP_MAX, default 10 km: the approach steps are the distance / 2, between STEP and STEP_MAX; the first change of consistency is bisected as before),
 DRY=1 (print only). Resubmitting continues from the last row of margin.csv.
@@ -202,6 +202,35 @@ def find_flip(start, pts, u):
     return None
 
 
+def edge_prior(T_prev, head_prev, T_new, xgl):
+    """the boundary's expected head position (as d, km) at T_new from the CONSISTENCY MAP's fitted edge curves (work/gl_ssa_gl549/edge_curves.json, written by
+    plots/consistency_map.py from every sweep and tracker point): the edge curve (left / right) that passes nearest this track's last boundary (within 60 km)
+    gives the shift in head position between T_prev and T_new, added to this track's own last boundary. For the steps where the track has no history of its
+    own (the first, after which predict_boundary takes over): a boundary near the divide moves 30-50 km per 0.1 K, a search chunk of 10 km misses it. None if
+    there is no file or no curve near the track. Returns (d, side, gap km) or None."""
+    import json
+    try:
+        with open(os.path.join(W, "edge_curves.json")) as fh:
+            J = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    best = None
+    for side in ("left", "right"):
+        c = J.get(side)
+        if not c or len(c.get("T", [])) < 2:
+            continue
+        Tn, X = np.asarray(c["T"], float), np.asarray(c["x"], float)
+        gap = abs(float(np.interp(T_prev, Tn, X)) - head_prev)
+        if best is None or gap < best[0]:
+            best = (gap, side, Tn, X)
+    if best is None or best[0] > 60.0:
+        return None
+    gap, side, Tn, X = best
+    head = head_prev + float(np.interp(T_new, Tn, X) - np.interp(T_prev, Tn, X))
+    head = float(np.clip(head, 1.0, xgl - 1.0))
+    return xgl - head, side, gap
+
+
 def predict_boundary(hist, T_new):
     """the boundary d (km) expected at T_new from the last three (T, d) of the track: quadratic through three, linear through two; (None, why) with
     fewer. A quadratic whose shift is over 2.5 x the linear one is rejected (noise in a bisected boundary); the shift is limited to MAXEXT."""
@@ -301,10 +330,16 @@ def main():
         b_pred, step_k = None, None
         if EXTRAP:
             b_pred, kind = predict_boundary(hist, T_new)
+            if b_pred is None:                                   # no history of its own: the map's fitted edge curve
+                ep = edge_prior(T, c["xgl"] - b_prev, T_new, c["xgl"])
+                if ep is not None:
+                    b_pred, kind = ep[0], f"the map's {ep[1]} edge curve, {ep[2]:.0f} km from this track's boundary"
             if b_pred is None:
                 log(f"no prediction ({kind}): search chunk {ext:g} km as before")
             else:
                 dist = (b_pred - pt["d"]) * u                    # how far along the search direction the boundary is expected
+                if dist < 0:                                     # the prediction contradicts the state just solved: trust the state, use the size of the predicted shift
+                    dist = abs(b_pred - b_prev)
                 err = err_prev if err_prev is not None else 0.3 * abs(b_pred - b_prev)
                 margin = max(1.5 * err + 2 * BISECT, 4.0)
                 ext = float(np.clip(dist + margin, EXT_MIN, MAXEXT))
