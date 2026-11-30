@@ -295,16 +295,17 @@ def main():
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip", zsmooth="best",
                                          xgap=0, ygap=0, name="ln|mu|", colorbar=dict(orientation="h", x=0.4, xanchor="center", y=-0.17, yanchor="top", len=0.55, thickness=14,
                                                        title=dict(text="ln|mu| of the most unstable oscillating mode (white = |mu| 1; red unstable, blue stable; arrows: direction of increasing |mu|)", side="top"))))
-                # the zero curve: ln|mu| = 0 (|mu| = 1, marginal stability) of the interpolated field, inside the consistent window
-                if np.nanmin(Zg) < 0.0 < np.nanmax(Zg):
-                    fig.add_trace(go.Contour(x=gx, y=gt, z=Zg, contours=dict(start=0.0, end=0.0, size=1.0, coloring="lines", showlabels=False),
+                # the zero curve: ln|mu| = 0 (|mu| = 1, marginal stability) of the interpolated field, EXTRAPOLATED over the whole plot (not only the
+                # consistent window): the fit's plane + radial trend continued beyond the Arnoldi points
+                if np.nanmin(V) < 0.0 < np.nanmax(V):
+                    fig.add_trace(go.Contour(x=gx, y=gt, z=V, contours=dict(start=0.0, end=0.0, size=1.0, coloring="lines", showlabels=False),
                                              line=dict(color="red", width=3, dash="dash"), showscale=False, hoverinfo="skip",
-                                             name="|mu| = 1 (marginal)", showlegend=True))
-                    print("zero curve |mu| = 1 drawn (dashed red)")
+                                             name="|mu| = 1 (marginal, extrapolated)", showlegend=True))
+                    print("zero curve |mu| = 1 drawn (dashed red, extrapolated over the plot)")
                 else:
-                    print(f"no zero curve: the interpolated ln|mu| in the window spans {np.nanmin(Zg):+.3f} to {np.nanmax(Zg):+.3f} (no sign change)")
+                    print(f"no zero curve: the fitted ln|mu| over the plot spans {np.nanmin(V):+.3f} to {np.nanmax(V):+.3f} (no sign change)")
                     fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.01, xanchor="left", yanchor="bottom", showarrow=False, bgcolor="rgba(255,255,255,0.8)",
-                                       text=f"no |mu| = 1 curve: interpolated |mu| in the window spans {np.exp(np.nanmin(Zg)):.3f} to {np.exp(np.nanmax(Zg)):.3f}")
+                                       text=f"no |mu| = 1 curve even extrapolated: fitted |mu| over the plot spans {np.exp(np.nanmin(V)):.3f} to {np.exp(np.nanmax(V)):.3f}")
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
                                          xgap=0, ygap=0, name="shading"))
                 fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)})",
