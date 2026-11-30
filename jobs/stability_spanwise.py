@@ -97,8 +97,8 @@ def main():
     tag = (f"Z{int(round(head)):04d}" + ("" if a.width_km == 100.0 else f"w{a.width_km:g}")
            + ("" if a.ny == 50 else f"n{a.ny}") + ("W" if a.walls else "")
            + ("" if a.shelf_km == 15.0 else f"s{a.shelf_km:g}")
-           + ("" if a.fine_x == 1000.0 else f"x{a.fine_x:g}") + ("" if a.head_fine == 250.0 else f"h{a.head_fine:g}")
-           + ("" if a.gl_fine == 250.0 else f"g{a.gl_fine:g}")).replace(".", "p")
+           + ("" if a.fine_x == 1000.0 else f"x{a.fine_x:g}") + ("" if a.head_fine == 250.0 else f"h{a.head_fine / 1e3:g}")
+           + ("" if a.gl_fine == 250.0 else f"g{a.gl_fine / 1e3:g}")).replace(".", "p")
     x0, f, hf, gf = a.fine_from_km, a.fine_x, a.head_fine, a.gl_fine
     # the shelf cut: the calving front --shelf-km beyond the grounding line (sea pressure there, as at the full
     # domain's front). A steady unbuttressed shelf (laterally uniform, no friction, periodic sides or free-slip walls)
