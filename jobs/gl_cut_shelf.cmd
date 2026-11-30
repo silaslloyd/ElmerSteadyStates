@@ -42,7 +42,7 @@ GRADE=${GRADE:-60}
 if [ "$BELOW $ABOVE $GRADE" = "70 50 60" ]; then TAG=${TAG:-gl${GL}s${SHELF}}; else TAG=${TAG:-gl${GL}s${SHELF}b${BELOW}a${ABOVE}}; fi
 W=work/gl_ssa_gl$GL
 CFG=configs/flowline_gl_fine_ssa_gl$GL.toml
-python3 jobs/ssa_start_gl_cfg.py --gl-km $GL --out $CFG
+[ -f "$CFG" ] || python3 jobs/ssa_start_gl_cfg.py --gl-km $GL ${FRONT_KM:+--front-km $FRONT_KM} --out $CFG   # the branch's own config (jobs/ssa_start_gl.cmd, with BED_SHIFT: front moved) is reused
 FROM=${FROM:-$(ls -v $W/branch_gl$GL/transient_chunks/points/state_*.npz | tail -1)}
 [ -f "$FROM" ] || { echo "no state to start from ($FROM)"; exit 1; }
 echo "$(date +%T) shelf cut to $SHELF km, ${RES} m band $BELOW km below / $ABOVE km above the grounding line (graded over $GRADE km), from $FROM -> $W/branch_$TAG"
