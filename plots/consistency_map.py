@@ -110,6 +110,7 @@ def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
         try:
             with np.load(base) as zb:
                 tsurf = float(zb["p"])
+                tmap = float(zb["dt"]) * int(zb["n_steps"]) if "dt" in zb.files and "n_steps" in zb.files else 5000.0
             with np.load(ck) as z:
                 st = ArnoldiState(np.array(z["V"]), np.array(z["H"]), int(z["k"]))
             mu, _, res = ritz(st)
@@ -122,7 +123,7 @@ def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
         if not cx:
             continue
         i = max(cx, key=lambda j: aw[j])
-        out.append((548.93 - int(m.group(1)) / 10.0, tsurf, float(aw[i]), bool(res[i] <= 1e-3 * aw[i]), os.path.basename(fo.rstrip("/"))))
+        out.append((548.93 - int(m.group(1)) / 10.0, tsurf, float(aw[i]), bool(res[i] <= 1e-3 * aw[i]), os.path.basename(fo.rstrip("/")), tmap))
     return out
 
 import plotly.graph_objects as go
@@ -292,9 +293,18 @@ def main():
                         x0, t0 = gx[i] - 0.5 * L * xr * vx / nv, gt[j] - 0.5 * L * tr * vy / nv
                         fig.add_annotation(x=x1, y=t1, ax=x0, ay=t0, xref="x", yref="y", axref="x", ayref="y", showarrow=True,
                                            arrowhead=2, arrowsize=1.3, arrowwidth=2, arrowcolor="rgba(20,20,20,0.85)", text="")
+                tmap_kyr = sp[0][5] / 1000.0                          # the map time (kyr): sigma = ln|mu| / T, timescale = 1 / sigma = T / ln|mu| (signed: + growth, - decay)
+                cb_v, cb_t = [0.0], ["inf"]
+                for tau in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000):
+                    for sg in (1, -1):
+                        v = sg * tmap_kyr / tau
+                        if abs(v) <= amax:
+                            cb_v.append(v); cb_t.append(f"{'+' if sg > 0 else '-'}{tau} kyr")
+                o = np.argsort(cb_v); cb_v = [cb_v[k] for k in o]; cb_t = [cb_t[k] for k in o]
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip", zsmooth="best",
-                                         xgap=0, ygap=0, name="ln|mu|", colorbar=dict(orientation="h", x=0.4, xanchor="center", y=-0.17, yanchor="top", len=0.55, thickness=14,
-                                                       title=dict(text="ln|mu| of the most unstable oscillating mode (white = |mu| 1; red unstable, blue stable; arrows: direction of increasing |mu|)", side="top"))))
+                                         xgap=0, ygap=0, name="timescale", colorbar=dict(orientation="h", x=0.4, xanchor="center", y=-0.17, yanchor="top", len=0.55, thickness=14,
+                                                       tickvals=cb_v, ticktext=cb_t,
+                                                       title=dict(text="timescale of the most unstable oscillating mode: + growth (e-folding) time, - decay time; white = marginal; arrows: towards faster growth / slower decay", side="top"))))
                 # the zero curve: ln|mu| = 0 (|mu| = 1, marginal stability), EXTRAPOLATED from the Arnoldi points: the RBF field above if it changes sign
                 # on the plot, else a least-squares PLANE ln|mu| = a + b x + c Tsurf through the points, whose zero line is drawn where it crosses the plot
                 if np.nanmin(V) < 0.0 < np.nanmax(V):
@@ -330,7 +340,7 @@ def main():
                                          marker=dict(symbol="star", size=13, color=[float(np.log(p[2])) for p in sp], colorscale="RdBu_r", cmin=-amax, cmax=amax,
                                                      cmid=0.0,
                                                      line=dict(color=["#1a9a2a" if p[3] else "#e01010" for p in sp], width=3)),
-                                         hovertext=[f"{p[4]}: Tsurf {p[1]:.2f} K, x = {p[0]:.1f} km<br>|mu| = {p[2]:.4f} (oscillating)" + ("" if p[3] else " - not converged") for p in sp],
+                                         hovertext=[f"{p[4]}: Tsurf {p[1]:.2f} K, x = {p[0]:.1f} km<br>|mu| = {p[2]:.4f} (oscillating), timescale {p[5] / np.log(p[2]) / 1000.0:+.1f} kyr" + ("" if p[3] else " - not converged") for p in sp],
                                          hoverinfo="text"))
                 print("Arnoldi points: " + ", ".join(f"{p[4]} {p[1]:.2f} K x {p[0]:.1f} |mu| {p[2]:.4f}" for p in sp))
             else:
