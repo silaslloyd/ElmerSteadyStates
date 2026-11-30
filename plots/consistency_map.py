@@ -18,6 +18,7 @@ import sys
 import numpy as np
 
 _TCACHE = {}
+SPAN = 8.0     # K: how far the edges are continued beyond their coldest / warmest refined rows (clipped at the divide and the grounding line)
 
 
 def curve_edge(edge, refined, xgl, span=1.5, n=200):
@@ -76,12 +77,12 @@ def curve_edge(edge, refined, xgl, span=1.5, n=200):
     return solid, out
 
 
-def edge_poly(edge, refined, xgl):
+def edge_poly(edge, refined, xgl, span=None):
     """(T, x) arrays of an edge's whole curve, sorted in Tsurf: the colder continuation, the smooth curve through the refined rows, the warmer
     continuation (curve_edge). None when the edge has fewer than two refined rows."""
     if not edge:
         return None
-    solid, ext = curve_edge(edge, refined, xgl)
+    solid, ext = curve_edge(edge, refined, xgl, span=span or SPAN)
     if solid is None:
         return None
     T, X = [np.asarray(solid[0], float)], [np.asarray(solid[1], float)]
@@ -96,17 +97,14 @@ def edge_poly(edge, refined, xgl):
     return T[keep], X[keep]
 
 
-def predicted_cells(polyL, polyR, gt, XX):
-    """Boolean mask over the (gt, x) grid XX: the cells between the left and the right edge curves, where both are defined (the dotted continuations
-    included). Where the edges cross (the window has closed) nothing is marked."""
-    if polyL is None or polyR is None:
-        return np.zeros(XX.shape, bool)
-    lo, hi = max(polyL[0][0], polyR[0][0]), min(polyL[0][-1], polyR[0][-1])
-    if hi <= lo:
-        return np.zeros(XX.shape, bool)
+def window_classes(polyL, polyR, gt, XX, xgl):
+    """Class of every cell of the (gt, x) grid XX from the two edge curves (edge_poly, the continuations included; beyond a curve's ends its last x holds, which is
+    the divide or the grounding line where the continuation was clipped): 1 = left of the left edge (hydrologically forbidden), 2 = right of the right
+    edge (thermally forbidden), 0 = between them (the consistent window). Where the window has closed (the edges crossed) the left rule wins, so a row is all
+    orange on the cold side and all red on the warm side. NaN beyond the grounding line."""
     xl, xr = np.interp(gt, polyL[0], polyL[1]), np.interp(gt, polyR[0], polyR[1])
-    inT = ((gt >= lo - 1e-9) & (gt <= hi + 1e-9))[:, None]
-    return inT & (XX >= xl[:, None]) & (XX <= xr[:, None])
+    C = np.where(XX < xl[:, None], 1.0, np.where(XX > xr[:, None], 2.0, 0.0))
+    return np.where(XX > xgl + 1e-6, np.nan, C)
 
 
 def tsurf_of(csvfile):
@@ -272,15 +270,20 @@ def main():
             P = np.array([(x / LX, t / LT) for x, t, _ in allp])
             code = np.array([{"green": 0, "orange": 1, "red": 2}[k] for _, _, k in allp], float)
             polyL, polyR = edge_poly(left, refined_l, xgl or 548.93), edge_poly(right, refined_r, xgl or 548.93)
-            t_lo, t_hi = min(t for _, t, _ in allp) - 0.6, max(t for _, t, _ in allp) + 0.6
-            if polyL is not None and polyR is not None:             # the grid reaches the ends of the continued edges (the predicted window)
-                t_lo = min(t_lo, max(polyL[0][0], polyR[0][0]) - 0.05)
-                t_hi = max(t_hi, min(polyL[0][-1], polyR[0][-1]) + 0.05)
+            d_lo, d_hi = min(t for _, t, _ in allp), max(t for _, t, _ in allp)
+            t_lo, t_hi = d_lo - 0.6, d_hi + 0.6
+            if polyL is not None and polyR is not None:             # the grid reaches the ends of the continued edges, at most 2.5 K beyond the data
+                t_lo = max(min(t_lo, max(polyL[0][0], polyR[0][0]) - 0.05), d_lo - 2.5)
+                t_hi = min(max(t_hi, min(polyL[0][-1], polyR[0][-1]) + 0.05), d_hi + 2.5)
             gx = np.linspace(-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0), 400)
-            gt = np.linspace(t_lo, t_hi, max(160, int(round(160 * (t_hi - t_lo) / (max(t for _, t, _ in allp) - min(t for _, t, _ in allp) + 1.2)))))
+            gt = np.linspace(t_lo, t_hi, max(160, int(round(160 * (t_hi - t_lo) / (d_hi - d_lo + 1.2)))))
             XX, TT = np.meshgrid(gx, gt)
             dist, idx = cKDTree(P).query(np.c_[XX.ravel() / LX, TT.ravel() / LT])
-            if left or right:
+            if polyL is not None and polyR is not None:
+                # the classes from the two (continued) edge curves everywhere on the plot: orange left of the left edge, red right of the right edge,
+                # the consistent window between them (the gradient); nothing is left blank
+                Z = window_classes(polyL, polyR, gt, XX, xgl or 548.93)
+            elif left or right:
                 # the rule: at each Tsurf, between the left and the right edge green, left of the left edge orange, right of the right edge red;
                 # the edges interpolated linearly in Tsurf between the rows where they are bracketed (nearest value beyond the last row); rows
                 # colder than every consistent point: all orange. Cells far from every data point stay blank.
@@ -296,8 +299,7 @@ def main():
                 Z = np.where(dist < REACH, code[idx], np.nan).reshape(XX.shape)
             sp = stability_points()
             green = (Z == 0.0)
-            pred = predicted_cells(polyL, polyR, gt, XX) & ~green       # between the continued (dotted green) edges, beyond the measured window
-            inw = green | pred
+            inw = green
             col = [[0, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(255,150,0,0.28)"],
                    [2 / 3, "rgba(255,150,0,0.28)"], [2 / 3, "rgba(220,30,30,0.28)"], [1, "rgba(220,30,30,0.28)"]]
             if len(sp) >= 3:
@@ -314,8 +316,7 @@ def main():
                     V = np.full(XX.shape, float(np.mean(SV)))
                 amax = max(float(np.max(np.abs(SV))), 0.02)
                 Zg = np.where(green, V, np.nan)
-                Zp = np.where(pred, V, np.nan)
-                Zo = np.where(inw, np.nan, Z)
+                Zo = np.where(green, np.nan, Z)
                 # arrows along the gradient of ln|mu| (normal to its lines of constant value, pointing to increasing |mu|), a fixed length on the page:
                 # the direction is taken in axis-normalised units so it looks right whatever the x and Tsurf ranges
                 gTd, gXd = np.gradient(V, gt, gx)                     # dV/dT (per K), dV/dx (per km)
@@ -346,11 +347,6 @@ def main():
                                          xgap=0, ygap=0, name="timescale", colorbar=dict(orientation="h", x=0.45, xanchor="center", y=-0.2, yanchor="top", len=0.55, thickness=14,
                                                        tickvals=cb_v, ticktext=cb_t, tickangle=0, tickfont=dict(size=11),
                                                        title=dict(text="timescale of the most unstable oscillating mode<br>(+ growth, - decay; white = marginal; arrows: towards faster growth)", side="top"))))
-                if pred.any():
-                    # the same gradient continued into the predicted window (between the continued edges), paler: it is an extrapolation of both the edges and |mu|
-                    fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zp, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.4, hoverinfo="skip", zsmooth="best",
-                                             xgap=0, ygap=0, showscale=False, name="extrapolated"))
-                    print(f"gradient continued into the predicted window: {int(pred.sum())} cells, Tsurf {gt[pred.any(axis=1)].min():.2f} .. {gt[pred.any(axis=1)].max():.2f} K")
                 # the zero curve: ln|mu| = 0 (|mu| = 1, marginal stability), EXTRAPOLATED from the Arnoldi points: the RBF field above if it changes sign
                 # on the plot, else a least-squares PLANE ln|mu| = a + b x + c Tsurf through the points, whose zero line is drawn where it crosses the plot
                 if np.nanmin(V) < 0.0 < np.nanmax(V):
@@ -405,7 +401,7 @@ def main():
                                  marker=dict(color="#1b7837", size=7, symbol=sym),
                                  hovertext=[f"Tsurf {t:.2f} K: {label} edge at x = {edge[t]:.2f} km" + (" (refined)" if t in refined else "") for t in et],
                                  hoverinfo="text"))
-        solid, ext = curve_edge(edge, refined, xgl or 548.93)
+        solid, ext = curve_edge(edge, refined, xgl or 548.93, span=SPAN)
         if solid is None:
             continue
         fig.add_trace(go.Scatter(x=solid[1], y=solid[0], mode="lines", name=f"{label} edge: smooth curve through the refined boundary points",
