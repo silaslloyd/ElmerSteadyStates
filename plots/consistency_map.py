@@ -274,9 +274,27 @@ def main():
                 amax = max(float(np.max(np.abs(SV))), 0.02)
                 Zg = np.where(green, V, np.nan)
                 Zo = np.where(green, np.nan, Z)
+                # arrows along the gradient of ln|mu| (normal to its lines of constant value, pointing to increasing |mu|), a fixed length on the page:
+                # the direction is taken in axis-normalised units so it looks right whatever the x and Tsurf ranges
+                gTd, gXd = np.gradient(V, gt, gx)                     # dV/dT (per K), dV/dx (per km)
+                xr, tr = gx[-1] - gx[0], gt[-1] - gt[0]
+                for tq in np.arange(np.ceil(gt[0] / 0.6) * 0.6, gt[-1], 0.6):
+                    for xq in np.arange(40.0, gx[-1], 80.0):
+                        j, i = int(np.argmin(np.abs(gt - tq))), int(np.argmin(np.abs(gx - xq)))
+                        if not (green[j, i] and green[max(j - 3, 0), i] and green[min(j + 3, len(gt) - 1), i]):
+                            continue                                  # well inside the consistent window only
+                        vx, vy = gXd[j, i] * xr, gTd[j, i] * tr
+                        nv = float(np.hypot(vx, vy))
+                        if nv < 1e-9:
+                            continue
+                        L = 0.05                                      # arrow length, fraction of the axis ranges
+                        x1, t1 = gx[i] + 0.5 * L * xr * vx / nv, gt[j] + 0.5 * L * tr * vy / nv
+                        x0, t0 = gx[i] - 0.5 * L * xr * vx / nv, gt[j] - 0.5 * L * tr * vy / nv
+                        fig.add_annotation(x=x1, y=t1, ax=x0, ay=t0, xref="x", yref="y", axref="x", ayref="y", showarrow=True,
+                                           arrowhead=2, arrowsize=1.3, arrowwidth=2, arrowcolor="rgba(20,20,20,0.85)", text="")
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip", zsmooth="best",
                                          xgap=0, ygap=0, name="ln|mu|", colorbar=dict(orientation="h", x=0.4, xanchor="center", y=-0.17, yanchor="top", len=0.55, thickness=14,
-                                                       title=dict(text="ln|mu| of the most unstable oscillating mode (white = |mu| 1; red unstable, blue stable)", side="top"))))
+                                                       title=dict(text="ln|mu| of the most unstable oscillating mode (white = |mu| 1; red unstable, blue stable; arrows: direction of increasing |mu|)", side="top"))))
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
                                          xgap=0, ygap=0, name="shading"))
                 fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)})",
