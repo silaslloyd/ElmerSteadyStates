@@ -17,6 +17,9 @@ C_CFG (the consistent state's config; default from its path: seg_<tag>/ -> refin
 LABEL (the track's name, default mg; output work/gl_ssa_gl549/margin_<LABEL>/ and sweep_<LABEL>_t..), PFX (the segment prefix: ONE per track, default y;
 segment folders <PFX><step 2 digits><chunk letter><head 4 digits>, never reused by another track), DT (K, signed, 0.1), NSTEPS (6), BISECT (2 km),
 EXT (first chunk length, 10 km), EXT_MIN (6), MAXEXT (40), STEP (5 km: the sweep's steps), TAG (the branch, default from the start Tsurf: gl549s100 + p q r t for +1..+4 K, m n o for -1..-3 K), FINE (head band, m, 100),
+EXTRAP (1: on; 0: off) predicts each step's boundary from the last three rows (quadratic through three, linear through two) and sets the search
+chunk to reach that position plus a margin (1.5 x the last prediction error + 2 x BISECT, at least 4 km), with coarser sweep steps on the approach
+(STEP_MAX, default 10 km: the approach steps are the distance / 2, between STEP and STEP_MAX; the first change of consistency is bisected as before),
 DRY=1 (print only). Resubmitting continues from the last row of margin.csv.
 """
 import csv
@@ -45,6 +48,8 @@ MAXEXT = float(E("MAXEXT", "40"))
 STEP = float(E("STEP", "5"))
 TAG = E("TAG")                                   # the branch of the start Tsurf (default from it: gl549s100 + m n / p q r t)
 FINE = E("FINE", "100")
+EXTRAP = E("EXTRAP", "1") == "1"
+STEP_MAX = float(E("STEP_MAX", "10"))
 MDIR = f"{W}/margin_{LABEL}"
 CSV = f"{MDIR}/margin.csv"
 COLS = ["k", "T", "c_d_km", "c_head_km", "i_d_km", "i_head_km", "x_gl_km", "width_km", "boundary_head_km", "c_state", "c_cfg"]
@@ -197,7 +202,28 @@ def find_flip(start, pts, u):
     return None
 
 
-def search(start, u, ext, k, T0):
+def predict_boundary(hist, T_new):
+    """the boundary d (km) expected at T_new from the last three (T, d) of the track: quadratic through three, linear through two; (None, why) with
+    fewer. A quadratic whose shift is over 2.5 x the linear one is rejected (noise in a bisected boundary); the shift is limited to MAXEXT."""
+    h = hist[-3:]
+    if len(h) < 2:
+        return None, "no earlier rows"
+    T = np.array([t for t, _ in h], float)
+    b = np.array([x for _, x in h], float)
+    lin = float(b[-1] + (b[-1] - b[-2]) / (T[-1] - T[-2]) * (T_new - T[-1]))
+    kind = "linear"
+    bp = lin
+    if len(h) == 3:
+        q = float(np.polyval(np.polyfit(T - T[-1], b, 2), T_new - T[-1]))
+        if abs(q - b[-1]) <= 2.5 * max(abs(lin - b[-1]), 1.0):
+            bp, kind = q, "quadratic"
+        else:
+            kind = "linear (quadratic rejected)"
+    shift = float(np.clip(bp - b[-1], -MAXEXT, MAXEXT))
+    return float(b[-1] + shift), kind
+
+
+def search(start, u, ext, k, T0, step=None):
     """from the start point along u: chunks of ext km (a sweep with bisection each) until the consistency changes: (consistent, inconsistent) or None"""
     cur, chunk = start, 0
     while chunk < len(LETTERS):
@@ -206,7 +232,7 @@ def search(start, u, ext, k, T0):
             log(f"the end of the grounded bed (d = {d_to:g} km) reached without a change of consistency")
             return None
         out = f"{LABEL}_t{k:02d}{LETTERS[chunk]}"
-        rc = sh("jobs/gl_sweep.cmd", TAG=TAG or tag_for(T0), OUT=out, TAGP=f"{PFX}{k:02d}{LETTERS[chunk]}", STEP=min(STEP, ext), D_END=f"{d_to:g}",
+        rc = sh("jobs/gl_sweep.cmd", TAG=TAG or tag_for(T0), OUT=out, TAGP=f"{PFX}{k:02d}{LETTERS[chunk]}", STEP=min(step or STEP, ext), D_END=f"{d_to:g}",
                 FROM_POINT=cur["state"], START_CONS=cur["cons"], BISECT=f"{BISECT:g}", BISECT_SPAWN=0, FINE=FINE)
         pts = points_of(out)
         log(f"chunk {out}: exit {rc}, {len(pts)} converged points" + (f", d {min(p['d'] for p in pts):g} .. {max(p['d'] for p in pts):g} km" if pts else ""))
@@ -256,6 +282,8 @@ def main():
     ext = max(EXT0, EXT_MIN)
     shift_prev = None
     b_prev = 0.5 * (c["d"] + i_d)
+    hist = [(float(r["T"]), 0.5 * (float(r["c_d_km"]) + float(r["i_d_km"]))) for r in done] or [(T, b_prev)]
+    err_prev = None
     if len(done) >= 2:
         shift_prev = abs(0.5 * (float(done[-1]["c_d_km"]) + float(done[-1]["i_d_km"])) - 0.5 * (float(done[-2]["c_d_km"]) + float(done[-2]["i_d_km"])))
         ext = float(np.clip(1.5 * shift_prev + 2 * BISECT, EXT_MIN, MAXEXT))
@@ -270,7 +298,20 @@ def main():
         log(f"the old consistent state at Tsurf {T_new:.3f} K: {'consistent' if pt['cons'] else 'INCONSISTENT'} (d = {pt['d']:g} km)")
         # consistent: the boundary lies further along sigma; inconsistent: back along -sigma
         u = sigma if pt["cons"] else -sigma
-        pair = search(pt, u, ext, k, T0)
+        b_pred, step_k = None, None
+        if EXTRAP:
+            b_pred, kind = predict_boundary(hist, T_new)
+            if b_pred is None:
+                log(f"no prediction ({kind}): search chunk {ext:g} km as before")
+            else:
+                dist = (b_pred - pt["d"]) * u                    # how far along the search direction the boundary is expected
+                err = err_prev if err_prev is not None else 0.3 * abs(b_pred - b_prev)
+                margin = max(1.5 * err + 2 * BISECT, 4.0)
+                ext = float(np.clip(dist + margin, EXT_MIN, MAXEXT))
+                step_k = float(np.clip(dist / 2, STEP, max(STEP, STEP_MAX)))
+                log(f"predicted boundary ({kind}): d = {b_pred:.2f} km (head x = {c['xgl'] - b_pred:.2f}), {dist:+.1f} km from the start state; "
+                    f"chunk {ext:g} km (margin {margin:.1f}), approach steps {step_k:g} km")
+        pair = search(pt, u, ext, k, T0, step_k)
         if pair is None:
             log("no bracket found: the track stops")
             return 1
@@ -287,6 +328,10 @@ def main():
             w.writerow(row)
         log(f"Tsurf {T_new:.3f} K: boundary between head x = {cs_['head']:.2f} (consistent) and {is_['head']:.2f} km (inconsistent), "
             f"width {abs(cs_['d'] - is_['d']):.2f} km; it moved {abs(b - b_prev):.2f} km")
+        if b_pred is not None:
+            err_prev = abs(b - b_pred)
+            log(f"prediction error {err_prev:.2f} km")
+        hist.append((T_new, b))
         ext = float(np.clip(1.5 * abs(b - b_prev) + 2 * BISECT, EXT_MIN, MAXEXT))
         c, i_d, T, b_prev = cs_, is_["d"], T_new, b
         sigma = 1.0 if i_d > c["d"] else -1.0
