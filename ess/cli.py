@@ -596,6 +596,9 @@ def cmd_run(args):
         log.info(f"run: Lua override {k.strip()} = {v.strip()}")
     if args.stokes_only and args.heat_only:
         raise SystemExit("run: --stokes-only and --heat-only exclude each other")
+    if getattr(args, "hydro_diag", False):          # the bed pressure, temperature loads and boundary weights: for ess hydro-check
+        _patch_diagnostics(model)
+        log.info("run: hydrology diagnostics (Pressure, Temperature Loads, Boundary Weights) written to the state")
     if args.heat_only:
         model.heat_only = True
         log.info("run: --heat-only: no free surface (the geometry stays as in the start state); Stokes and heat run")
@@ -1260,6 +1263,46 @@ def cmd_temperate_sweep(args):
     log.info(f"temperate-sweep: {sum(str(r_['converged']) == '1' for r_ in rows)} of {len(rows)} converged; {csvf}")
 
 
+def cmd_hydro_check(args):
+    """marine: the map's consistency check of ONE existing state, without Newton: the thermal check (cold bed nodes above melting, temperate nodes refreezing)
+    and the Creyts-Schoof water sheet of the temperate patch (patch_hydrology_cs), exactly as ess sweep evaluates a point. The state needs the hydrology
+    diagnostics (ess run --hydro-diag). --d-km: the patch length (default the whole grounded bed: fully temperate); the state's own ColdTempMask is
+    used as it is (jobs/gl_temperate_check.cmd sets it temperate everywhere). One row is appended to --csv."""
+    cfg, model, saved = _setup(args)
+    if not _marine(model):
+        raise SystemExit("ess hydro-check: marine configs only")
+    from .case import eval_lua_parameters
+    from .spectrum import _bed, _get, basal_temperature, cs_sheet_params, gl_position, patch_hydrology_cs, T0
+    from .masks import _on
+    P = eval_lua_parameters(model.params_file)
+    hp = cs_sheet_params(cfg)
+    x, diag, frozen, layout = saved.x, saved.diag, saved.frozen, saved.layout
+    xg = gl_position(frozen, diag)
+    d = args.d_km * 1e3 if args.d_km is not None else xg
+    ok, st, hrow, hyd = patch_hydrology_cs(diag, layout, x, frozen, xg, d, hp, rhoi=P["rhoi"], Lw=P["Lw"], rhow=P["rhow"], gravity=P["gravity"])
+    g_ct, xpos, grounded = _bed(frozen, diag)
+    ct = frozen[find_name(frozen, "ColdTempMask")][1]
+    Tb = basal_temperature(layout, x, g_ct)
+    cold, temp = grounded & (ct < 0), grounded & (ct > 0)
+    L = _get(diag, "Temperature Loads")
+    refr = (temp & (_on(*L, g_ct, fill=-1.0) > 0)) if L is not None else np.zeros(len(g_ct), bool)
+    row = dict(p=saved.p, d_km=d / 1e3, x_gl_km=xg / 1e3, x_head_km=(xg - d) / 1e3, n_cold_nodes=int(cold.sum()),
+               n_cold_above_Tm=int((cold & (Tb > T0)).sum()), n_temp_refreezing=int(refr.sum()), hydro_ok=int(ok), **hrow)
+    thermal_ok = row["n_cold_above_Tm"] == 0
+    row["consistent"] = int(thermal_ok and ok)
+    if st == "no-diag":
+        log.warning("hydro-check: the state has no hydrology diagnostics: rerun ess run with --hydro-diag")
+    log.info("hydro-check: " + ", ".join(f"{k} = {v:.5g}" if isinstance(v, float) else f"{k} = {v}" for k, v in row.items()))
+    if args.csv:
+        new = not os.path.exists(args.csv)
+        with open(args.csv, "a", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(row))
+            if new:
+                w.writeheader()
+            w.writerow(row)
+        log.info(f"hydro-check: row appended to {args.csv}")
+
+
 def cmd_sweep(args):
     """marine: steady states with a temperate patch of length d from the grounding line upstream, d swept in graded
     steps (ess/spectrum.py run_sweep_marine), the grounding line by contact between Newton solves"""
@@ -1696,6 +1739,9 @@ def main(argv=None):
     s.add_argument("--heat-only", action="store_true",
                    help="no free surface: the geometry stays as in the start state, Stokes and heat run (with --dt 1e6 "
                         "--steps 2 --chunks 1: the steady temperature on that geometry in one run)")
+    s.add_argument("--hydro-diag", action="store_true",
+                   help="also write the bed pressure, temperature loads and boundary weights to the state (the diagnostics "
+                        "ess hydro-check needs)")
     s.add_argument("--ybump-ramp", metavar="A:N",
                    help="the sliding coefficient's y bump (1 + a sin(2 pi y / width)) from A down to 0, linearly in "
                         "time over the first N chunks (continuous within each chunk), uniform friction after")
@@ -1772,6 +1818,12 @@ def main(argv=None):
     s.add_argument("--heat-dt", type=float, default=1e6, help="--heat-only: step length (yr), default 1e6")
     s.add_argument("--heat-steps", type=int, default=2, help="--heat-only: steps, default 2")
     s.set_defaults(fn=cmd_temperate_sweep)
+
+    s = sub.add_parser("hydro-check")
+    common(s)
+    s.add_argument("--d-km", type=float, help="patch length (km from the grounding line); default the whole grounded bed (fully temperate)")
+    s.add_argument("--csv", help="append the result row to this csv")
+    s.set_defaults(fn=cmd_hydro_check)
 
     s = sub.add_parser("sweep")
     common(s)
