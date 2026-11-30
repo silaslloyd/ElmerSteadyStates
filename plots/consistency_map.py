@@ -326,9 +326,10 @@ def main():
                                            text="|mu| does not trend to 1 on this plot")
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
                                          xgap=0, ygap=0, name="shading"))
-                fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)})",
+                fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)}; outline green = converged, red = not)",
                                          marker=dict(symbol="star", size=13, color=[float(np.log(p[2])) for p in sp], colorscale="RdBu_r", cmin=-amax, cmax=amax,
-                                                     cmid=0.0, line=dict(color="black", width=1.2)),
+                                                     cmid=0.0,
+                                                     line=dict(color=["#1a9a2a" if p[3] else "#e01010" for p in sp], width=3)),
                                          hovertext=[f"{p[4]}: Tsurf {p[1]:.2f} K, x = {p[0]:.1f} km<br>|mu| = {p[2]:.4f} (oscillating)" + ("" if p[3] else " - not converged") for p in sp],
                                          hoverinfo="text"))
                 print("Arnoldi points: " + ", ".join(f"{p[4]} {p[1]:.2f} K x {p[0]:.1f} |mu| {p[2]:.4f}" for p in sp))
