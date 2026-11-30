@@ -295,16 +295,16 @@ def main():
                                            arrowhead=2, arrowsize=1.3, arrowwidth=2, arrowcolor="rgba(20,20,20,0.85)", text="")
                 tmap_kyr = sp[0][5] / 1000.0                          # the map time (kyr): sigma = ln|mu| / T, timescale = 1 / sigma = T / ln|mu| (signed: + growth, - decay)
                 cb_v, cb_t = [0.0], ["inf"]
-                for tau in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000):
+                for tau in (3, 5, 10, 20, 50):
                     for sg in (1, -1):
                         v = sg * tmap_kyr / tau
-                        if abs(v) <= amax:
+                        if 0.12 * amax <= abs(v) <= amax:          # none too close to white (the labels would overprint)
                             cb_v.append(v); cb_t.append(f"{'+' if sg > 0 else '-'}{tau} kyr")
                 o = np.argsort(cb_v); cb_v = [cb_v[k] for k in o]; cb_t = [cb_t[k] for k in o]
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip", zsmooth="best",
-                                         xgap=0, ygap=0, name="timescale", colorbar=dict(orientation="h", x=0.4, xanchor="center", y=-0.17, yanchor="top", len=0.55, thickness=14,
-                                                       tickvals=cb_v, ticktext=cb_t,
-                                                       title=dict(text="timescale of the most unstable oscillating mode: + growth (e-folding) time, - decay time; white = marginal; arrows: towards faster growth / slower decay", side="top"))))
+                                         xgap=0, ygap=0, name="timescale", colorbar=dict(orientation="h", x=0.45, xanchor="center", y=-0.2, yanchor="top", len=0.55, thickness=14,
+                                                       tickvals=cb_v, ticktext=cb_t, tickangle=0, tickfont=dict(size=11),
+                                                       title=dict(text="timescale of the most unstable oscillating mode<br>(+ growth, - decay; white = marginal; arrows: towards faster growth)", side="top"))))
                 # the zero curve: ln|mu| = 0 (|mu| = 1, marginal stability), EXTRAPOLATED from the Arnoldi points: the RBF field above if it changes sign
                 # on the plot, else a least-squares PLANE ln|mu| = a + b x + c Tsurf through the points, whose zero line is drawn where it crosses the plot
                 if np.nanmin(V) < 0.0 < np.nanmax(V):
@@ -375,7 +375,7 @@ def main():
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
     fig.update_xaxes(range=[-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0)])      # the full range: divide (x = 0) to the grounding line
     fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title="temperate head position x (km)",
-                      yaxis_title="surface temperature Tsurf (K)", height=820, margin=dict(b=170), legend=dict(title="point", x=1.02, xanchor="left", y=1, yanchor="top"), plot_bgcolor="#eef1f8")
+                      yaxis_title="surface temperature Tsurf (K)", height=820, margin=dict(b=200), legend=dict(title="point", x=1.02, xanchor="left", y=1, yanchor="top"), plot_bgcolor="#eef1f8")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: " + ", ".join(f"{k} {n}" for k, n in counts.items()))
 
