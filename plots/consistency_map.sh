@@ -4,12 +4,14 @@
 # fetched and opened.
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/consistency_map.sh
 #   ONLY="q r" bash plots/consistency_map.sh     # only these sweeps (base p m q n r t; margin = the margin trackers, each point at its own Tsurf; temperate = the fully temperate check, 271.2-272.2 K)
-#   FRAC=1 bash plots/consistency_map.sh         # the x axis = the fraction of the grounded bed that is temperate (consistency_map_frac.html)
+#   (default: the x axis = the fraction of the grounded bed that is temperate, consistency_map_frac.html; FRAC=0: head position in km)
+#   TRACKERS=0 bash plots/consistency_map.sh     # without the arrows for the running margin trackers
 #   ORDER=2 bash plots/consistency_map.sh        # force the degree of the edge polynomial fits (default: by AIC; the file gets _o2)
 #   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
+[ "${FRAC:-1}" = 0 ] && FRAC="" || FRAC=1                  # fraction space by default; FRAC=0 for the head position in km
 NAME=consistency_map${FRAC:+_frac}${ORDER:+_o$ORDER}
 ONLY=${ONLY:-"base p m q n r t margin temperate"}
 if [ "${REMOTE:-1}" = 1 ]; then
@@ -28,7 +30,7 @@ if [ "${REMOTE:-1}" = 1 ]; then
             t) S="$S Tsurf_272.15_K $W/branch_gl549s100t/check.csv $W/sweep_gl549s100t/seg_*/sweep.csv $W/sweep_gl549s100t/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t/seg_*/bisect.csv $W/extrap_sweep_gl549s100t*_h*/newton/sweep.csv $W/sweep_gl549s100t_x/seg_*/sweep.csv $W/sweep_gl549s100t_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t_x/seg_*/bisect.csv $W/sweep_gl549s100tx/seg_*/sweep.csv $W/sweep_gl549s100tx/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100tx/seg_*/bisect.csv";;
         esac
     done
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} ${ORDER:+--deg $ORDER} --out $W/$NAME.html'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} --out $W/$NAME.html'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/$NAME.html" ~/Downloads/ || exit 1
 open ~/Downloads/$NAME.html

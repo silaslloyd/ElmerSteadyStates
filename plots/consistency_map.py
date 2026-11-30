@@ -315,12 +315,41 @@ def sia_head(path=None):
     return xt / float(x[i]), 1.0 - xt / float(x[i])
 
 
+def running_trackers():
+    """the margin trackers that are running now (squeue on tethys) and where each is going: from its slurms/gl_margin_track_<id>.out, the LAST '== step' line
+    ('Tsurf a -> b K; the boundary was at d = X km (head x = Y)'), i.e. the boundary it last found (head Y at a) and the Tsurf it is heading for (b).
+    [(job id, T_from, head_from, T_to)]; [] if squeue or the logs are not there."""
+    import re, subprocess
+    try:
+        ids = subprocess.run(["squeue", "-h", "-u", os.environ.get("USER", ""), "-o", "%i %j"], capture_output=True, text=True, timeout=20).stdout.split("\n")
+    except Exception:                                              # noqa: BLE001
+        return []
+    rx = re.compile(r"== step \d+: Tsurf ([-\d.]+) -> ([-\d.]+) K; the boundary was at d = [-\d.]+ km \(head x = ([-\d.]+)\)")
+    res = []
+    for ln in ids:
+        w = ln.split()
+        if len(w) < 2 or w[1] != "glmargin":
+            continue
+        try:
+            with open(f"slurms/gl_margin_track_{w[0]}.out") as fh:
+                m = rx.findall(fh.read())
+        except OSError:
+            continue
+        if m:
+            t0, t1, h = m[-1]
+            res.append((w[0], float(t0), float(h), float(t1)))
+    return res
+
+
 def main():
     a = sys.argv[1:]
     out = "consistency_map.html"
     frac = "--frac" in a                         # x axis = the fraction of the grounded bed that is temperate, (x_gl - x_head) / x_gl
     if frac:
         a.remove("--frac")
+    trackers = "--trackers" in a                     # an arrow for each running margin tracker: from the boundary it last found, towards the Tsurf it is solving for
+    if trackers:
+        a.remove("--trackers")
     sia, sia_T = "--sia" in a, 278.15                  # the SIA steady state: a marker at its temperate fraction and Tsurf (278.15 K, --sia-tsurf K to change), joined to the data by a dashed line
     if "--sia" in a:
         a.remove("--sia")
@@ -601,6 +630,18 @@ def main():
                                      hovertext=f"SIA steady state: Tsurf {sia_T:g} K, cold/temperate transition at x = {xh_sia:.1f} km, temperate fraction {sh[1]:.3f}",
                                      hoverinfo="text"))
         print(f"SIA steady state: cold/temperate transition at x = {xh_sia:.1f} km, temperate fraction {sh[1]:.3f}")
+    if trackers:
+        pl_ = [q for q in (locals().get("polyL"), locals().get("polyR")) if q is not None]
+        for jid, t0, h0, t1 in running_trackers():
+            h1 = h0
+            if pl_:                                                # moves along the nearer fitted edge, as the tracker's own first prediction does
+                q = min(pl_, key=lambda c: abs(float(np.interp(t0, c[0], c[1])) - h0))
+                h1 = h0 + float(np.interp(t1, q[0], q[1]) - np.interp(t0, q[0], q[1]))
+            fig.add_trace(go.Scatter(x=[h0], y=[t0], mode="markers+text", text=[jid], textposition="middle right", showlegend=False, hoverinfo="text",
+                                     hovertext=f"tracker {jid}: last boundary at Tsurf {t0:g} K, head x = {h0:.1f} km; now solving {t1:g} K",
+                                     marker=dict(symbol="circle-open", size=12, color="black", line=dict(width=2))))
+            fig.add_annotation(x=h1, y=t1, ax=h0, ay=t0, xref="x", yref="y", axref="x", ayref="y", showarrow=True, arrowhead=3, arrowsize=1.4, arrowwidth=2.5, arrowcolor="black")
+            print(f"tracker {jid}: boundary at {t0:g} K head x = {h0:.1f} km, heading for {t1:g} K (head x about {h1:.1f} km)")
     xtitle = "temperate head position x (km)"
     if frac:
         # x -> f = 1 - x / x_gl: f = 1 the whole grounded bed temperate (head at the divide), f = 0 a patch of zero length. Done on the finished figure,
