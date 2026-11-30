@@ -7,7 +7,8 @@ A point failing both is red. Points: the sweeps' sweep.csv and the bisections' b
     python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--out FILE.html]
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
-margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf.
+margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
+(jobs/gl_temperate_check.cmd) goes in such a group too: its rows carry p, and plot at x_head = 0 (the whole bed temperate).
 """
 import csv
 import glob
@@ -250,7 +251,7 @@ def main():
         ts = None if auto else float(m.group(1))
         for f, r in rows_of(g[1:]):
             if auto:
-                ts = tsurf_of(f)
+                ts = num(r.get("p")) if "p" in r else tsurf_of(f)       # hydro.csv (jobs/gl_temperate_check.cmd) has p in every row
                 if ts is None:
                     print(f"skip {f}: no state file beside it to read Tsurf from")
                     continue
@@ -271,7 +272,7 @@ def main():
             tx.append(f"Tsurf {ts:.2f} K<br>head x = {xh:.2f} km (d = {d if d is None else round(d, 2)} km)<br>"
                       f"Newton its {r.get('newton_its', '')}, rms(F) {num(r.get('rms_F'), float('nan')):.2e}<br>"
                       f"cold nodes above melting: {cold}; hydrology: {r.get('hydro_status', 'n/a')}"
-                      + (f"<br>{'bisection' if f.endswith('bisect.csv') else 'sweep'}" ))
+                      + (f"<br>{'fully temperate check (no Newton)' if f.endswith('hydro.csv') else 'bisection' if f.endswith('bisect.csv') else 'sweep'}" ))
             counts[k] += 1
             allp.append((xh, ts, k))
     fig = go.Figure()
