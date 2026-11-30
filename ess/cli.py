@@ -1295,7 +1295,7 @@ def cmd_hydro_check(args):
         log.warning("hydro-check: the state has no hydrology diagnostics: rerun ess run with --hydro-diag")
     log.info("hydro-check: " + ", ".join(f"{k} = {v:.5g}" if isinstance(v, float) else f"{k} = {v}" for k, v in row.items()))
     if args.csv:
-        new = not os.path.exists(args.csv)
+        new = not os.path.exists(args.csv) or os.path.getsize(args.csv) == 0
         with open(args.csv, "a", newline="") as f:
             w = csv.DictWriter(f, fieldnames=list(row))
             if new:
