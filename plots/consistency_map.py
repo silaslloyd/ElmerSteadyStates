@@ -20,45 +20,60 @@ import numpy as np
 _TCACHE = {}
 
 
-def extrapolate_edge(edge, refined, direction, xgl, span=1.5, dt=0.05):
-    """the edge (dict Tsurf -> head x km) continued beyond its coldest (direction -1) or warmest (+1) drawn row from the refined rows nearest
-    that end: quadratic through three evenly spaced rows (spacings within a factor 3) if it stays monotone over the span, else the straight
-    line through the two nearest. Returns (kind, [(x, T)...]) from the end row to where it reaches the divide (x = 0) / grounding line or the span."""
-    drawn = sorted(edge)
-    if not drawn:
+def curve_edge(edge, refined, xgl, span=1.5, n=200):
+    """A smooth curve x(Tsurf) through the refined boundary points of an edge (dict Tsurf -> head x km; refined: the Tsurf of the bisected rows) and the bracketed rows beyond them,
+    shape-preserving (monotone cubic, PCHIP), and its continuation beyond the coldest and the warmest of them: the end slope and a curvature from the
+    three points at that end, the curvature kept only while the slope keeps its sign over the span; clipped to the divide (x = 0) / grounding line.
+    Returns ((T, x) arrays of the curve, [(way, T array, x array) of the continuations])."""
+    R = sorted(refined)
+    if len(R) < 2:
         return None, []
-    t_end = drawn[0] if direction < 0 else drawn[-1]
-    rows = sorted(t for t in refined if (t - t_end) * direction <= 1e-9)           # the refined rows at / behind the end
-    rows = rows[::-1][:3] if direction > 0 else rows[:3]
-    rows = sorted(rows)
-    if len(rows) < 2:
-        return None, []
-    # the end row itself must be one of them (else the line would start away from the last drawn point)
-    if abs(rows[0] - t_end if direction < 0 else rows[-1] - t_end) > 1e-9:
-        return None, []
-    tg = t_end + direction * dt * np.arange(0, int(round(span / dt)) + 1)
-    xs = np.array([edge[t] for t in rows])
-    kind = "linear"
-    near = rows[:2] if direction < 0 else rows[-2:]
-    coef = np.polyfit([t - t_end for t in near], [edge[t] for t in near], 1)
-    if len(rows) == 3:
-        gaps = np.diff(rows)
-        if gaps.max() <= 3 * gaps.min():
-            c2 = np.polyfit(np.array(rows) - t_end, xs, 2)
-            d = np.polyval(np.polyder(c2), tg - t_end)
-            if np.all(d * d[0] > 0):
-                coef, kind = c2, "quadratic"
-    x = np.polyval(coef, tg - t_end)
-    out = [(float(x[0]), float(tg[0]))]
-    for xi, ti in zip(x[1:], tg[1:]):
-        if xi < 0 or xi > xgl:
-            lim = 0.0 if xi < 0 else xgl
-            xp, tp = out[-1]
-            f = (lim - xp) / (xi - xp)
-            out.append((lim, float(tp + f * (ti - tp))))
-            break
-        out.append((float(xi), float(ti)))
-    return kind, out
+    R = sorted(set(R) | {t for t in edge if t > R[-1] or t < R[0]})     # the bracketed rows beyond the refined ones anchor the curve's ends
+    X = np.array([edge[t] for t in R])
+    try:
+        from scipy.interpolate import PchipInterpolator
+        f = PchipInterpolator(R, X)
+        df = f.derivative()
+    except Exception:                                                # noqa: BLE001  (no scipy: straight pieces)
+        f = lambda t: np.interp(t, R, X)                             # noqa: E731
+        sl = np.diff(X) / np.diff(R)
+        df = lambda t: sl[0] if t <= R[0] else sl[-1]                # noqa: E731
+    Ts = np.linspace(R[0], R[-1], n)
+    solid = (Ts, np.asarray(f(Ts), float))
+    out = []
+    for way, idx in (("colder", [0, 1, 2]), ("warmer", [-3, -2, -1])):
+        te, xe = (R[0], X[0]) if way == "colder" else (R[-1], X[-1])
+        ta, tb = (R[0], R[1]) if way == "colder" else (R[-2], R[-1])
+        s_e = (X[1] - X[0]) / (R[1] - R[0]) if way == "colder" else (X[-1] - X[-2]) / (R[-1] - R[-2])     # the slope of the nearest interval
+        c = 0.0
+        if len(R) >= 3:
+            ta3, tb3, tc3 = (R[k] for k in idx)
+            xa3, xb3, xc3 = (X[k] for k in idx)
+            g = (tb3 - ta3, tc3 - tb3)
+            if max(g) <= 3 * min(g):                                 # evenly spaced rows only: else the curvature is noise
+                ma, mb = (xb3 - xa3) / g[0], (xc3 - xb3) / g[1]
+                c = (mb - ma) / (0.5 * (tc3 - ta3))                  # d2x/dT2
+                s_e = ma - c * g[0] / 2 if way == "colder" else mb + c * g[1] / 2     # the slope AT the end point
+        if s_e * (X[-1] - X[0]) <= 0:                                # not the overall trend of the edge: no curvature, the overall slope
+            s_e, c = (X[-1] - X[0]) / (R[-1] - R[0]), 0.0
+        h = (-1.0 if way == "colder" else 1.0) * np.linspace(0.0, span, n // 4)
+        if np.any((s_e + c * h) * s_e <= 0):
+            c = 0.0                                                  # the curvature would turn the slope round: straight on
+        xs = xe + s_e * h + 0.5 * c * h * h
+        tt = te + h
+        keep = [0]
+        done = False
+        for k in range(1, len(h)):
+            if xs[k] < 0 or xs[k] > xgl:
+                lim = 0.0 if xs[k] < 0 else xgl
+                fr = (lim - xs[keep[-1]]) / (xs[k] - xs[keep[-1]])
+                out.append((way, np.append(tt[keep], tt[keep[-1]] + fr * (tt[k] - tt[keep[-1]])), np.append(xs[keep], lim)))
+                done = True
+                break
+            keep.append(k)
+        if not done:
+            out.append((way, tt[keep], xs[keep]))
+    return solid, out
 
 
 def tsurf_of(csvfile):
@@ -212,25 +227,26 @@ def main():
                                      xgap=0, ygap=0, name="shading"))
         except Exception as e:                     # noqa: BLE001
             print(f"no shading: {e}")
-    for edge, name, dash, sym in ((left, "left edge of the consistent window (smallest x)", "solid", "circle"),
-                                  (right, "right edge of the consistent window (largest x)", "dash", "diamond")):
+    # every bracketed edge row as a marker; through the refined (bisected) ones a smooth curve, continued beyond its ends (dotted)
+    for edge, refined, label, sym in ((left, refined_l, "left", "circle"), (right, refined_r, "right", "diamond")):
         if not edge:
             continue
-        et = sorted(edge)                                      # only the Tsurf rows where this edge is bracketed, joined in order
-        fig.add_trace(go.Scatter(x=[edge[t] for t in et], y=et, mode="lines+markers", name=name,
-                                 line=dict(color="#1b7837", width=2.5, dash=dash), marker=dict(color="#1b7837", size=7, symbol=sym),
-                                 hovertext=[f"Tsurf {t:.2f} K: {name.split(' (')[0]} at x = {edge[t]:.2f} km" for t in et], hoverinfo="text"))
-    # the edges continued beyond their last drawn rows, from the refined rows (dotted)
-    for edge, refined, label in ((left, refined_l, "left"), (right, refined_r, "right")):
-        for direction in (-1, +1):
-            kind, pts = extrapolate_edge(edge, refined, direction, xgl or 548.93)
-            if len(pts) < 2:
+        et = sorted(edge)
+        fig.add_trace(go.Scatter(x=[edge[t] for t in et], y=et, mode="markers", name=f"{label} edge of the consistent window: bracketed rows",
+                                 marker=dict(color="#1b7837", size=7, symbol=sym),
+                                 hovertext=[f"Tsurf {t:.2f} K: {label} edge at x = {edge[t]:.2f} km" + (" (refined)" if t in refined else "") for t in et],
+                                 hoverinfo="text"))
+        solid, ext = curve_edge(edge, refined, xgl or 548.93)
+        if solid is None:
+            continue
+        fig.add_trace(go.Scatter(x=solid[1], y=solid[0], mode="lines", name=f"{label} edge: smooth curve through the refined boundary points",
+                                 line=dict(color="#1b7837", width=2.5), hoverinfo="skip"))
+        for way, tt, xx in ext:
+            if len(xx) < 2:
                 continue
-            print(f"{label} edge extrapolated {'colder' if direction < 0 else 'warmer'} ({kind}): from x = {pts[0][0]:.1f} km at {pts[0][1]:.2f} K to "
-                  f"x = {pts[-1][0]:.1f} km at {pts[-1][1]:.2f} K")
-            fig.add_trace(go.Scatter(x=[q[0] for q in pts], y=[q[1] for q in pts], mode="lines", line=dict(color="#1b7837", width=2, dash="dot"),
-                                     name=f"{label} edge extrapolated ({'colder' if direction < 0 else 'warmer'}, from the last refined rows)",
-                                     hovertext=[f"extrapolated {label} edge ({kind}): x = {q[0]:.1f} km at {q[1]:.2f} K" for q in pts], hoverinfo="text"))
+            print(f"{label} edge continued {way}: x = {xx[0]:.1f} km at {tt[0]:.2f} K to x = {xx[-1]:.1f} km at {tt[-1]:.2f} K")
+            fig.add_trace(go.Scatter(x=xx, y=tt, mode="lines", name=f"{label} edge continued {way}", line=dict(color="#1b7837", width=2, dash="dot"),
+                                     hovertext=[f"continued {label} edge: x = {a:.1f} km at {b:.2f} K" for a, b in zip(xx, tt)], hoverinfo="text"))
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
