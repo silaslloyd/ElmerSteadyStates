@@ -303,6 +303,8 @@ def main():
                     print("zero curve |mu| = 1 drawn (dashed red)")
                 else:
                     print(f"no zero curve: the interpolated ln|mu| in the window spans {np.nanmin(Zg):+.3f} to {np.nanmax(Zg):+.3f} (no sign change)")
+                    fig.add_annotation(xref="paper", yref="paper", x=0.01, y=0.01, xanchor="left", yanchor="bottom", showarrow=False, bgcolor="rgba(255,255,255,0.8)",
+                                       text=f"no |mu| = 1 curve: interpolated |mu| in the window spans {np.exp(np.nanmin(Zg)):.3f} to {np.exp(np.nanmax(Zg)):.3f}")
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
                                          xgap=0, ygap=0, name="shading"))
                 fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)})",
