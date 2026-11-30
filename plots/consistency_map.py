@@ -262,19 +262,19 @@ def main():
             if len(sp) >= 3:
                 # consistent cells: ln|mu| of the most unstable oscillating mode, interpolated between the Arnoldi points (linear inside their hull, nearest
                 # outside it; the points sit on the boundaries so this fills the window between them). White = |mu| 1, red unstable, blue stable.
-                from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+                from scipy.interpolate import RBFInterpolator
                 SP = np.array([(x / LX, t / LT) for x, t, *_ in sp])
                 SV = np.array([np.log(a) for _, _, a, *_ in sp])
                 Q = np.c_[XX.ravel() / LX, TT.ravel() / LT]
+                # a smooth gradient through the Arnoldi values: radial basis (linear kernel) plus a plane, so it keeps sloping beyond the points
                 try:
-                    V = LinearNDInterpolator(SP, SV)(Q)
-                except Exception:                                    # noqa: BLE001  (collinear points: no hull)
-                    V = np.full(len(Q), np.nan)
-                V = np.where(np.isnan(V), NearestNDInterpolator(SP, SV)(Q), V).reshape(XX.shape)
+                    V = RBFInterpolator(SP, SV, kernel="linear", degree=1, smoothing=1e-9)(Q).reshape(XX.shape)
+                except Exception:                                    # noqa: BLE001  (degenerate point set: plane fit / mean)
+                    V = np.full(XX.shape, float(np.mean(SV)))
                 amax = max(float(np.max(np.abs(SV))), 0.02)
                 Zg = np.where(green, V, np.nan)
                 Zo = np.where(green, np.nan, Z)
-                fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip",
+                fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip", zsmooth="best",
                                          xgap=0, ygap=0, name="ln|mu|", colorbar=dict(title="ln|mu| of the most<br>unstable oscillating mode<br>(white = |mu| 1)")))
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
                                          xgap=0, ygap=0, name="shading"))
