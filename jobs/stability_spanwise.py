@@ -72,6 +72,7 @@ def main():
     ap.add_argument("--fine-x", type=float, default=1000.0)
     ap.add_argument("--fine-from-km", type=float, default=150.0)
     ap.add_argument("--head-fine", type=float, default=250.0)
+    ap.add_argument("--gl-fine", type=float, default=250.0, help="element size (m) over the grounding-line band (default 250; with 1 km rows across: 1000, so the triangles are not flat)")
     ap.add_argument("--map-steps", type=int, default=10)
     ap.add_argument("--m", type=int, default=30)
     ap.add_argument("--solver", choices=("iterative", "direct"), default="iterative")
@@ -96,8 +97,9 @@ def main():
     tag = (f"Z{int(round(head)):04d}" + ("" if a.width_km == 100.0 else f"w{a.width_km:g}")
            + ("" if a.ny == 50 else f"n{a.ny}") + ("W" if a.walls else "")
            + ("" if a.shelf_km == 15.0 else f"s{a.shelf_km:g}")
-           + ("" if a.fine_x == 1000.0 else f"x{a.fine_x:g}")).replace(".", "p")
-    x0, f, hf = a.fine_from_km, a.fine_x, a.head_fine
+           + ("" if a.fine_x == 1000.0 else f"x{a.fine_x:g}") + ("" if a.head_fine == 250.0 else f"h{a.head_fine:g}")
+           + ("" if a.gl_fine == 250.0 else f"g{a.gl_fine:g}")).replace(".", "p")
+    x0, f, hf, gf = a.fine_from_km, a.fine_x, a.head_fine, a.gl_fine
     # the shelf cut: the calving front --shelf-km beyond the grounding line (sea pressure there, as at the full
     # domain's front). A steady unbuttressed shelf (laterally uniform, no friction, periodic sides or free-slip walls)
     # passes the same depth-integrated force through every cross-section, so the front's sea pressure at the cut gives
@@ -114,8 +116,8 @@ def main():
     if head + 20.0 >= lo:
         raise SystemExit(f"the head ({head:.1f} km) is too close to the grounding-line band (fine-grid end {lo:g} km)")
     pts = [[0.0, 2000.0], [x0 - 10.0, 2000.0], [x0, f], [head - 20.0, f], [head - 10.0, hf], [head + 10.0, hf],
-           [head + 20.0, f], [lo, f], [b0, 250.0]]
-    pts += ([[b1, 250.0], [b2, 1000.0], [front, 1000.0]] if front > b2 + 5.0 else [[front, 250.0]])
+           [head + 20.0, f], [lo, f], [b0, gf]]
+    pts += ([[b1, gf], [b2, 1000.0], [front, 1000.0]] if front > b2 + 5.0 else [[front, gf]])
     cfgf = os.path.join(work, "refined", f"{tag}.toml")
     os.makedirs(os.path.dirname(cfgf), exist_ok=True)
     write_config(a.config, cfgf, pts, "{work}/" + tag, None, a.map_steps)
@@ -143,7 +145,7 @@ def main():
     log(f"shelf cut: the calving front at {front:g} km, {front - xgl:.1f} km beyond the grounding line ({xgl:.2f} km)")
     log(f"source {a.from_state}: d {d:g} km, head {head:.2f} km; strip {a.width_km:g} km x {a.ny} rows "
         f"({a.width_km * 1e3 / a.ny:g} m across, {'free-slip walls' if a.walls else 'periodic sides'}: wavelengths "
-        f"{', '.join(f'{v:.4g}' for v in lam)} ... km), {f:g} m along over {x0:g} .. {lo:g} km, {hf:g} m at the head, "
+        f"{', '.join(f'{v:.4g}' for v in lam)} ... km), {f:g} m along over {x0:g} .. {lo:g} km, {hf:g} m at the head, {gf:g} m over the grounding line, "
         f"{a.solver} solves; config {cfgf}")
     renv = ({"ESS_LINEAR_STOKES": "iterative", "ESS_STOKES_PREC": a.stokes_prec}
             if a.solver == "iterative" else None)
