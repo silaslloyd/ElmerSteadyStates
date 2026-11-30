@@ -765,7 +765,7 @@ def sweep_lengths(d_start, d_end, frac, smin, smax):
 def run_sweep_marine(cfg, prob, model, saved, y0, p, newton_opt, outdir, *, d_start, d_end, frac=0.1, smin=1e3,
                      smax=20e3, gl_rounds=6, tol_T=0.0, predictor="none", seed=None, its_max=0, floor=None,
                      bisect=0.0, hp=None, rhoi=917.0, Lw=3.34e5, rhow=1028.0, gravity=9.81 * 3.15576e7 ** 2, start_cons=None,
-                     bisect_spawn=None, bisect_only=None, state_path=None):
+                     bisect_spawn=None, bisect_only=None, state_path=None, stop_on_change=False):
     """Steady states with a temperate patch of length d (m) from the grounding line upstream (cold upstream of it,
     every floating node temperate; patch_mask), for d from d_start to d_end in graded steps (sweep_lengths), each
     from the previous one's state. For each d: Newton with both masks frozen; then the grounding line by CONTACT
@@ -987,6 +987,10 @@ def run_sweep_marine(cfg, prob, model, saved, y0, p, newton_opt, outdir, *, d_st
                     spawned = bool(pa) and bool(bisect_spawn(pa, d_ref, cons_prev, pb, d, res["cons"]))
                 if not spawned:
                     bisect_between(dict(d=d_ref, y=y_prev, diag=diag_prev, gm=gm_prev, cons=cons_prev), cur)
+            if stop_on_change and cons_prev is not None and res["cons"] is not None and res["cons"] != cons_prev:
+                log.info(f"sweep: the first change of consistency (before d = {d / 1e3:g} km) found" + (" and bisected" if bisect else "") +
+                         ": stopping, the points beyond are not needed (--stop-on-change)")
+                break
             frozen[kgm] = res["gm"]
             cons_prev = res["cons"] if res["cons"] is not None else cons_prev
             d_prev, y_prev, diag_prev, gm_prev = d, y, diag, res["gm"]

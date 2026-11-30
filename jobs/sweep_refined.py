@@ -128,6 +128,16 @@ def last_consistent(folder):
     return v if v in ("0", "1") else None
 
 
+def consistency_changed(folder, start_cons):
+    """True when the consistency flag changes along a sweep folder's converged rows (from the start state's, if given): the boundary is bracketed (and bisected)"""
+    f = os.path.join(folder, "sweep.csv")
+    if not os.path.exists(f):
+        return False
+    flags = [str(r.get("consistent", "")).strip() for r in csv.DictReader(open(f)) if str(r.get("converged")) == "1"]
+    flags = ([str(start_cons)] if start_cons in ("0", "1") else []) + [v for v in flags if v in ("0", "1")]
+    return any(a != b for a, b in zip(flags, flags[1:]))
+
+
 def last_converged(folder):
     c = converged(folder)
     return (c[-1] if c else None), c
@@ -173,6 +183,8 @@ def main():
     ap.add_argument("--lua-ramp", metavar="NAME=V1,V2,..",
                     help="before the first segment, at the start's d: Newton at each value in turn (the last the --lua "
                          "one), each from the one before (e.g. dT=0.2,0.25 then --lua dT=0.3)")
+    ap.add_argument("--stop-on-change", action="store_true",
+                    help="stop at the first change of consistency (once bisected): the rest of the sweep is not needed (the margin trackers)")
     ap.add_argument("--start-consistent", choices=["0", "1"],
                     help="the consistency of the start state (1 consistent): a change from it to the first point is bisected too")
     ap.add_argument("--map-steps", type=int,
@@ -255,6 +267,9 @@ def main():
             log(f"segment {tag} (d {d0:g} -> {d1:g} km) done already")
             prev = allc[-2][1] if len(allc) > 1 else src
             d0, src = got
+            if a.stop_on_change and consistency_changed(seg, prev_cons):
+                log(f"segment {tag}: the consistency changes in it: stopping (--stop-on-change)")
+                break
             prev_cons = last_consistent(seg)
             continue
         pts = banded_points(base, hlo - a.pad_km, hhi + a.pad_km, a.fine, a.grade_km, front_km)
@@ -285,12 +300,17 @@ def main():
             cmd += ["--bisect-spawn"]
         if prev_cons is not None:                # the previous segment's last point: a change to this one's first is bisected
             cmd += ["--start-consistent", prev_cons]
+        if a.stop_on_change:
+            cmd += ["--stop-on-change"]
         cmd += ["--newton-its-max", str(a.newton_its_max), "--step-floor-km", f"{a.step_floor_km:g}",
                 "--bisect-km", f"{a.bisect_km:g}"]
         if a.predictor == "secant":
             cmd += ["--predictor", "secant"] + (["--prev-state", prev] if prev else [])
         run(cmd)
         got, allc = last_converged(seg)
+        if a.stop_on_change and got is not None and consistency_changed(seg, prev_cons):
+            log(f"segment {tag}: the first change of consistency found (bisected): stopping, the points beyond are not needed")
+            break
         if got is None or abs(got[0] - d1) > 1e-6:
             log(f"segment {tag} stopped before its end (last converged d {got[0] if got else 'none'} km): stopping")
             sys.exit(1)

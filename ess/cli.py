@@ -1367,6 +1367,7 @@ def cmd_sweep(args):
                             bisect=args.bisect_km * 1e3, hp=cs_sheet_params(cfg), rhoi=P["rhoi"], Lw=P["Lw"],
                             rhow=P["rhow"], gravity=P["gravity"],
                             start_cons=None if args.start_consistent is None else bool(int(args.start_consistent)),
+                            stop_on_change=bool(getattr(args, 'stop_on_change', False)),
                             bisect_spawn=spawn, bisect_only=bonly, state_path=args.state)
     n = sum(1 for r_ in rows if str(r_.get("converged")) == "1")
     log.info(f"sweep: {n} converged states of {len(rows)} in {out}/sweep.csv")
@@ -1852,6 +1853,9 @@ def main(argv=None):
                         "sweep; bisected in this process if the submission is refused")
     s.add_argument("--bisect-only", help="B_STATE,B_D_KM,A_CONSISTENT,B_CONSISTENT: only the bisection between --state "
                                          "(at --d-start-km) and that point (jobs/gl_bisect.cmd)")
+    s.add_argument("--stop-on-change", action="store_true",
+                   help="marine sweep: stop after the first change of consistency (once it is bisected): the points beyond the boundary "
+                        "are not needed (the margin trackers)")
     s.add_argument("--start-consistent", choices=["0", "1"],
                    help="the consistency of the start state (1 consistent, 0 not; the previous segment's last point): the "
                         "interval to the first point is bisected too if it changes (jobs/sweep_refined.py passes it)")
