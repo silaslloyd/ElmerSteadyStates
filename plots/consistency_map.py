@@ -242,7 +242,7 @@ def main():
         fig.add_trace(go.Scatter(x=solid[1], y=solid[0], mode="lines", name=f"{label} edge: smooth curve through the refined boundary points",
                                  line=dict(color="#1b7837", width=2.5), hoverinfo="skip"))
         for way, tt, xx in ext:
-            if len(xx) < 2:
+            if len(xx) < 2 or np.ptp(xx) + np.ptp(tt) < 1e-6:
                 continue
             print(f"{label} edge continued {way}: x = {xx[0]:.1f} km at {tt[0]:.2f} K to x = {xx[-1]:.1f} km at {tt[-1]:.2f} K")
             fig.add_trace(go.Scatter(x=xx, y=tt, mode="lines", name=f"{label} edge continued {way}", line=dict(color="#1b7837", width=2, dash="dot"),
