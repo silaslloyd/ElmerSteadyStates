@@ -275,7 +275,8 @@ def main():
                 Zg = np.where(green, V, np.nan)
                 Zo = np.where(green, np.nan, Z)
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zg, zmin=-amax, zmax=amax, zmid=0.0, colorscale="RdBu_r", opacity=0.75, hoverinfo="skip", zsmooth="best",
-                                         xgap=0, ygap=0, name="ln|mu|", colorbar=dict(title="ln|mu| of the most<br>unstable oscillating mode<br>(white = |mu| 1)")))
+                                         xgap=0, ygap=0, name="ln|mu|", colorbar=dict(orientation="h", x=0.4, xanchor="center", y=-0.17, yanchor="top", len=0.55, thickness=14,
+                                                       title=dict(text="ln|mu| of the most unstable oscillating mode (white = |mu| 1; red unstable, blue stable)", side="top"))))
                 fig.add_trace(go.Heatmap(x=gx, y=gt, z=Zo, zmin=0, zmax=2, colorscale=col, showscale=False, hoverinfo="skip",
                                          xgap=0, ygap=0, name="shading"))
                 fig.add_trace(go.Scatter(x=[p[0] for p in sp], y=[p[1] for p in sp], mode="markers", name=f"Arnoldi points ({len(sp)})",
@@ -316,7 +317,7 @@ def main():
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
     fig.update_xaxes(range=[-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0)])      # the full range: divide (x = 0) to the grounding line
     fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title="temperate head position x (km)",
-                      yaxis_title="surface temperature Tsurf (K)", height=700, legend=dict(title="point"), plot_bgcolor="#eef1f8")
+                      yaxis_title="surface temperature Tsurf (K)", height=820, margin=dict(b=170), legend=dict(title="point", x=1.02, xanchor="left", y=1, yanchor="top"), plot_bgcolor="#eef1f8")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: " + ", ".join(f"{k} {n}" for k, n in counts.items()))
 
