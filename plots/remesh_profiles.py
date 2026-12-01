@@ -19,7 +19,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from sweep_profiles import one  # noqa: E402
-from plot_melt import friction_heat_profile, melt_energy_profile, melt_profile  # noqa: E402
+from plot_melt import MW_PER_MPA_M_YR, melt_energy_profile, melt_profile  # noqa: E402
 
 
 def main():
@@ -52,7 +52,7 @@ def main():
         if melt is None:
             print(f"{p}: no Temperature Loads / boundary weights in the state: no load-based melt line")
         try:
-            emelt = melt_energy_profile(p)
+            emelt = melt_energy_profile(p, cold=True)
         except Exception as e:                                       # noqa: BLE001
             print(f"{p}: no energy-balance melt ({e})")
             emelt = None
@@ -64,11 +64,9 @@ def main():
                 de, dl = emelt[1][both], melt[1][both]
                 print(f"{lab}: melt, energy balance vs reaction loads on {int(both.sum())} columns: rms(energy) {np.sqrt(np.mean(de ** 2)):.3g}, "
                       f"rms(loads) {np.sqrt(np.mean(dl ** 2)):.3g}, rms(difference) {np.sqrt(np.mean((de - dl) ** 2)):.3g} m/yr")
-        try:
-            fric = friction_heat_profile(p)
-        except Exception as e:                                       # noqa: BLE001
-            print(f"{p}: no frictional heating ({e})")
-            fric = None
+        fric = emelt[2] if emelt is not None else None            # the three fluxes of the energy balance (also on the cold bed)
+        if emelt is not None:                                     # the melt line: the temperate bed only
+            emelt = (emelt[0], np.where(emelt[2]["temperate"] > 0.5, emelt[1], np.nan), emelt[2], emelt[3])
         with np.load(p) as z:
             tsurf = float(z["p"])
         items.append((lab, d, xgl, surf, bed, (melt, emelt, fric), col, tsurf))
@@ -77,10 +75,10 @@ def main():
     fig = make_subplots(rows=7, cols=1, vertical_spacing=0.04,
                         subplot_titles=("surface elevation Zs (m)", "bed temperature at the ice base (K)",
                                         "basal melt rate on the temperate bed (m/yr of ice; negative: refreezing; solid: energy balance, dotted: reaction loads)",
-                                        "frictional heating C(T) |u_b|^2 at the grounded bed (mW/m^2)",
+                                        "grounded bed: frictional heating C(T)|u_b|^2 (solid) and heat-flux jump across the bed k_ice dT/dn - k_rock dT/dn (dashed), mW/m^2",
                                         "bed temperature near the temperate head (markers: mesh nodes)",
                                         "basal melt rate near the temperate head (markers: mesh nodes)",
-                                        "frictional heating near the temperate head (markers: mesh nodes)"))
+                                        "frictional heating (solid) and flux jump (dashed) near the temperate head (markers: mesh nodes)"))
     for lab, d, xgl, (xs, zs), (xb, tb), melt, col, ts in items:
         nn = f" ({len(xb)} bed columns)"
         fig.add_trace(go.Scatter(x=xs, y=zs, mode="lines", name=lab + nn, legendgroup=lab, line=dict(color=col, width=1.5)), 1, 1)
@@ -101,12 +99,15 @@ def main():
                                      legendgroup=lab, showlegend=False, connectgaps=False, line=line,
                                      marker=dict(color=col, size=5)), 6, 1)
         if fric is not None:
-            xv, vv = fric[0], fric[1]
-            fig.add_trace(go.Scatter(x=xv, y=vv, mode="lines", name=f"{lab}: frictional heating", legendgroup=lab, showlegend=False, connectgaps=False,
-                                     line=dict(color=col, width=1.5)), 4, 1)
-            selv = (np.abs(xv - head) <= zoom) if head is not None else np.ones(len(xv), bool)
-            fig.add_trace(go.Scatter(x=xv[selv], y=vv[selv], mode="lines+markers", name=f"{lab}: frictional heating", legendgroup=lab, showlegend=False,
-                                     connectgaps=False, line=dict(color=col, width=1), marker=dict(color=col, size=5)), 7, 1)
+            xv, parts = emelt[0], fric
+            for key, nm, line in (("friction", "frictional heating", dict(color=col, width=1.5)),
+                                  ("jump", "flux jump k_ice dT/dn - k_rock dT/dn", dict(color=col, width=1.5, dash="dash"))):
+                vv = parts["friction"] * MW_PER_MPA_M_YR if key == "friction" else (parts["rock"] - parts["ice"]) * MW_PER_MPA_M_YR
+                fig.add_trace(go.Scatter(x=xv, y=vv, mode="lines", name=f"{lab}: {nm}", legendgroup=lab, showlegend=False, connectgaps=False,
+                                         line=line), 4, 1)
+                selv = (np.abs(xv - head) <= zoom) if head is not None else np.ones(len(xv), bool)
+                fig.add_trace(go.Scatter(x=xv[selv], y=vv[selv], mode="lines+markers", name=f"{lab}: {nm}", legendgroup=lab, showlegend=False,
+                                         connectgaps=False, line=line, marker=dict(color=col, size=5)), 7, 1)
     for row in (3, 6):
         fig.add_hline(y=0, line=dict(color="grey", width=0.8), row=row, col=1)
     if head is not None:

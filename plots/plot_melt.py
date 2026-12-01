@@ -90,7 +90,7 @@ def _one_sided(T0, d, Tn, order):
     return (Tn[0] - T0) / d[0]
 
 
-def melt_energy_profile(path, params=None, shelf=False, order=2):
+def melt_energy_profile(path, params=None, shelf=False, order=2, cold=False, maxfactor=1.0e6):
     """The melt rate from the energy balance at the bed instead of the heat solver's reaction loads:
         rho_i L m = q_rock + C |u_b|^2 - q_ice                       (per unit bed area)
     q_ice = -k_ice dT/dn, the conduction upward into the ice, from the temperature nodes of the bed node's column ABOVE it; q_rock
@@ -98,8 +98,10 @@ def melt_energy_profile(path, params=None, shelf=False, order=2):
     Derivative: one-sided, order 2 = the quadratic through the bed node and the next two nodes of the column (nonuniform spacing),
     order 1 = the first node only. Normal derivative at a sloping bed (slope s = dZb/dx, T_b' = dT_bed/dx, T continuous across the bed):
     dT/dn = sqrt(1 + s^2) T_z - s T_b' / sqrt(1 + s^2). Friction heating C |u_b|^2 = tau_b . u_b of the linear Weertman law at the melting
-    point (C = fcoeff). Returns (x km, m in m/yr (NaN: cold bed / no value), {"friction", "rock", "ice": the three fluxes in MPa m/yr,
-    upward positive}, x_gl km) or None without velocities."""
+    point; on a cold bed C(T) = fcoeff exp((T0 - T)/dT) capped at maxfactor (elmer/ess_utils.lua TDepSliding). Returns (x km, m in m/yr
+    (NaN: cold bed / no value), {"friction", "rock", "ice": the three fluxes in MPa m/yr, upward positive; "temperate": the fraction of each
+    column's nodes that are temperate}, x_gl km) or None without velocities. cold=True: the fluxes (and m, which should be ~0 there)
+    on the cold grounded bed too."""
     P = eval_lua_parameters(params or DEFAULT_PARAMS)
     s = load_state(path)
     if _get(s.diag, "velocity 1") is None:
@@ -119,7 +121,8 @@ def melt_energy_profile(path, params=None, shelf=False, order=2):
             u2 += _on(*r, g) ** 2
     ct = s.frozen[find_name(s.frozen, "ColdTempMask")]
     ctv = dict(zip(ct[0].tolist(), ct[1]))
-    keep = np.array([ctv.get(k, -1.0) > 0 for k in g.tolist()]) & (grounded | shelf)
+    temp = np.array([ctv.get(k, -1.0) > 0 for k in g.tolist()])
+    keep = (temp | cold) & (grounded | shelf)
     # the bed slope and the bed temperature's x-gradient, along the columns (x ascending; the same for every y node of a column)
     ux, inv = np.unique(np.round(xpos / 1e3, 4), return_inverse=True)
 
@@ -131,8 +134,8 @@ def melt_energy_profile(path, params=None, shelf=False, order=2):
     xm = col_mean(xpos)
     zbm, Tbm = col_mean(zb), col_mean(Tb)
     okc = np.isfinite(xm) & np.isfinite(zbm) & np.isfinite(Tbm)
-    slope_c = np.full(len(ux), np.nan)
-    dTb_c = np.full(len(ux), np.nan)
+    slope_c = np.zeros(len(ux))                                # (a state with fewer than 3 columns: a flat bed)
+    dTb_c = np.zeros(len(ux))
     if okc.sum() > 2:
         slope_c[okc] = np.gradient(zbm[okc], xm[okc])
         dTb_c[okc] = np.gradient(Tbm[okc], xm[okc])
@@ -163,11 +166,13 @@ def melt_energy_profile(path, params=None, shelf=False, order=2):
             qr[j] = -kr * (w * dz_dn - sl[j] * tb_ / w)
         else:
             qr[j] = qg
-        qf[j] = C * u2[j]
+        Cj = C * np.exp(min(-min(Tb[j] - P["T0"], 0.0) / P["dT"], np.log(maxfactor) if maxfactor > 0 else np.inf))
+        qf[j] = Cj * u2[j]
         mrho[j] = qr[j] + qf[j] - qi[j]
     m = col_mean(mrho) / (P["rhoi"] * P["Lw"])
     xgl = float(xpos[grounded].max()) / 1e3 if grounded.any() else None
-    return ux, m, {"friction": col_mean(qf), "rock": col_mean(qr), "ice": col_mean(qi)}, xgl
+    return ux, m, {"friction": col_mean(qf), "rock": col_mean(qr), "ice": col_mean(qi),
+                                  "temperate": col_mean(np.where(grounded | shelf, temp.astype(float), np.nan))}, xgl
 
 
 MW_PER_MPA_M_YR = 1e6 / (365.25 * 86400.0) * 1e3          # 1 MPa m/yr = 31.69 mW/m^2
