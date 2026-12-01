@@ -81,14 +81,25 @@ def melt_profile(path, params=None, shelf=False):
     return ux, mm, xgl
 
 
-def melt_energy_profile(path, params=None, shelf=False):
+def _one_sided(T0, d, Tn, order):
+    """derivative at the boundary from the nodes at signed distances d[0], d[1] (along z) with values Tn[0], Tn[1]; T0 at the boundary.
+    order 1: (T1 - T0) / d1; order 2 (needs two nodes): the quadratic through the three points (nonuniform spacing)"""
+    if order >= 2 and len(d) >= 2:
+        d1, d2 = d[0], d[1]
+        return (-(1.0 / d1 + 1.0 / d2) * T0 + d2 / (d1 * (d2 - d1)) * Tn[0] - d1 / (d2 * (d2 - d1)) * Tn[1])
+    return (Tn[0] - T0) / d[0]
+
+
+def melt_energy_profile(path, params=None, shelf=False, order=2):
     """The melt rate from the energy balance at the bed instead of the heat solver's reaction loads:
-        rho_i L m = q_rock + C |u_b|^2 - q_ice
-    q_ice = -k_ice (T_above - T_bed) / dz, the conduction upward into the ice (the node above the bed node in its column);
-    q_rock likewise from the node below (rock conductivity), or the prescribed geothermal flux gthf if the column has no rock node;
-    the friction heating C |u_b|^2 = tau_b . u_b of the linear Weertman law at the melting point (C = fcoeff). Vertical differences:
-    the bed slope is small, the normal flux is taken as the vertical one. Returns (x km, m in m/yr (NaN: cold bed / no value),
-    {"friction", "rock", "ice": the three fluxes (MPa m/yr, upward positive)}, x_gl km) or None without velocities."""
+        rho_i L m = q_rock + C |u_b|^2 - q_ice                       (per unit bed area)
+    q_ice = -k_ice dT/dn, the conduction upward into the ice, from the temperature nodes of the bed node's column ABOVE it; q_rock
+    likewise from the nodes BELOW (rock conductivity), or the prescribed geothermal flux gthf if the column has no rock node.
+    Derivative: one-sided, order 2 = the quadratic through the bed node and the next two nodes of the column (nonuniform spacing),
+    order 1 = the first node only. Normal derivative at a sloping bed (slope s = dZb/dx, T_b' = dT_bed/dx, T continuous across the bed):
+    dT/dn = sqrt(1 + s^2) T_z - s T_b' / sqrt(1 + s^2). Friction heating C |u_b|^2 = tau_b . u_b of the linear Weertman law at the melting
+    point (C = fcoeff). Returns (x km, m in m/yr (NaN: cold bed / no value), {"friction", "rock", "ice": the three fluxes in MPa m/yr,
+    upward positive}, x_gl km) or None without velocities."""
     P = eval_lua_parameters(params or DEFAULT_PARAMS)
     s = load_state(path)
     if _get(s.diag, "velocity 1") is None:
@@ -109,29 +120,7 @@ def melt_energy_profile(path, params=None, shelf=False):
     ct = s.frozen[find_name(s.frozen, "ColdTempMask")]
     ctv = dict(zip(ct[0].tolist(), ct[1]))
     keep = np.array([ctv.get(k, -1.0) > 0 for k in g.tolist()]) & (grounded | shelf)
-    col = {}
-    for i, key in enumerate(zip(kx.tolist(), ky.tolist())):
-        col.setdefault(key, []).append(i)
-    ki, kr, qg, C, eps = P["heatconductivity"], P["heatconductivityrock"], P["gthf"], P["fcoeff"], 0.01
-    mrho = np.full(len(g), np.nan)
-    qf, qr, qi = (np.full(len(g), np.nan) for _ in range(3))
-    for j in np.flatnonzero(keep & np.isfinite(zb) & np.isfinite(u2)):
-        idx = np.array(col.get((bx[j], by[j]), []), int)
-        if not idx.size:
-            continue
-        z = zT[idx]
-        up, dn = idx[z > zb[j] + eps], idx[z < zb[j] - eps]
-        if not up.size:
-            continue
-        a = up[np.argmin(zT[up])]
-        qi[j] = -ki * (T[a] - Tb[j]) / (zT[a] - zb[j])
-        if dn.size:
-            r = dn[np.argmax(zT[dn])]
-            qr[j] = -kr * (Tb[j] - T[r]) / (zb[j] - zT[r])
-        else:
-            qr[j] = qg
-        qf[j] = C * u2[j]
-        mrho[j] = qr[j] + qf[j] - qi[j]
+    # the bed slope and the bed temperature's x-gradient, along the columns (x ascending; the same for every y node of a column)
     ux, inv = np.unique(np.round(xpos / 1e3, 4), return_inverse=True)
 
     def col_mean(v):
@@ -139,6 +128,43 @@ def melt_energy_profile(path, params=None, shelf=False):
         num = np.bincount(inv[ok], weights=v[ok], minlength=len(ux))
         cnt = np.bincount(inv[ok], minlength=len(ux))
         return np.where(cnt > 0, num / np.maximum(cnt, 1), np.nan)
+    xm = col_mean(xpos)
+    zbm, Tbm = col_mean(zb), col_mean(Tb)
+    okc = np.isfinite(xm) & np.isfinite(zbm) & np.isfinite(Tbm)
+    slope_c = np.full(len(ux), np.nan)
+    dTb_c = np.full(len(ux), np.nan)
+    if okc.sum() > 2:
+        slope_c[okc] = np.gradient(zbm[okc], xm[okc])
+        dTb_c[okc] = np.gradient(Tbm[okc], xm[okc])
+    sl, dTb = slope_c[inv], dTb_c[inv]
+    col = {}
+    for i, key in enumerate(zip(kx.tolist(), ky.tolist())):
+        col.setdefault(key, []).append(i)
+    ki, kr, qg, C, eps = P["heatconductivity"], P["heatconductivityrock"], P["gthf"], P["fcoeff"], 0.01
+    mrho = np.full(len(g), np.nan)
+    qf, qr, qi = (np.full(len(g), np.nan) for _ in range(3))
+    for j in np.flatnonzero(keep & np.isfinite(zb) & np.isfinite(u2) & np.isfinite(sl)):
+        idx = np.array(col.get((bx[j], by[j]), []), int)
+        if not idx.size:
+            continue
+        z = zT[idx]
+        up = idx[z > zb[j] + eps]
+        dn = idx[z < zb[j] - eps]
+        if not up.size:
+            continue
+        up = up[np.argsort(zT[up])][:2]                                  # the two nodes nearest above
+        dz_up = _one_sided(Tb[j], zT[up] - zb[j], T[up], order)
+        w = np.sqrt(1.0 + sl[j] ** 2)
+        tb_ = dTb[j] if np.isfinite(dTb[j]) else 0.0
+        qi[j] = -ki * (w * dz_up - sl[j] * tb_ / w)
+        if dn.size:
+            dn = dn[np.argsort(-zT[dn])][:2]                             # the two nodes nearest below
+            dz_dn = _one_sided(Tb[j], zT[dn] - zb[j], T[dn], order)
+            qr[j] = -kr * (w * dz_dn - sl[j] * tb_ / w)
+        else:
+            qr[j] = qg
+        qf[j] = C * u2[j]
+        mrho[j] = qr[j] + qf[j] - qi[j]
     m = col_mean(mrho) / (P["rhoi"] * P["Lw"])
     xgl = float(xpos[grounded].max()) / 1e3 if grounded.any() else None
     return ux, m, {"friction": col_mean(qf), "rock": col_mean(qr), "ice": col_mean(qi)}, xgl
