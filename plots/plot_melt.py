@@ -144,22 +144,31 @@ def melt_energy_profile(path, params=None, shelf=False):
     return ux, m, {"friction": col_mean(qf), "rock": col_mean(qr), "ice": col_mean(qi)}, xgl
 
 
-def basal_speed_profile(path):
-    """The basal speed |u_b| = sqrt(u1^2 + u2^2 + u3^2) (m/yr) of the grounded bed nodes along x, averaged over the nodes of each column:
-    (x km, speed, x_gl km or None); None without velocities in the state (cold and temperate bed both)."""
+MW_PER_MPA_M_YR = 1e6 / (365.25 * 86400.0) * 1e3          # 1 MPa m/yr = 31.69 mW/m^2
+
+
+def friction_heat_profile(path, params=None, maxfactor=1.0e6):
+    """The frictional heating at the grounded bed, C(T) |u_b|^2 = tau_b . u_b of the Weertman law as the model applies it
+    (elmer/ess_utils.lua TDepSliding): C(T) = fcoeff exp((T0 - T) / dT) for a bed below T0 (dT = delta Tscale), capped at
+    fcoeff x maxfactor (the configs' ess_slide_maxfactor, 1e6), C = fcoeff at T0. In mW/m^2 (cold and temperate bed alike).
+    Returns (x km, heating averaged over the nodes of each column, x_gl km or None); None without velocities."""
+    P = eval_lua_parameters(params or DEFAULT_PARAMS)
     s = load_state(path)
     if _get(s.diag, "velocity 1") is None:
         return None
     g, xpos, grounded = _bed(s.frozen, s.diag)
+    blk = next(b for b in s.layout.blocks if b.name.lower() == "temperature")
+    Tb = _on(np.asarray(blk.gids), np.asarray(s.layout.split(np.asarray(s.x))[blk.name], float), g)
     u2 = np.zeros(len(g))
     for nm in ("velocity 1", "velocity 2", "velocity 3"):
         r = _get(s.diag, nm)
         if r is not None:
             u2 += _on(*r, g) ** 2
-    sp = np.where(grounded, np.sqrt(u2), np.nan)
+    e = np.minimum(-np.minimum(Tb - P["T0"], 0.0) / P["dT"], np.log(maxfactor) if maxfactor > 0 else np.inf)
+    q = np.where(grounded, P["fcoeff"] * np.exp(e) * u2 * MW_PER_MPA_M_YR, np.nan)
     ux, inv = np.unique(np.round(xpos / 1e3, 4), return_inverse=True)
-    ok = np.isfinite(sp)
-    num = np.bincount(inv[ok], weights=sp[ok], minlength=len(ux))
+    ok = np.isfinite(q)
+    num = np.bincount(inv[ok], weights=q[ok], minlength=len(ux))
     cnt = np.bincount(inv[ok], minlength=len(ux))
     xgl = float(xpos[grounded].max()) / 1e3 if grounded.any() else None
     return ux, np.where(cnt > 0, num / np.maximum(cnt, 1), np.nan), xgl

@@ -3,7 +3,8 @@
 remeshing (jobs/gl_remesh_point.py), x along the flow in km. Seven panels: Zs; the bed temperature; the basal melt rate (m/yr of ice, positive
 melting, negative refreezing, temperate grounded bed only: solid = the energy balance at the bed, rho L m = rock flux + friction heating C|u_b|^2
 - conduction into the ice (plots/plot_melt.py melt_energy_profile); dotted = the heat solver's reaction loads); and the bed temperature and the
-melt rate zoomed on the temperate head (markers = the mesh's nodes there, so the resolution shows). Original: black; remeshed: red.
+melt rate and the frictional heating C(T)|u_b|^2 (mW/m^2; the third panel below the melt) zoomed on the temperate head (markers = the
+mesh's nodes there, so the resolution shows). Original: black; remeshed: red.
 
     python3 plots/remesh_profiles.py [ORIGINAL.npz] REMESHED.npz [--zoom KM] [--out FILE.html]
 
@@ -18,7 +19,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from sweep_profiles import one  # noqa: E402
-from plot_melt import basal_speed_profile, melt_energy_profile, melt_profile  # noqa: E402
+from plot_melt import friction_heat_profile, melt_energy_profile, melt_profile  # noqa: E402
 
 
 def main():
@@ -64,22 +65,22 @@ def main():
                 print(f"{lab}: melt, energy balance vs reaction loads on {int(both.sum())} columns: rms(energy) {np.sqrt(np.mean(de ** 2)):.3g}, "
                       f"rms(loads) {np.sqrt(np.mean(dl ** 2)):.3g}, rms(difference) {np.sqrt(np.mean((de - dl) ** 2)):.3g} m/yr")
         try:
-            speed = basal_speed_profile(p)
+            fric = friction_heat_profile(p)
         except Exception as e:                                       # noqa: BLE001
-            print(f"{p}: no basal speed ({e})")
-            speed = None
+            print(f"{p}: no frictional heating ({e})")
+            fric = None
         with np.load(p) as z:
             tsurf = float(z["p"])
-        items.append((lab, d, xgl, surf, bed, (melt, emelt, speed), col, tsurf))
+        items.append((lab, d, xgl, surf, bed, (melt, emelt, fric), col, tsurf))
     d, xgl = items[-1][1], items[-1][2]
     head = (xgl - d) if (d is not None and xgl is not None) else None
     fig = make_subplots(rows=7, cols=1, vertical_spacing=0.04,
                         subplot_titles=("surface elevation Zs (m)", "bed temperature at the ice base (K)",
                                         "basal melt rate on the temperate bed (m/yr of ice; negative: refreezing; solid: energy balance, dotted: reaction loads)",
-                                        "basal speed |u_b| of the grounded bed (m/yr)",
+                                        "frictional heating C(T) |u_b|^2 at the grounded bed (mW/m^2)",
                                         "bed temperature near the temperate head (markers: mesh nodes)",
                                         "basal melt rate near the temperate head (markers: mesh nodes)",
-                                        "basal speed near the temperate head (markers: mesh nodes)"))
+                                        "frictional heating near the temperate head (markers: mesh nodes)"))
     for lab, d, xgl, (xs, zs), (xb, tb), melt, col, ts in items:
         nn = f" ({len(xb)} bed columns)"
         fig.add_trace(go.Scatter(x=xs, y=zs, mode="lines", name=lab + nn, legendgroup=lab, line=dict(color=col, width=1.5)), 1, 1)
@@ -87,7 +88,7 @@ def main():
         sel = (np.abs(xb - head) <= zoom) if head is not None else np.ones(len(xb), bool)
         fig.add_trace(go.Scatter(x=xb[sel], y=tb[sel], mode="lines+markers", name=lab, legendgroup=lab, showlegend=False,
                                  line=dict(color=col, width=1), marker=dict(color=col, size=5)), 5, 1)
-        melt, emelt, speed = melt
+        melt, emelt, fric = melt
         for src, nm, line, show in ((emelt, "energy balance", dict(color=col, width=1.5), True),
                                     (melt, "reaction loads", dict(color=col, width=1, dash="dot"), True)):
             if src is None or not show:
@@ -99,12 +100,12 @@ def main():
             fig.add_trace(go.Scatter(x=xm[selm], y=mm[selm], mode="lines+markers" if nm == "energy balance" else "lines", name=f"{lab}: melt, {nm}",
                                      legendgroup=lab, showlegend=False, connectgaps=False, line=line,
                                      marker=dict(color=col, size=5)), 6, 1)
-        if speed is not None:
-            xv, vv = speed[0], speed[1]
-            fig.add_trace(go.Scatter(x=xv, y=vv, mode="lines", name=f"{lab}: basal speed", legendgroup=lab, showlegend=False, connectgaps=False,
+        if fric is not None:
+            xv, vv = fric[0], fric[1]
+            fig.add_trace(go.Scatter(x=xv, y=vv, mode="lines", name=f"{lab}: frictional heating", legendgroup=lab, showlegend=False, connectgaps=False,
                                      line=dict(color=col, width=1.5)), 4, 1)
             selv = (np.abs(xv - head) <= zoom) if head is not None else np.ones(len(xv), bool)
-            fig.add_trace(go.Scatter(x=xv[selv], y=vv[selv], mode="lines+markers", name=f"{lab}: basal speed", legendgroup=lab, showlegend=False,
+            fig.add_trace(go.Scatter(x=xv[selv], y=vv[selv], mode="lines+markers", name=f"{lab}: frictional heating", legendgroup=lab, showlegend=False,
                                      connectgaps=False, line=dict(color=col, width=1), marker=dict(color=col, size=5)), 7, 1)
     for row in (3, 6):
         fig.add_hline(y=0, line=dict(color="grey", width=0.8), row=row, col=1)
@@ -112,8 +113,10 @@ def main():
         for row in (5, 6, 7):
             fig.update_xaxes(range=[head - zoom, head + zoom], row=row, col=1)
     fig.update_xaxes(title_text="x (km)", row=7, col=1)
-    for row in (3, 4, 6, 7):
+    for row in (3, 6):
         fig.update_yaxes(title_text="m/yr", row=row, col=1)
+    for row in (4, 7):
+        fig.update_yaxes(title_text="mW/m^2", row=row, col=1)
     t = f"Tsurf = {items[-1][7]:.2f} K" + (f", d = {d:.2f} km, temperate head at x = {head:.2f} km" if head is not None else "")
     fig.update_layout(title=t, height=2000, hovermode="x unified", legend=dict(title="mesh"), plot_bgcolor="#eef1f8")
     fig.write_html(out, include_plotlyjs="cdn")
