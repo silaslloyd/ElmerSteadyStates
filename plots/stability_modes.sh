@@ -8,9 +8,9 @@
 #   IMAG=1 bash plots/stability_modes.sh         # the imaginary part in the top panel (only for oscillating modes)
 #   STATE=work/gl_ssa_gl549/remesh_R0500p/seg_R0500p/points/state_00489.npz N=00489 ALL=1 bash plots/stability_modes.sh   # a run still going (no stability.npz yet): the state it linearised at
 #   ALL=1 bash plots/stability_modes.sh          # every Ritz pair of the Arnoldi checkpoint (20, not only the 10 stability.npz keeps); MODES=n for fewer
-#   D3=1 MODE=0 bash plots/stability_modes.sh    # the 3D strip's (jobs/flowline_stability_spanwise.cmd) Ritz modes, also while it runs: the temperature at the bed and the
+#   D3=1 bash plots/stability_modes.sh    # the 3D strip's (jobs/flowline_stability_spanwise.cmd) Ritz modes, also while it runs: the temperature at the bed and the
 #       surface perturbation over x and y, the across-flow spectrum, growth rate against wavelength (plots/plot_mode_3d.py, plotted HERE). MODES=n pairs (default 6);
-#       IMAG=1 the imaginary part; S3 (default Z0400n100s5h1g1_d01489) the run's label, STATE3 the state it linearised at.
+#       S3 (default Z0400n100s5h1g1_d01489) the run's label, STATE3 the state it linearised at.
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
@@ -23,7 +23,7 @@ if [ -n "$D3" ]; then
         $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise --modes ${MODES:-6} --state $ST3 --spanwise'" || exit 1
         rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${S3}_spanwise/stability_all.npz" /tmp/modes3d/$S3.npz || exit 1
     fi
-    python3 plots/plot_mode_3d.py /tmp/modes3d/$S3.npz ${MODE:-0} ${IMAG:+imag}
+    python3 plots/plot_mode_3d.py /tmp/modes3d/$S3.npz ${MODE:-0}
     exit
 fi
 if [ -n "$ALL" ]; then
