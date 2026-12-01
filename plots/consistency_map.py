@@ -240,7 +240,7 @@ def tsurf_of(csvfile):
 
 def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
     """(x head km, Tsurf K, |mu| of the most unstable OSCILLATING (complex) Ritz mode, converged?, folder) per Arnoldi folder: state_NNNNN has d = NNNNN x 100 m,
-    x = x_gl - d (x_gl from the points' x_gl_km: 548.93); Tsurf = p of stability.npz. Folders without a complex pair or without Tsurf are skipped."""
+    x = x_gl - d (x_gl from the points' x_gl_km: 548.93); Tsurf = p of stability.npz (a run still going: of its remesh state). Folders without a complex pair or without Tsurf are skipped."""
     out = []
     try:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -251,12 +251,22 @@ def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
     for fo in sorted(glob.glob(pattern)):
         m = re.search(r"state_(\d+)$", fo.rstrip("/"))
         ck, base = os.path.join(fo, "arnoldi.npz"), os.path.join(fo, "stability.npz")
-        if not m or not os.path.exists(ck) or not os.path.exists(base):
+        if not m or not os.path.exists(ck):
             continue
         try:
-            with np.load(base) as zb:
-                tsurf = float(zb["p"])
-                tmap = float(zb["dt"]) * int(zb["n_steps"]) if "dt" in zb.files and "n_steps" in zb.files else 5000.0
+            tsurf, tmap = None, 5000.0
+            if os.path.exists(base):
+                with np.load(base) as zb:
+                    tsurf = float(zb["p"])
+                    tmap = float(zb["dt"]) * int(zb["n_steps"]) if "dt" in zb.files and "n_steps" in zb.files else 5000.0
+            else:                                                # a run that has not finished: Tsurf = p of the state it linearised at (the remesh's point of that name)
+                cand = sorted(glob.glob(f"work/gl_ssa_gl549/remesh_*/seg_*/points/state_{m.group(1)}.npz"))
+                if cand:
+                    with np.load(cand[0]) as zs:
+                        tsurf = float(zs["p"])
+            if tsurf is None:
+                print(f"skip {fo}: no stability.npz and no remesh state of that name for its Tsurf")
+                continue
             with np.load(ck) as z:
                 st = ArnoldiState(np.array(z["V"]), np.array(z["H"]), int(z["k"]))
             mu, _, res = ritz(st)
