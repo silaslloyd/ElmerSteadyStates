@@ -5,7 +5,8 @@ basal-temperature and surface perturbations, the across-flow spectrum of every m
 modes' growth rates against spanwise wavelength.
 
 Press Run in an IDE (settings below), or:
-    python plots/plot_mode_3d.py work/land_margin_3d/stability/<label>_spanwise/stability.npz 0
+    python plots/plot_mode_3d.py work/land_margin_3d/stability/<label>_spanwise/stability.npz 0 [imag]
+(stability_all.npz of plots/stability_all_modes.py --spanwise works too: every Ritz pair of the checkpoint, also of a run still going.)
 Needs numpy and plotly. Eigenvectors have arbitrary scale and sign; complex modes show the real part.
 """
 import os
@@ -50,6 +51,8 @@ def main():
     f = sys.argv[1] if len(sys.argv) > 1 else FILE
     f = f if os.path.isabs(f) else os.path.join(REPO, f)
     mode = int(sys.argv[2]) if len(sys.argv) > 2 else MODE
+    global PART
+    PART = sys.argv[3] if len(sys.argv) > 3 else PART
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
@@ -109,7 +112,7 @@ def main():
         fig.update_xaxes(title_text="spanwise wavelength (km)", row=4, col=1)
         fig.update_yaxes(title_text="sigma (1/yr)", row=4, col=1)
     fig.update_layout(title=head, height=380 * rows, template="plotly_white", showlegend=False)
-    out = os.path.join(os.path.dirname(f), f"mode_{mode}.html")
+    out = os.path.join(os.path.dirname(f), f"mode_{mode}{'_imag' if PART == 'imag' else ''}.html")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
     if SHOW:
