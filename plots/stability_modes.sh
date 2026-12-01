@@ -6,6 +6,7 @@
 #   N=02739 bash plots/stability_modes.sh        # another state (default 05239: +3 K, x = 25 km)
 #   MODES=10 ROCK=1 bash plots/stability_modes.sh   # more modes (default 6); ROCK=1 adds the bedrock
 #   IMAG=1 bash plots/stability_modes.sh         # the imaginary part in the top panel (only for oscillating modes)
+#   STATE=work/gl_ssa_gl549/remesh_R0500p/seg_R0500p/points/state_00489.npz N=00489 ALL=1 bash plots/stability_modes.sh   # a run still going (no stability.npz yet): the state it linearised at
 #   ALL=1 bash plots/stability_modes.sh          # every Ritz pair of the Arnoldi checkpoint (20, not only the 10 stability.npz keeps); MODES=n for fewer
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
@@ -13,7 +14,7 @@ SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
 N=${N:-05239}
 if [ -n "$ALL" ]; then
     # ALL=1: plots/stability_all_modes.py first (stability_all.npz: the first MODES (20) Ritz pairs of arnoldi.npz, vectors included)
-    PRE="python3 plots/stability_all_modes.py $W/stability/state_$N --modes ${MODES:-20} &&"
+    PRE="python3 plots/stability_all_modes.py $W/stability/state_$N --modes ${MODES:-20} ${STATE:+--state $STATE} &&"
     FILE=stability_all.npz; PAGE=modes_all_$N.html
 else
     PRE=""; FILE=stability.npz; PAGE=modes_$N.html
