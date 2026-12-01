@@ -272,6 +272,54 @@ def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
         out.append((548.93 - int(m.group(1)) / 10.0, tsurf, float(aw[i]), bool(res[i] <= 1e-3 * aw[i]), os.path.basename(fo.rstrip("/")), tmap))
     return out
 
+def arnoldi_stars(pattern="work/gl_ssa_gl549/stability/state_*"):
+    """[(x head km, Tsurf K, growth rate of the leading Ritz mode (largest |mu|) in 1/kyr, |mu|, converged?, folder)] for EVERY Arnoldi folder with a checkpoint,
+    finished or still running: state_NNNNN has d = NNNNN x 100 m, x = x_gl - d (548.93). sigma = ln|mu| / T (T = the map time, 5000 yr). Tsurf = p of stability.npz, or for a
+    run that has not finished the p of the state it linearised at: work/gl_ssa_gl549/remesh_*/seg_*/points/state_NNNNN.npz, else any points/state_NNNNN.npz that is
+    the only one of that name."""
+    out = []
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        from ess.linalg import ArnoldiState, ritz
+    except Exception as e:                                       # noqa: BLE001
+        print(f"no Arnoldi stars: {e}")
+        return out
+    for fo in sorted(glob.glob(pattern)):
+        m = re.search(r"state_(\d+)$", fo.rstrip("/"))
+        ck, base = os.path.join(fo, "arnoldi.npz"), os.path.join(fo, "stability.npz")
+        if not m or not os.path.exists(ck):
+            continue
+        tsurf, tmap = None, 5000.0
+        try:
+            if os.path.exists(base):
+                with np.load(base) as zb:
+                    tsurf = float(zb["p"])
+                    if "dt" in zb.files and "n_steps" in zb.files:
+                        tmap = float(zb["dt"]) * int(zb["n_steps"])
+            else:
+                cand = sorted(glob.glob(f"work/gl_ssa_gl549/remesh_*/seg_*/points/state_{m.group(1)}.npz"))
+                if not cand:
+                    cand = glob.glob(f"work/gl_ssa_gl549/**/points/state_{m.group(1)}.npz", recursive=True)
+                    cand = cand if len(cand) == 1 else []
+                if cand:
+                    with np.load(cand[0]) as zs:
+                        tsurf = float(zs["p"])
+            if tsurf is None:
+                print(f"Arnoldi star skipped {fo}: no Tsurf (no stability.npz, no state file found)")
+                continue
+            with np.load(ck) as z:
+                st = ArnoldiState(np.array(z["V"]), np.array(z["H"]), int(z["k"]))
+            mu, _, res = ritz(st)
+        except Exception as e:                                   # noqa: BLE001
+            print(f"skip {fo}: {e}")
+            continue
+        aw = np.abs(np.asarray(mu))
+        i = int(np.argmax(aw))
+        out.append((548.93 - int(m.group(1)) / 10.0, tsurf, float(np.log(aw[i]) / tmap * 1000.0), float(aw[i]), bool(res[i] <= 1e-3 * aw[i]),
+                    os.path.basename(fo.rstrip("/"))))
+    return out
+
+
 import plotly.graph_objects as go
 
 
@@ -642,6 +690,14 @@ def main():
                                      marker=dict(symbol="circle-open", size=12, color="black", line=dict(width=2))))
             fig.add_annotation(x=h1, y=t1, ax=h0, ay=t0, xref="x", yref="y", axref="x", ayref="y", showarrow=True, arrowhead=3, arrowsize=1.4, arrowwidth=2.5, arrowcolor="black")
             print(f"tracker {jid}: boundary at {t0:g} K head x = {h0:.1f} km, heading for {t1:g} K (head x about {h1:.1f} km)")
+    stars = arnoldi_stars()
+    if stars:
+        fig.add_trace(go.Scatter(x=[q[0] for q in stars], y=[q[1] for q in stars], mode="markers+text", name=f"Arnoldi runs ({len(stars)}): leading mode's growth rate",
+                                 text=[("" if q[4] else "~") + f"{q[2]:+.3g}/kyr" for q in stars], textposition="middle right", textfont=dict(color="#1a7a22", size=13),
+                                 marker=dict(symbol="star", size=17, color="#1fb02f", line=dict(color="#0b5a12", width=1.5)),
+                                 hovertext=[f"{q[5]}: Tsurf {q[1]:.2f} K, head x = {q[0]:.1f} km<br>leading |mu| = {q[3]:.4f}, growth rate {q[2]:+.4g} per kyr"
+                                            + ("" if q[4] else " (not converged)") for q in stars], hoverinfo="text"))
+        print("Arnoldi stars: " + ", ".join(f"{q[5]} {q[1]:.2f} K x {q[0]:.1f} sigma {q[2]:+.3g}/kyr{'' if q[4] else ' (not conv.)'}" for q in stars))
     xtitle = "temperate head position x (km)"
     if frac:
         # x -> f = 1 - x / x_gl: f = 1 the whole grounded bed temperate (head at the divide), f = 0 a patch of zero length. Done on the finished figure,
