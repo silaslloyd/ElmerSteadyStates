@@ -43,7 +43,7 @@ def main():
         labs = labs[1:]
     items = []
     for (lab, col), p in zip(labs, a):
-        d, xgl, surf, bed, _ = one(p)
+        d, xgl, surf, bed = one(p)[:4]
         try:
             melt = melt_profile(p)
         except Exception as e:                                       # noqa: BLE001

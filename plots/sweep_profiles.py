@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-One plotly page with three plots: all a sweep's points' surface profiles (Zs over x), all their bed temperatures (the ice base,
-K) and all their steady-state hydrology (the water sheet thickness on the bed, m), one line per point, coloured by the patch length d. A slider picks the sweep by its parameter value (surface temperature Tsurf).
+One plotly page with four plots: all a sweep's points' surface profiles (Zs over x), all their bed temperatures (the ice base,
+K), all their steady-state hydrology (the water sheet thickness on the bed, m) and their basal melt rates (m/yr of ice, the states' "Melt Rate"
+record: positive melting, negative refreezing, temperate bed only), one line per point, coloured by the patch length d. A slider picks the sweep by its parameter value (surface temperature Tsurf).
 
   python3 plots/sweep_profiles.py STATE [STATE ...] [-- STATE [STATE ...]] ... --out page.html
 One sweep per group of states, groups separated by --; the first state of a group (e.g. steady_temperate.npz) is drawn as d = whole
@@ -25,7 +26,7 @@ from ess.statefile import find_name  # noqa: E402
 
 
 def one(path):
-    """(d km or None, x_gl km or None, x of Zs, Zs, x of bed, bed temperature)"""
+    """(d km or None, x_gl km or None, (x, Zs), (x of bed, bed temperature), water sheet (x, h) or None, melt rate (x, m/yr) or None)"""
     layout, fields, diag, frozen, _, _ = load(path, 0)
     coords = {f"coordinate {c}": diag[find_name(diag, f"coordinate {c}")] for c in (1, 2, 3)}
     gx, X = coords["coordinate 1"]
@@ -75,13 +76,27 @@ def one(path):
             o = np.argsort(xh)
             hyd = (xh[o], np.asarray(vh, float)[sh][o])
             break
+    melt = None                                  # the melt rate on the temperate bed (the state's "Melt Rate" record, as the hydrology check wrote it)
+    for recs in (diag, frozen):
+        mk = next((k for k in recs if k.lower() == "melt rate"), None)
+        if mk is not None:
+            gm, vm = recs[mk]
+            sm = on_side(gm, coords)
+            xm = xs(gm[sm])
+            ok = np.isfinite(np.asarray(vm, float)[sm])
+            if ok.any():
+                xr = np.round(xm[ok], 4)
+                ux_, inv_ = np.unique(xr, return_inverse=True)       # one value per x (the nodes across the flowline averaged)
+                mm = np.bincount(inv_, weights=np.asarray(vm, float)[sm][ok]) / np.bincount(inv_)
+                melt = (ux_, mm)
+            break
     if hyd is None and not getattr(one, "_told", False):
         one._told = True
         print(f"{path}: no 'Water Sheet Thickness' record; diagnostics: {', '.join(diag)}; frozen: {', '.join(frozen)}")
     with np.load(path) as zz:
         d = float(zz["meta::sweep_d"]) / 1e3 if "meta::sweep_d" in zz.files else None
         xgl = float(zz["meta::x_gl"]) / 1e3 if "meta::x_gl" in zz.files else None
-    return d, xgl, surf, (np.array(bx), np.array(bt)), hyd
+    return d, xgl, surf, (np.array(bx), np.array(bt)), hyd, melt
 
 
 _CSV = {}
@@ -135,7 +150,7 @@ def load_group(paths):
         _XGL.setdefault("v", xgl)
     known = [q[1] for q in pts if q[1] is not None]
     top = xgl if xgl is not None else (max(known) + 25 if known else 0.0)   # the whole grounded bed
-    pts = [(p, d if d is not None else top, s, b, h, consistency(p)) for p, d, xg, s, b, h in pts]
+    pts = [(p, d if d is not None else top, s, b, h, consistency(p), ml) for p, d, xg, s, b, h, ml in pts]
     pts.sort(key=lambda q: -q[1])
     nh = sum(q[4] is None for q in pts)
     if nh:
@@ -214,8 +229,9 @@ def main():
     if not sweeps:
         sys.exit("no states")
     sweeps.sort(key=lambda t: t[0])
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06,
-                        subplot_titles=("surface elevation Zs (m)", "bed temperature at the ice base (K)", "water sheet thickness on the bed, steady-state hydrology (m)"))
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.05,
+                        subplot_titles=("surface elevation Zs (m)", "bed temperature at the ice base (K)", "water sheet thickness on the bed, steady-state hydrology (m)",
+                                        "basal melt rate on the temperate bed (m/yr of ice; negative: refreezing)"))
     owner = []                                   # per trace: the sweep it belongs to
     k0 = min(range(len(sweeps)), key=lambda j: abs(sweeps[j][0] - sia_T)) if sia_T is not None else 0     # the slider opens at the SIA's Tsurf (the base sweep)
     for k, (ts, pts) in enumerate(sweeps):
@@ -226,7 +242,7 @@ def main():
         di = [q[1] for q in pts if q[5] is False]
         lc, hc = (min(dc), max(dc)) if dc else (lo, hi)
         li, hi_ = (min(di), max(di)) if di else (lo, hi)
-        for p, d, s, b, h, cons in pts:
+        for p, d, s, b, h, cons, ml in pts:
             if cons is False:                                   # an inconsistent state: shades of grey (dark to light with d), not coloured
                 g = int(round(70 + 130 * (0.0 if hi_ == li else (d - li) / (hi_ - li))))
                 c = f"rgb({g},{g},{g})"
@@ -240,7 +256,9 @@ def main():
             fig.add_trace(go.Scatter(x=b[0], y=b[1], mode="lines", name=lab, legendgroup=lab, showlegend=False, visible=vis, line=dict(color=c, width=1.5)), 2, 1)
             fig.add_trace(go.Scatter(x=h[0] if h is not None else [], y=h[1] if h is not None else [], mode="lines", name=lab, legendgroup=lab,
                                      showlegend=False, visible=vis, line=dict(color=c, width=1.5)), 3, 1)
-            owner += [k, k, k]
+            fig.add_trace(go.Scatter(x=ml[0] if ml is not None else [], y=ml[1] if ml is not None else [], mode="lines", name=lab, legendgroup=lab,
+                                     showlegend=False, visible=vis, line=dict(color=c, width=1.5)), 4, 1)
+            owner += [k, k, k, k]
     titles = [f"Tsurf = {ts:.2f} K: {len(pts)} sweep points, d {max(q[1] for q in pts):.1f} to {min(q[1] for q in pts):.1f} km" for ts, pts in sweeps]
     steps = [dict(method="update", label=f"{ts:.2f}", args=[{"visible": [o == k for o in owner]}, {"title": titles[k]}])
              for k, (ts, _) in enumerate(sweeps)]
@@ -266,14 +284,14 @@ def main():
             txt = add_sia(fig, go, owner, kb, _XGL.get("v"), ref, vis=(kb == k0))
             if txt:
                 print(txt)
-    fig.update_xaxes(title_text="x (km)", row=3, col=1)
+    fig.update_xaxes(title_text="x (km)", row=4, col=1)
     # y axes fixed to the extremes over all sweeps (a little padding), so the slider does not rescale them
-    for row, k in ((1, 2), (2, 3), (3, 4)):
+    for row, k in ((1, 2), (2, 3), (3, 4), (4, 6)):
         v = np.concatenate([np.asarray(q[k][1], float) for _, pts in sweeps for q in pts if q[k] is not None] or [np.zeros(1)])
         v = v[np.isfinite(v)]
         pad = 0.03 * (v.max() - v.min() or 1.0)
         fig.update_yaxes(range=[float(v.min() - pad), float(v.max() + pad)], row=row, col=1)
-    fig.update_layout(title=titles[k0], height=1250, legend=dict(title="patch length d"), hovermode="x unified",
+    fig.update_layout(title=titles[k0], height=1600, legend=dict(title="patch length d"), hovermode="x unified",
                       sliders=[dict(active=k0, steps=steps, currentvalue=dict(prefix="Tsurf (K) = "), pad=dict(t=40))])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: {len(sweeps)} sweeps, Tsurf " + ", ".join(f"{ts:.2f}" for ts, _ in sweeps))

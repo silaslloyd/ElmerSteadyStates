@@ -36,7 +36,7 @@ def profiles(paths):
     out = {}
     for p in paths:
         try:
-            d, xgl, s, b, _ = one(p)
+            d, xgl, s, b = one(p)[:4]
         except Exception as e:
             print(f"skip {p}: {e}")
             continue
