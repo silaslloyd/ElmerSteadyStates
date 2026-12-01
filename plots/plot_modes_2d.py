@@ -69,14 +69,30 @@ def main():
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
     n = min(nm, V.shape[1])
+    n_ = n
     T = float(z["dt"]) * int(z["n_steps"])
     tsurf = float(z["p"]) if "p" in z.files else float("nan")          # the surface temperature of the state (K), in every title
     # a complex mode: its real part (the oscillation at one phase) and its imaginary part (a quarter period later)
     # side by side, both scaled by the same factor (the largest |v|), so their sizes compare; a real mode: the real
     # panel only, the imaginary panel empty
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.38, 0.38, 0.24], vertical_spacing=0.05,
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=False, row_heights=[0.29, 0.29, 0.18, 0.24], vertical_spacing=0.05,
                         subplot_titles=("temperature part: REAL", "temperature part: IMAGINARY (a quarter period on)",
-                                        "Zs and Zb parts: real solid, imaginary dashed"))
+                                        "Zs and Zb parts: real solid, imaginary dashed",
+                                        "spectrum of the Ritz values: sigma = ln(mu)/T in the complex plane (the selected mode ringed); right of the dashed line = growing"))
+    for r_ in (2, 3):
+        fig.update_xaxes(matches="x", row=r_, col=1)                      # the three x-z panels move together; the spectrum has its own axes
+    fig.update_xaxes(showticklabels=False, row=1, col=1)
+    fig.update_xaxes(showticklabels=False, row=2, col=1)
+    # the spectrum: every Ritz value of the file (converged filled, not converged hollow), always shown; a ring per mode on its page
+    sg_all = np.asarray(sigma, complex)[:n_]
+    ok_ = np.asarray(conv, bool)[:n_]
+    for mask_, nm_, sym_, col_ in ((ok_, "converged", "circle", "#1f77b4"), (~ok_, "not converged", "circle-open", "#888888")):
+        fig.add_trace(go.Scatter(x=sg_all.real[mask_], y=sg_all.imag[mask_], mode="markers", name=nm_, showlegend=False,
+                                 marker=dict(size=7, color=col_, symbol=sym_, line=dict(width=1.2, color=col_)),
+                                 text=[str(i_) for i_ in np.where(mask_)[0]],
+                                 hovertemplate="mode %{text}<br>Re sigma %{x:.3e}<br>Im sigma %{y:.3e}<extra>" + nm_ + "</extra>"), row=4, col=1)
+    fig.add_vline(x=0, line=dict(dash="dash", color="#d62728"), row=4, col=1)
+    static = list(range(len(fig.data)))
     titles, per = [], []
     for i in range(n):
         vc = V[:, i].astype(complex)
@@ -109,6 +125,11 @@ def main():
                 tr.append((3, go.Scatter(x=xs, y=vv.imag / s_, mode="lines", name=f"{name.capitalize()} imag",
                                          visible=(i == 0), line=dict(color=col, width=1.5, dash="dash"),
                                          showlegend=(i == 0))))
+        sgi = complex(sigma[i])
+        ring_x = [sgi.real] + ([sgi.real] if cplx else [])
+        ring_y = [sgi.imag] + ([-sgi.imag] if cplx else [])            # a complex mode: its conjugate too
+        tr.append((4, go.Scatter(x=ring_x, y=ring_y, mode="markers", visible=(i == 0), showlegend=False, hoverinfo="skip",
+                                 marker=dict(size=16, color="rgba(0,0,0,0)", symbol="circle-open", line=dict(width=2.5, color="#d62728")))))
         per.append(tr)
         sg = sigma[i]
         osc = f", period {2 * np.pi / abs(sg.imag) / 1e3:,.2f} kyr" if abs(sg.imag) > 1e-12 else ""
@@ -130,15 +151,19 @@ def main():
     steps = []
     for i in range(n):
         vis = [False] * len(fig.data)
+        for k in static:
+            vis[k] = True
         for k in idx[i]:
             vis[k] = True
         steps.append(dict(method="update", label=f"{i}", args=[{"visible": vis}, {"title.text": titles[i]}]))
-    fig.update_layout(title=titles[0], template="plotly_white", height=1100, margin=dict(t=120),
+    fig.update_layout(title=titles[0], template="plotly_white", height=1400, margin=dict(t=120),
                       sliders=[dict(active=0, currentvalue=dict(prefix="mode "), steps=steps, pad=dict(t=40))])
     fig.update_yaxes(title_text="z (m)", row=1, col=1)
     fig.update_yaxes(title_text="z (m)", row=2, col=1)
     fig.update_yaxes(title_text="part", row=3, col=1)
-    fig.update_xaxes(title_text="x (km)", row=3, col=1)
+    fig.update_xaxes(title_text="x (km)", showticklabels=True, row=3, col=1)
+    fig.update_xaxes(title_text="Re sigma (1/yr): growth rate", row=4, col=1)
+    fig.update_yaxes(title_text="Im sigma (1/yr)", row=4, col=1)
     out = out or os.path.join(os.path.dirname(args[0]), "modes.html")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"-> {out}")
