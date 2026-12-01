@@ -75,6 +75,8 @@ def _setup(args, need_state=True):
         keep = {n.lower() for n in cfg["state"].get("frozen", [])}  # stops on fields the model does not have
         if os.environ.get("ESS_REMESH_AUTO") == "1":                 # RemeshTrigger exports it
             keep.add("remesh distance")
+        if str(os.environ.get("ESS_THERMAL") or cfg.get("elmer", {}).get("thermal", "frozen")) in ("nowater", "elmerstreams"):
+            keep.add("water sheet thickness")                        # these runs carry the sheet: the start state's own (run takes it up below)
         drop = [k for k in saved.frozen if k.lower() not in keep]
         if drop:
             log.info(f"state: frozen fields not in [state] frozen, dropped: {', '.join(drop)}")
