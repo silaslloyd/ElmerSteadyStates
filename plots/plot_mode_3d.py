@@ -6,7 +6,8 @@ modes' growth rates against spanwise wavelength.
 
 Press Run in an IDE (settings below), or:
     python plots/plot_mode_3d.py work/land_margin_3d/stability/<label>_spanwise/stability.npz [first mode]
-One page, a slider through all modes (and the imaginary part of each).
+One page, a slider through all modes (and the imaginary part of each). Along-flow section (x-z) of the temperature perturbation and bed/surface lines at the
+stripe of largest bed perturbation (Y_KM=<y in km> to fix the y of the section).
 (stability_all.npz of plots/stability_all_modes.py --spanwise works too: every Ritz pair of the checkpoint, also of a run still going.)
 Needs numpy and plotly. Eigenvectors have arbitrary scale and sign; complex modes show the real part.
 """
@@ -19,7 +20,9 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, REPO)
+sys.path.insert(0, HERE)
 from ess.statefile import StateLayout  # noqa: E402
+from plot_section import binned  # noqa: E402
 
 # ---- settings for pressing Run (paths relative to the repository)
 FILE = "work/land_margin_3d/stability/steady_p268.228_spanwise/stability.npz"
@@ -66,55 +69,92 @@ def main():
     xb, yb = look(diag, "coordinate 1", gb), look(diag, "coordinate 2", gb)
     gs = gids[zname]
     xs, ys = look(diag, "coordinate 1", gs), look(diag, "coordinate 2", gs)
+    gT = gids[tname]                                                              # every temperature node: for the sections
+    xT, yT, zT = (look(diag, f"coordinate {c}", gT) for c in (1, 2, 3))
+    yTr = np.round(yT, 0)
+    ibT = np.searchsorted(gT, gb)
     has_span = "spanwise_n" in z.files
     mu, sigma, conv = z["mu"], z["sigma"], z["converged"]
+    y_fix = os.environ.get("Y_KM")
 
-    rows = 4 if has_span else 2
-    titles = ["basal temperature perturbation (K, scaled to max 1)", "surface perturbation (m, scaled to max 1)"]
+    rows = 6 if has_span else 4
+    titles = ["basal temperature perturbation (K, scaled to max 1); dashed: the section's y",
+              "surface perturbation (m, scaled to max 1)",
+              "section along the flow (x-z) of the temperature perturbation at that y (scaled to max 1)",
+              "along the flow at that y: bed temperature and surface perturbation (each scaled to max 1 over the strip)"]
     if has_span:
         titles += ["across-flow spectrum of each mode (energy fraction in n)",
-                   "modes: growth rate against spanwise wavelength (selected mode ringed)"]
-    fig = make_subplots(rows=rows, cols=1, subplot_titles=titles, vertical_spacing=0.07)
+                   "modes: growth rate against spanwise wavelength"]
+    fig = make_subplots(rows=rows, cols=1, subplot_titles=titles, vertical_spacing=0.045)
+    r_sp = 5
     if has_span:                                                                  # static traces first: 0 spectrum, 1 growth rate
         S = z["spanwise_spectrum"]
         fig.add_trace(go.Heatmap(z=S, x=np.arange(S.shape[1]), y=np.arange(S.shape[0]), colorscale="Viridis",
-                                 colorbar=dict(len=0.2, y=1 - 2.5 / rows, title="fraction"),
-                                 hovertemplate="mode %{y}<br>n %{x}<br>%{z:.2f}<extra></extra>"), 3, 1)
-        fig.update_xaxes(title_text="n (across-flow cos(n pi y / W))", row=3, col=1)
-        fig.update_yaxes(title_text="mode", row=3, col=1)
+                                 colorbar=dict(len=0.12, y=1 - (r_sp - 0.5) / rows, title="fraction"),
+                                 hovertemplate="mode %{y}<br>n %{x}<br>%{z:.2f}<extra></extra>"), r_sp, 1)
+        fig.update_xaxes(title_text="n (across-flow cos(n pi y / W))", row=r_sp, col=1)
+        fig.update_yaxes(title_text="mode", row=r_sp, col=1)
         lam = z["spanwise_wavelength"] / 1e3
         fig.add_trace(go.Scatter(x=lam, y=sigma.real, mode="markers+text", text=[str(i) for i in range(nm)], textposition="top center",
                                  marker=dict(size=9, color=np.where(conv, "#1f77b4", "#bbbbbb")),
-                                 hovertemplate="wavelength %{x:.3g} km<br>sigma %{y:.3e} /yr<extra></extra>"), 4, 1)
-        fig.add_hline(y=0, line=dict(dash="dot", color="grey"), row=4, col=1)
-        fig.update_xaxes(title_text="spanwise wavelength (km)", row=4, col=1)
-        fig.update_yaxes(title_text="sigma (1/yr)", row=4, col=1)
+                                 hovertemplate="wavelength %{x:.3g} km<br>sigma %{y:.3e} /yr<extra></extra>"), r_sp + 1, 1)
+        fig.add_hline(y=0, line=dict(dash="dot", color="grey"), row=r_sp + 1, col=1)
+        fig.update_xaxes(title_text="spanwise wavelength (km)", row=r_sp + 1, col=1)
+        fig.update_yaxes(title_text="sigma (1/yr)", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
-    for k, (i, part) in enumerate(combos):                                        # one pair of maps per (mode, part)
+    NT = 6                                                                        # traces per (mode, part)
+    ystars = []
+    for k, (i, part) in enumerate(combos):
         v = V[:, i].real if part == "real" else V[:, i].imag
         split = lay.split(v)
-        Tb = split[tname][np.searchsorted(gids[tname], gb)]
-        for r, (x, y, val, unit) in enumerate([(xb, yb, Tb, "K"), (xs, ys, split[zname], "m")], start=1):
-            ux, uy, G = grid(x, y, val)
-            G = G / (np.nanmax(np.abs(G)) or 1.0)
-            fig.add_trace(go.Heatmap(x=ux / 1e3, y=uy / 1e3, z=G, colorscale="RdBu_r", zmin=-1, zmax=1, visible=(k == 2 * first),
-                                     showscale=(r == 1 and True), colorbar=dict(len=0.2, y=1 - 0.5 / rows, title="rel."),
+        vis = (k == 2 * first)
+        ux, uy, Gb = grid(xb, yb, split[tname][ibT])
+        uxs, uys, Gs = grid(xs, ys, split[zname])
+        nb, ns = (np.nanmax(np.abs(Gb)) or 1.0), (np.nanmax(np.abs(Gs)) or 1.0)
+        Gb, Gs = Gb / nb, Gs / ns
+        if y_fix is not None:
+            iy = int(np.argmin(np.abs(uy - float(y_fix) * 1e3)))
+        else:
+            iy = int(np.nanargmax(np.nanmax(np.abs(Gb), axis=1)))                  # the stripe with the largest bed perturbation
+        ystar = uy[iy]
+        ystars.append(ystar)
+        for r, G in ((1, Gb), (2, Gs)):
+            fig.add_trace(go.Heatmap(x=ux / 1e3, y=uy / 1e3, z=G, colorscale="RdBu_r", zmin=-1, zmax=1, visible=vis,
+                                     showscale=(r == 1), colorbar=dict(len=0.12, y=1 - 0.5 / rows, title="rel."),
                                      hovertemplate="x %{x:.1f} km<br>y %{y:.2f} km<br>%{z:.3g}<extra></extra>"), r, 1)
+        fig.add_trace(go.Scatter(x=[ux[0] / 1e3, ux[-1] / 1e3], y=[ystar / 1e3] * 2, mode="lines", visible=vis, hoverinfo="skip",
+                                 line=dict(color="black", width=1, dash="dash")), 1, 1)
+        sel = yTr == ystar                                                        # the section: the nodes of this y
+        xg, zg, Gt = binned(xT[sel], zT[sel], split[tname][sel], 60, 500)
+        Gt = Gt / (np.nanmax(np.abs(Gt)) or 1.0)
+        fig.add_trace(go.Heatmap(x=xg / 1e3, y=zg, z=Gt, colorscale="RdBu_r", zmin=-1, zmax=1, visible=vis, showscale=True,
+                                 colorbar=dict(len=0.12, y=1 - 2.5 / rows, title="rel."),
+                                 hovertemplate="x %{x:.1f} km<br>z %{y:.0f} m<br>%{z:.3g}<extra></extra>"), 3, 1)
+        fig.add_trace(go.Scatter(x=ux / 1e3, y=Gb[iy], mode="lines", visible=vis, name="bed T", line=dict(color="#d62728"),
+                                 hovertemplate="x %{x:.1f} km<br>%{y:.3g}<extra>bed T</extra>"), 4, 1)
+        fig.add_trace(go.Scatter(x=uxs / 1e3, y=Gs[int(np.argmin(np.abs(uys - ystar)))], mode="lines", visible=vis, name="surface",
+                                 line=dict(color="#1f77b4"), hovertemplate="x %{x:.1f} km<br>%{y:.3g}<extra>surface</extra>"), 4, 1)
     for r in (1, 2):
         fig.update_yaxes(title_text="y (km)", row=r, col=1)
         fig.update_xaxes(title_text="x (km)", row=r, col=1)
+    fig.update_yaxes(title_text="z (m)", row=3, col=1)
+    fig.update_xaxes(title_text="x (km)", row=3, col=1)
+    fig.update_yaxes(title_text="scaled", row=4, col=1)
+    fig.update_xaxes(title_text="x (km)", row=4, col=1)
 
-    def head(i, part):
+    def head(k):
+        i, part = combos[k]
         return (f"mode {i} ({part} part): |mu| = {abs(mu[i]):.5f}, Im(mu)/|mu| = {mu[i].imag / abs(mu[i]):+.3f}, sigma = {sigma[i].real:+.3e} /yr"
                 + (f", dominant n = {z['spanwise_n'][i]} (wavelength {z['spanwise_wavelength'][i] / 1e3:.3g} km)" if has_span else "")
-                + ("" if conv[i] else "  [not converged]") + f"  -  Tsurf = {float(z['p']):.4f} K")
+                + ("" if conv[i] else "  [not converged]") + f"; section at y = {ystars[k] / 1e3:.1f} km  -  Tsurf = {float(z['p']):.4f} K")
     steps = []
     for k, (i, part) in enumerate(combos):
-        vis = [True] * nstat + [False] * (2 * len(combos))
-        vis[nstat + 2 * k] = vis[nstat + 2 * k + 1] = True
-        steps.append(dict(method="update", label=f"{i}{'' if part == 'real' else 'i'}", args=[{"visible": vis}, {"title": head(i, part)}]))
-    fig.update_layout(title=head(first, "real"), height=380 * rows + 80, template="plotly_white", showlegend=False,
+        vis = [True] * nstat + [False] * (NT * len(combos))
+        for j in range(NT):
+            vis[nstat + NT * k + j] = True
+        steps.append(dict(method="update", label=f"{i}{'' if part == 'real' else 'i'}", args=[{"visible": vis}, {"title": head(k)}]))
+    fig.update_layout(title=head(2 * first), height=330 * rows + 80, template="plotly_white", showlegend=False,
                       sliders=[dict(active=2 * first, steps=steps, currentvalue=dict(prefix="mode (suffix i = imaginary part): "), pad=dict(t=40))])
     out = os.path.join(os.path.dirname(f), "modes_3d.html")
     fig.write_html(out, include_plotlyjs="cdn")
