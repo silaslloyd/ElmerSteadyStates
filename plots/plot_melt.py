@@ -55,6 +55,31 @@ def zero_flux(ux, mm, xgl):
     return out
 
 
+DEFAULT_PARAMS = os.path.join(os.path.dirname(HERE), "case", "parameters_fine2x.lua")
+
+
+def melt_profile(path, params=None, shelf=False):
+    """The melt rate along x of one state, as main() computes it: (x km of each bed column, melt m/yr averaged over
+    the column's nodes (NaN: cold bed / no value), x_gl km or None). None if the state has no Temperature Loads /
+    boundary weights. Used by plots/remesh_profiles.py for its melt panels."""
+    P = eval_lua_parameters(params or DEFAULT_PARAMS)
+    s = load_state(path)
+    g, xpos, grounded = _bed(s.frozen, s.diag)
+    m = melt_rate(s.diag, g, P["rhoi"], P["Lw"])
+    if m is None:
+        return None
+    ct = s.frozen[find_name(s.frozen, "ColdTempMask")]
+    ctv = dict(zip(ct[0].tolist(), ct[1]))
+    temp = np.array([ctv.get(k, -1.0) > 0 for k in g.tolist()])
+    keep = temp & (grounded | shelf) & np.isfinite(m)
+    ux, inv = np.unique(np.round(xpos / 1e3, 4), return_inverse=True)
+    num = np.bincount(inv[keep], weights=m[keep], minlength=len(ux))
+    cnt = np.bincount(inv[keep], minlength=len(ux))
+    mm = np.where(cnt > 0, num / np.maximum(cnt, 1), np.nan)
+    xgl = float(xpos[grounded].max()) / 1e3 if grounded.any() else None
+    return ux, mm, xgl
+
+
 def main():
     args = sys.argv[1:]
     args, xwin = opt(args, "--x", n=2)
