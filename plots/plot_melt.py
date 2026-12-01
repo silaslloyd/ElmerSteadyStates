@@ -21,6 +21,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from ess.case import eval_lua_parameters  # noqa: E402
+from ess.masks import _get, _on, _xy_key  # noqa: E402
 from ess.spectrum import _bed, melt_rate  # noqa: E402
 from ess.statefile import find_name, load_state  # noqa: E402
 
@@ -78,6 +79,69 @@ def melt_profile(path, params=None, shelf=False):
     mm = np.where(cnt > 0, num / np.maximum(cnt, 1), np.nan)
     xgl = float(xpos[grounded].max()) / 1e3 if grounded.any() else None
     return ux, mm, xgl
+
+
+def melt_energy_profile(path, params=None, shelf=False):
+    """The melt rate from the energy balance at the bed instead of the heat solver's reaction loads:
+        rho_i L m = q_rock + C |u_b|^2 - q_ice
+    q_ice = -k_ice (T_above - T_bed) / dz, the conduction upward into the ice (the node above the bed node in its column);
+    q_rock likewise from the node below (rock conductivity), or the prescribed geothermal flux gthf if the column has no rock node;
+    the friction heating C |u_b|^2 = tau_b . u_b of the linear Weertman law at the melting point (C = fcoeff). Vertical differences:
+    the bed slope is small, the normal flux is taken as the vertical one. Returns (x km, m in m/yr (NaN: cold bed / no value),
+    {"friction", "rock", "ice": the three fluxes (MPa m/yr, upward positive)}, x_gl km) or None without velocities."""
+    P = eval_lua_parameters(params or DEFAULT_PARAMS)
+    s = load_state(path)
+    if _get(s.diag, "velocity 1") is None:
+        return None
+    g, xpos, grounded = _bed(s.frozen, s.diag)
+    blk = next(b for b in s.layout.blocks if b.name.lower() == "temperature")
+    gT = np.asarray(blk.gids)
+    T = np.asarray(s.layout.split(np.asarray(s.x))[blk.name], float)
+    kx, ky, _ = _xy_key(s.diag, gT)
+    zc = s.diag[find_name(s.diag, "coordinate 3")]
+    zT, zb, Tb = _on(*zc, gT), _on(*zc, g), _on(gT, T, g)
+    bx, by, _ = _xy_key(s.diag, g)
+    u2 = np.zeros(len(g))
+    for nm in ("velocity 1", "velocity 2", "velocity 3"):
+        r = _get(s.diag, nm)
+        if r is not None:
+            u2 += _on(*r, g) ** 2
+    ct = s.frozen[find_name(s.frozen, "ColdTempMask")]
+    ctv = dict(zip(ct[0].tolist(), ct[1]))
+    keep = np.array([ctv.get(k, -1.0) > 0 for k in g.tolist()]) & (grounded | shelf)
+    col = {}
+    for i, key in enumerate(zip(kx.tolist(), ky.tolist())):
+        col.setdefault(key, []).append(i)
+    ki, kr, qg, C, eps = P["heatconductivity"], P["heatconductivityrock"], P["gthf"], P["fcoeff"], 0.01
+    mrho = np.full(len(g), np.nan)
+    qf, qr, qi = (np.full(len(g), np.nan) for _ in range(3))
+    for j in np.flatnonzero(keep & np.isfinite(zb) & np.isfinite(u2)):
+        idx = np.array(col.get((bx[j], by[j]), []), int)
+        if not idx.size:
+            continue
+        z = zT[idx]
+        up, dn = idx[z > zb[j] + eps], idx[z < zb[j] - eps]
+        if not up.size:
+            continue
+        a = up[np.argmin(zT[up])]
+        qi[j] = -ki * (T[a] - Tb[j]) / (zT[a] - zb[j])
+        if dn.size:
+            r = dn[np.argmax(zT[dn])]
+            qr[j] = -kr * (Tb[j] - T[r]) / (zb[j] - zT[r])
+        else:
+            qr[j] = qg
+        qf[j] = C * u2[j]
+        mrho[j] = qr[j] + qf[j] - qi[j]
+    ux, inv = np.unique(np.round(xpos / 1e3, 4), return_inverse=True)
+
+    def col_mean(v):
+        ok = np.isfinite(v)
+        num = np.bincount(inv[ok], weights=v[ok], minlength=len(ux))
+        cnt = np.bincount(inv[ok], minlength=len(ux))
+        return np.where(cnt > 0, num / np.maximum(cnt, 1), np.nan)
+    m = col_mean(mrho) / (P["rhoi"] * P["Lw"])
+    xgl = float(xpos[grounded].max()) / 1e3 if grounded.any() else None
+    return ux, m, {"friction": col_mean(qf), "rock": col_mean(qr), "ice": col_mean(qi)}, xgl
 
 
 def main():

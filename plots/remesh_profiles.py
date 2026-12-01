@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Plotly page: the surface elevation Zs, the bed temperature (the ice base) and the basal melt rate of a point before and after its
 remeshing (jobs/gl_remesh_point.py), x along the flow in km. Five panels: Zs; the bed temperature; the basal melt rate (m/yr of ice, positive
-melting, negative refreezing, temperate grounded bed only); and the bed temperature and the melt rate zoomed on the temperate head (markers =
-the mesh's nodes there, so the resolution shows). Original: black; remeshed: red.
+melting, negative refreezing, temperate grounded bed only: solid = the energy balance at the bed, rho L m = rock flux + friction heating C|u_b|^2
+- conduction into the ice (plots/plot_melt.py melt_energy_profile); dotted = the heat solver's reaction loads); and the bed temperature and the
+melt rate zoomed on the temperate head (markers = the mesh's nodes there, so the resolution shows). Original: black; remeshed: red.
 
     python3 plots/remesh_profiles.py [ORIGINAL.npz] REMESHED.npz [--zoom KM] [--out FILE.html]
 
@@ -17,7 +18,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from sweep_profiles import one  # noqa: E402
-from plot_melt import melt_profile  # noqa: E402
+from plot_melt import melt_energy_profile, melt_profile  # noqa: E402
 
 
 def main():
@@ -48,15 +49,28 @@ def main():
             print(f"{p}: no melt rate ({e})")
             melt = None
         if melt is None:
-            print(f"{p}: no Temperature Loads / boundary weights in the state: no melt line")
+            print(f"{p}: no Temperature Loads / boundary weights in the state: no load-based melt line")
+        try:
+            emelt = melt_energy_profile(p)
+        except Exception as e:                                       # noqa: BLE001
+            print(f"{p}: no energy-balance melt ({e})")
+            emelt = None
+        if emelt is None:
+            print(f"{p}: no velocities / temperatures for the energy-balance melt")
+        elif melt is not None:
+            both = np.isfinite(emelt[1]) & np.isfinite(melt[1]) if len(emelt[0]) == len(melt[0]) else None
+            if both is not None and both.any():
+                de, dl = emelt[1][both], melt[1][both]
+                print(f"{lab}: melt, energy balance vs reaction loads on {int(both.sum())} columns: rms(energy) {np.sqrt(np.mean(de ** 2)):.3g}, "
+                      f"rms(loads) {np.sqrt(np.mean(dl ** 2)):.3g}, rms(difference) {np.sqrt(np.mean((de - dl) ** 2)):.3g} m/yr")
         with np.load(p) as z:
             tsurf = float(z["p"])
-        items.append((lab, d, xgl, surf, bed, melt, col, tsurf))
+        items.append((lab, d, xgl, surf, bed, (melt, emelt), col, tsurf))
     d, xgl = items[-1][1], items[-1][2]
     head = (xgl - d) if (d is not None and xgl is not None) else None
     fig = make_subplots(rows=5, cols=1, vertical_spacing=0.05,
                         subplot_titles=("surface elevation Zs (m)", "bed temperature at the ice base (K)",
-                                        "basal melt rate on the temperate bed (m/yr of ice; negative: refreezing)",
+                                        "basal melt rate on the temperate bed (m/yr of ice; negative: refreezing; solid: energy balance, dotted: reaction loads)",
                                         "bed temperature near the temperate head (markers: mesh nodes)",
                                         "basal melt rate near the temperate head (markers: mesh nodes)"))
     for lab, d, xgl, (xs, zs), (xb, tb), melt, col, ts in items:
@@ -66,13 +80,18 @@ def main():
         sel = (np.abs(xb - head) <= zoom) if head is not None else np.ones(len(xb), bool)
         fig.add_trace(go.Scatter(x=xb[sel], y=tb[sel], mode="lines+markers", name=lab, legendgroup=lab, showlegend=False,
                                  line=dict(color=col, width=1), marker=dict(color=col, size=5)), 4, 1)
-        if melt is not None:
-            xm, mm, _ = melt
-            fig.add_trace(go.Scatter(x=xm, y=mm, mode="lines", name=lab, legendgroup=lab, showlegend=False, connectgaps=False,
-                                     line=dict(color=col, width=1.5)), 3, 1)
+        melt, emelt = melt
+        for src, nm, line, show in ((emelt, "energy balance", dict(color=col, width=1.5), True),
+                                    (melt, "reaction loads", dict(color=col, width=1, dash="dot"), True)):
+            if src is None or not show:
+                continue
+            xm, mm = src[0], src[1]
+            fig.add_trace(go.Scatter(x=xm, y=mm, mode="lines", name=f"{lab}: melt, {nm}", legendgroup=lab, showlegend=False, connectgaps=False,
+                                     line=line), 3, 1)
             selm = (np.abs(xm - head) <= zoom) if head is not None else np.ones(len(xm), bool)
-            fig.add_trace(go.Scatter(x=xm[selm], y=mm[selm], mode="lines+markers", name=lab, legendgroup=lab, showlegend=False,
-                                     connectgaps=False, line=dict(color=col, width=1), marker=dict(color=col, size=5)), 5, 1)
+            fig.add_trace(go.Scatter(x=xm[selm], y=mm[selm], mode="lines+markers" if nm == "energy balance" else "lines", name=f"{lab}: melt, {nm}",
+                                     legendgroup=lab, showlegend=False, connectgaps=False, line=line,
+                                     marker=dict(color=col, size=5)), 5, 1)
     for row in (3, 5):
         fig.add_hline(y=0, line=dict(color="grey", width=0.8), row=row, col=1)
     if head is not None:
