@@ -1,66 +1,54 @@
 #!/usr/bin/env python3
-"""Where the modes of an `ess stability` result live: for each mode, mu, the growth rate sigma and its e-folding time,
-the share of the mode (in the scaled variables Newton uses) in the temperature of the ice, the temperature of the
-bedrock, Zs and Zb, and the x of each part's largest component.
+"""Every Ritz value of an Arnoldi stability run, from its checkpoint arnoldi.npz (running or finished), real and complex.
 
-    python3 plots/stability_modes.py work/<case>/stability/<name>/stability.npz [--modes 6]
+    python3 plots/stability_modes.py                 # the newest stability folder under work/gl_ssa_gl*/stability/
+    python3 plots/stability_modes.py FOLDER [T]      # a given folder; T = the map time in yr (default 5000, or from stability.npz)
 
-Unstable: |mu| > 1 (sigma > 0). A stable mode decays by e in 1/|sigma|.
+One row per Ritz value, largest |mu| first: |mu|, arg(mu), sigma = ln|mu| / T (1/yr, > 0 unstable), the period 2 pi T / |arg mu|
+(a period shorter than 2 T is aliased), the residual and whether it is converged (residual <= 1e-3 |mu|).
 """
+import glob
 import os
 import sys
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from ess.statefile import StateLayout  # noqa: E402
+from ess.linalg import ArnoldiState, ritz  # noqa: E402
+
+
+def newest():
+    c = glob.glob("work/gl_ssa_gl*/stability/*/arnoldi.npz")
+    if not c:
+        sys.exit("no work/gl_ssa_gl*/stability/*/arnoldi.npz here (run from the repo root on tethys)")
+    return os.path.dirname(max(c, key=os.path.getmtime))
 
 
 def main():
-    args = sys.argv[1:]
-    nm = 6
-    if "--modes" in args:
-        k = args.index("--modes")
-        nm = int(args[k + 1])
-        del args[k:k + 2]
-    if len(args) != 1:
-        raise SystemExit(__doc__)
-    z = np.load(args[0])
-    lay = StateLayout.from_npz(z)
-    mu, sigma, V = z["mu"], z["sigma"], z["vectors"]
-    conv = z["converged"]
-    T = float(z["dt"]) * int(z["n_steps"])
-    rec = lambda pre: {k[len(pre):]: (z[k], z[k.replace("gids", "vals")]) for k in z.files if k.startswith(pre)}
-    diag, frozen = rec("diag_gids::"), rec("frozen_gids::")
-    look = lambda d, name: next(v for k, v in d.items() if k.lower() == name)
-    gx, X = look(diag, "coordinate 1")
-    gz, Z = look(diag, "coordinate 3")
-    gb, B = look(frozen, "bedrock")
-    xo, zo, bo = (dict(zip(g.tolist(), v)) for g, v in ((gx, X), (gz, Z), (gb, B)))
-    sl = lay.slices()
-    print(f"{args[0]}: T = {T:g} yr, drift rms(Phi(x*) - x*) = {float(z['drift']):.2e}")
-    for i in range(min(nm, len(mu))):
-        v = V[:, i]
-        parts = {}
-        for b in lay.blocks:
-            vb = np.abs(v[sl[b.name]]) / b.scale                     # scaled, as Newton sees it
-            xs = np.array([xo.get(g, np.nan) for g in b.gids]) / 1e3
-            if b.name.lower() == "temperature":
-                rock = np.array([zo.get(g, np.nan) < bo.get(g, np.nan) - 0.5 for g in b.gids])
-                for nm_, m in (("T ice", ~rock), ("T rock", rock)):
-                    parts[nm_] = (vb[m], xs[m])
-            else:
-                parts[b.name] = (vb, xs)
-        tot = sum(float(np.sum(p[0] ** 2)) for p in parts.values()) or 1.0
-        s = sigma[i]
-        ef = (f"grows x e in {1 / s.real:,.0f} yr" if s.real > 0 else f"decays x 1/e in {-1 / s.real:,.0f} yr")
-        osc = f", period {2 * np.pi / abs(s.imag):,.0f} yr" if abs(s.imag) > 1e-12 else ""
-        print(f"mode {i}: |mu| {abs(mu[i]):.6f}  sigma {s.real:+.3e}/yr ({ef}{osc})"
-              f"{'' if conv[i] else '  NOT converged'}")
-        for nm_, (vb, xs) in parts.items():
-            if vb.size:
-                j = int(np.nanargmax(vb))
-                print(f"    {nm_:7s} {np.sum(vb ** 2) / tot:6.1%}  largest at x = {xs[j]:.1f} km")
+    folder = sys.argv[1] if len(sys.argv) > 1 else newest()
+    T = float(sys.argv[2]) if len(sys.argv) > 2 else 5000.0
+    ck = os.path.join(folder, "arnoldi.npz")
+    if not os.path.exists(ck):
+        sys.exit(f"no {ck}")
+    base = os.path.join(folder, "stability.npz")
+    if len(sys.argv) <= 2 and os.path.exists(base):
+        with np.load(base) as zb:
+            if "dt" in zb.files and "n_steps" in zb.files:
+                T = float(zb["dt"]) * int(zb["n_steps"])
+    with np.load(ck) as z:
+        st = ArnoldiState(np.array(z["V"]), np.array(z["H"]), int(z["k"]))
+    mu, _, res = ritz(st)
+    print(f"{folder}\nArnoldi steps done k = {st.k}, map time T = {T:g} yr, {len(mu)} Ritz values")
+    print(f"{'#':>3} {'|mu|':>12} {'arg(mu)':>10} {'sigma (1/yr)':>13} {'period (yr)':>12} {'res':>9} {'conv':>5}  type")
+    for i, (m, r) in enumerate(zip(mu, res)):
+        a = abs(m)
+        arg = np.angle(m)
+        sig = np.log(a) / T if a > 0 else float("-inf")
+        cplx = abs(m.imag) > 1e-8 * a
+        per = 2 * np.pi * T / abs(arg) if cplx else float("inf")
+        ok = "yes" if r <= 1e-3 * a else "no"
+        kind = ("complex" if cplx else "real") + (" UNSTABLE" if a > 1 else "")
+        print(f"{i:>3} {a:>12.6f} {arg:>10.4f} {sig:>13.3e} {per:>12.4g} {r:>9.1e} {ok:>5}  {kind}")
 
 
 if __name__ == "__main__":
