@@ -5,7 +5,7 @@
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/remesh_profiles.sh
 #   TAG=R0352 N=01974 NOORIG=1 bash plots/remesh_profiles.sh    # only the remeshed state (no original to compare)
 #   ZOOM=5 bash plots/remesh_profiles.sh      # the zoom window's half-width in km (default 2)
-#   ALL=1 bash plots/remesh_profiles.sh       # every remeshed state (R0025 R0275 R0323 R0352 R0450 R0480 R0500p), one page each, only the remeshed state
+#   ALL=1 bash plots/remesh_profiles.sh       # every remeshed state (R0025 R0275 R0323 R0352 R0371 R0450 R0480 R0500p), one page each, only the remeshed state
 #   REMOTE=0 ...                              # reuse the files already copied
 # TAG (default R0025: the remesh), SWEEP (the original point's sweep folder, default sweep_gl549s100r), N (the state number, d in 100 m, default 05239).
 # ORIG (a path under work/gl_ssa_gl549): the original point's file itself, e.g. an extrapolation check's newton/points/state_02254.npz (instead of SWEEP).
@@ -14,7 +14,7 @@ W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
 if [ -n "$ALL" ]; then
     PAGES=""
-    for tn in ${TAGS:-R0025:05239 R0275:02739 R0323:02254 R0352:01974 R0450:00989 R0480:00689 R0500p:00489}; do
+    for tn in ${TAGS:-R0025:05239 R0275:02739 R0323:02254 R0352:01974 R0450:00989 R0480:00689 R0500p:00489 R0371:01776}; do
         t=${tn%%:*}; n=${tn##*:}
         L=/tmp/remesh_$t; mkdir -p $L
         if [ "${REMOTE:-1}" = 1 ]; then
