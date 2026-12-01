@@ -144,6 +144,27 @@ def melt_energy_profile(path, params=None, shelf=False):
     return ux, m, {"friction": col_mean(qf), "rock": col_mean(qr), "ice": col_mean(qi)}, xgl
 
 
+def basal_speed_profile(path):
+    """The basal speed |u_b| = sqrt(u1^2 + u2^2 + u3^2) (m/yr) of the grounded bed nodes along x, averaged over the nodes of each column:
+    (x km, speed, x_gl km or None); None without velocities in the state (cold and temperate bed both)."""
+    s = load_state(path)
+    if _get(s.diag, "velocity 1") is None:
+        return None
+    g, xpos, grounded = _bed(s.frozen, s.diag)
+    u2 = np.zeros(len(g))
+    for nm in ("velocity 1", "velocity 2", "velocity 3"):
+        r = _get(s.diag, nm)
+        if r is not None:
+            u2 += _on(*r, g) ** 2
+    sp = np.where(grounded, np.sqrt(u2), np.nan)
+    ux, inv = np.unique(np.round(xpos / 1e3, 4), return_inverse=True)
+    ok = np.isfinite(sp)
+    num = np.bincount(inv[ok], weights=sp[ok], minlength=len(ux))
+    cnt = np.bincount(inv[ok], minlength=len(ux))
+    xgl = float(xpos[grounded].max()) / 1e3 if grounded.any() else None
+    return ux, np.where(cnt > 0, num / np.maximum(cnt, 1), np.nan), xgl
+
+
 def main():
     args = sys.argv[1:]
     args, xwin = opt(args, "--x", n=2)
