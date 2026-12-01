@@ -32,10 +32,10 @@ START = "work/land_margin/steady_p268.15_flux.npz"     # starting state (None: o
 Y_SIDE = "min"        # the flowline mesh is one element wide: nodes at y = min (or "max")
 SHOW = bool(os.environ.get("DISPLAY") or sys.platform == "darwin")   # open the page: only where there is a screen (never on tethys)
 
-VIEW = "slider"       # "slider": one state at a time; "overlay": all states, coloured along the branch
-MODE = "absolute"     # overlay only: "absolute", or "difference" (change from the first state)
+VIEW = os.environ.get("VIEW", "slider")       # (env VIEW=overlay) # "slider": one state at a time; "overlay": all states, coloured along the branch
+MODE = os.environ.get("MODE", "absolute")     # (env MODE=difference) # overlay only: "absolute", or "difference" (change from the first state)
 COLORSCALE = "Viridis"
-VEL_PLOT = "contour"  # slider only: "contour" (filled x-z sections of T, u, w in the ice, surface drawn on
+VEL_PLOT = os.environ.get("VEL_PLOT", "contour")  # (env VEL_PLOT=lines: no x-z sections, a small page) # slider only: "contour" (filled x-z sections of T, u, w in the ice, surface drawn on
                       # them) or "lines" (surface elevation panel; u, w at the surface and bed)
 VEL_NZ = 60           # vertical points of the contour grids (more: finer, but a bigger html)
 N_CONTOURS = 100                # colour levels of the sections
