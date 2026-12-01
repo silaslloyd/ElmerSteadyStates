@@ -72,6 +72,7 @@ def main():
     gT = gids[tname]                                                              # every temperature node: for the sections
     xT, yT, zT = (look(diag, f"coordinate {c}", gT) for c in (1, 2, 3))
     yTr = np.round(yT, 0)
+    zbed = look(diag, "coordinate 3", gb)                                          # bed elevation: the section keeps only the ice above it
     ibT = np.searchsorted(gT, gb)
     has_span = "spanwise_n" in z.files
     mu, sigma, conv = z["mu"], z["sigma"], z["converged"]
@@ -125,7 +126,10 @@ def main():
                                      hovertemplate="x %{x:.1f} km<br>y %{y:.2f} km<br>%{z:.3g}<extra></extra>"), r, 1)
         fig.add_trace(go.Scatter(x=[ux[0] / 1e3, ux[-1] / 1e3], y=[ystar / 1e3] * 2, mode="lines", visible=vis, hoverinfo="skip",
                                  line=dict(color="black", width=1, dash="dash")), 1, 1)
-        sel = yTr == ystar                                                        # the section: the nodes of this y
+        sel = yTr == ystar                                                        # the section: the nodes of this y, ice only (no bedrock)
+        mb = np.round(yb, 0) == ystar
+        ob = np.argsort(xb[mb])
+        sel &= zT >= np.interp(xT, xb[mb][ob], zbed[mb][ob]) - 1e-3
         xg, zg, Gt = binned(xT[sel], zT[sel], split[tname][sel], 60, 500)
         Gt = Gt / (np.nanmax(np.abs(Gt)) or 1.0)
         fig.add_trace(go.Heatmap(x=xg / 1e3, y=zg, z=Gt, colorscale="RdBu_r", zmin=-1, zmax=1, visible=vis, showscale=True,
