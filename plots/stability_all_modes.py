@@ -59,6 +59,14 @@ def build(folder, nmodes=20, tol=1e-3, state=None, dt=50.0, n_steps=100, spanwis
         sigma_be = (1 - mu.astype(complex) ** (-1.0 / steps)) / dt
     conv = res <= tol * np.maximum(np.abs(mu), 1e-300)
     vec = X * s[:, None]
+    print(f"\n{'mode':>4} {'|mu|':>11} {'sigma (/yr)':>12} {'type':>5} {'period (yr)':>12} {'residual':>9} {'res/|mu|':>9}  converged (res <= {tol:g} |mu|)")
+    for i in range(n):
+        a = float(np.angle(mu[i]))
+        cx = abs(mu[i].imag) > 1e-8 * abs(mu[i])
+        per = f"{2 * np.pi * T / abs(a):.4g}" + ("*" if 2 * np.pi * T / abs(a) < 2 * T else "") if cx else "-"
+        print(f"{i:>4} {abs(mu[i]):>11.6g} {sigma[i].real:>+12.3e} {'c.c.' if cx else 'real':>5} {per:>12} {res[i]:>9.2e} {res[i] / abs(mu[i]):>9.2e}  "
+              + ("yes" if conv[i] else f"no ({res[i] / abs(mu[i]) / tol:.3g}x over)"))
+    print("(c.c. rows: the pair with Im mu > 0 and its conjugate are both listed; * = period shorter than 2T, aliased)\n")
     if spanwise:                                  # as ess stability --spanwise: the across-flow spectrum of each (scaled) Ritz vector
         from ess.spanwise import Spanwise
         coords = sv.diag if zb is None else records(d, "diag_")
