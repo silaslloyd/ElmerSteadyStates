@@ -155,7 +155,7 @@ def main():
               "along the flow at that y: bed temperature and surface perturbation (each scaled to max 1 over the strip)"]
     if has_span:
         titles += ["across-flow spectrum of each mode (energy fraction in n)",
-                   "growth rate sigma: spanwise wavelength against the number of nodes of the flowline profile (parula: growing, grey: decaying)"]
+                   "growth rate sigma: spanwise wavenumber n against the number of nodes along the flow (parula: growing, grey: decaying)"]
     fig = make_subplots(rows=rows, cols=1, subplot_titles=titles, vertical_spacing=0.045)
     r_sp = 5
     if has_span:                                                                  # static traces first: 0 spectrum, 1 growth rate
@@ -202,7 +202,7 @@ def main():
         for k_ in range(int(fam.max()) + 1):
             m_ = [int(i) for i in np.where(fam == k_)[0]]
             print(f"  {flab[k_]}: modes {m_}; n = {[int(z['spanwise_n'][i]) for i in m_]}; sigma = {[float(f'{sigma[i].real:.3g}') for i in m_]}")
-        xl = np.log10(lam)                                                         # the map: each mode a point (log wavelength, nodes); the leading (largest sigma) mode of a cell if several coincide
+        xl = np.asarray(z["spanwise_n"], float)                                    # the map: each mode a point (spanwise wavenumber n, nodes along the flow); the leading (largest sigma) mode of a cell if several coincide
         cells = {}
         for i in range(nm):
             k_ = (round(float(xl[i]), 6), int(nb[i]))
@@ -242,13 +242,13 @@ def main():
                                  marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
                                              symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
                                  customdata=np.column_stack([lam[lead], pz]),
-                                 hovertemplate="mode %{text}<br>wavelength %{customdata[0]:.3g} km<br>%{y:.0f} nodes<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"),
+                                 hovertemplate="mode %{text}<br>n = %{x:.0f} (wavelength %{customdata[0]:.3g} km)<br>%{y:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"),
                       r_sp + 1, 1)
-        nice = [v for v in (1000, 500, 300, 200, 150, 100, 75, 50, 40, 30, 20, 15, 10, 7, 5, 3, 2, 1) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
-        fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nice], ticktext=[str(v) for v in nice], row=r_sp + 1, col=1)
+        if np.ptp(px) <= 20:
+            fig.update_xaxes(tickmode="linear", tick0=0, dtick=1, row=r_sp + 1, col=1)
         fig.update_yaxes(tickmode="array", tickvals=[int(v) for v in np.unique(nb)], row=r_sp + 1, col=1)
-        fig.update_xaxes(title_text="spanwise wavelength (km, log scale); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
-        fig.update_yaxes(title_text="nodes of the flowline profile", row=r_sp + 1, col=1)
+        fig.update_xaxes(title_text="spanwise wavenumber n (n wavelengths across the strip; hover for km); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
+        fig.update_yaxes(title_text="nodes along the flow (flowline wavenumber)", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
     NT = 6                                                                        # traces per (mode, part)
