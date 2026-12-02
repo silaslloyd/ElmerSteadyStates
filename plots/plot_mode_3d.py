@@ -76,6 +76,7 @@ def cluster_profiles(P, order, tol):
 
 NODE_FLOOR = float(os.environ.get("NODE_FLOOR", "1e-3"))   # env NODE_FLOOR: a node is counted where the profile is above this fraction of its maximum (the decaying tail up to there is included)
 NODE_PLUS = int(os.environ.get("NODE_PLUS", "1"))          # env NODE_PLUS: added to the sign changes: the decay of the tail to zero counts as a node (0 to count only the sign changes)
+NODE_FIELD = os.environ.get("NODE_FIELD", "surface")      # env NODE_FIELD=bed: the nodes counted on the bed temperature profile instead of the surface perturbation
 GROUP = os.environ.get("GROUP", "nodes")                   # env GROUP=overlap: the families by profile overlap (FAM_TOL) instead of by the number of nodes
 
 
@@ -183,7 +184,8 @@ def main():
                 parts.append(a_ / (np.linalg.norm(a_) or 1.0))
             prof.append(np.concatenate(parts))
             nodes.append(nd)                                                      # [(bed T real, imag), (surface real, imag)]
-        nb = np.array([nd[0][0] for nd in nodes]) + NODE_PLUS                      # sign changes of the bed T profile (+1: the tail's decay to zero)
+        fidx = 0 if NODE_FIELD == "bed" else 1                                       # nodes[i] = [(bed T re, im), (surface re, im)]
+        nb = np.array([nd[fidx][0] for nd in nodes]) + NODE_PLUS                   # sign changes of that profile's real part (+1: the tail's decay to zero)
         if GROUP == "overlap":
             fam, Cov = cluster_profiles(np.array(prof), np.argsort(-np.abs(mu)), FAM_TOL)
             flab = [f"family {k_ + 1}" for k_ in range(int(fam.max()) + 1)]
@@ -194,8 +196,8 @@ def main():
             keys = sorted(set(int(v) for v in nb))
             fam = np.array([keys.index(int(v)) for v in nb])
             flab = [f"{k_} node{'' if k_ == 1 else 's'}" for k_ in keys]
-            print(f"nodes of every mode's flowline profile (sign changes where |profile| >= {NODE_FLOOR:g} x its max, env NODE_FLOOR; families by the bed T real part):")
-            print(f"  (sign changes of the real / imaginary part; nodes of the map = bed T real part + {NODE_PLUS})")
+            print(f"nodes of every mode's flowline profile (sign changes where |profile| >= {NODE_FLOOR:g} x its max, env NODE_FLOOR; families by the {NODE_FIELD} profile's real part):")
+            print(f"  (sign changes of the real / imaginary part; nodes of the map = the {NODE_FIELD} real part + {NODE_PLUS})")
             print("  mode  bedT(re,im)  surface(re,im)  nodes   n   wavelength km   sigma /yr")
             for i in range(nm):
                 print(f"  {i:3d}   {nodes[i][0][0]:2d},{nodes[i][0][1]:2d}        {nodes[i][1][0]:2d},{nodes[i][1][1]:2d}      {int(nb[i]):3d}   {int(z['spanwise_n'][i]):3d}   {lam[i]:10.3g}   {sigma[i].real:+.3e}")
@@ -250,7 +252,7 @@ def main():
         fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nx_], ticktext=[str(v) for v in nx_], row=r_sp + 1, col=1)
         ny_ = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if py.min() - 0.02 <= np.log10(v) <= py.max() + 0.02]
         fig.update_yaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in ny_], ticktext=[str(v) for v in ny_], row=r_sp + 1, col=1)
-        fig.update_xaxes(title_text="nodes along the flow (log scale; sign changes + 1: the decaying tail counts); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
+        fig.update_xaxes(title_text=f"nodes along the flow of the {NODE_FIELD} profile (log scale; sign changes + 1: the decaying tail counts); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
         fig.update_yaxes(title_text="spanwise wavenumber n (log scale; n wavelengths across the strip, hover for km)", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
