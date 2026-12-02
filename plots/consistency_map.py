@@ -260,8 +260,11 @@ def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
                     tsurf = float(zb["p"])
                     tmap = float(zb["dt"]) * int(zb["n_steps"]) if "dt" in zb.files and "n_steps" in zb.files else 5000.0
             else:                                                # a run that has not finished: Tsurf = p of the state it linearised at (the remesh's point of that name)
-                cand = sorted(glob.glob(f"work/gl_ssa_gl549/remesh_*/seg_*/points/state_{m.group(1)}.npz"))
-                if cand:
+                tg = re.search(r"_T(\d+)p(\d+)$", fo.rstrip("/"))   # a tagged folder (state_00989_T268p4): its own Tsurf is in the tag (268.4 K), not the remesh state's (269.15 K)
+                cand = [] if tg else sorted(glob.glob(f"work/gl_ssa_gl549/remesh_*/seg_*/points/state_{m.group(1)}.npz"))
+                if tg:
+                    tsurf = float(f"{tg.group(1)}.{tg.group(2)}")
+                elif cand:
                     with np.load(cand[0]) as zs:
                         tsurf = float(zs["p"])
             if tsurf is None:
