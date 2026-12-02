@@ -98,8 +98,15 @@ def extract(path):
         om = np.argsort(gm_)
         k_ = np.clip(np.searchsorted(gm_[om], gb[o]), 0, len(gm_) - 1)
         out["mr"] = np.where(gm_[om][k_] == gb[o], vm_[om][k_], np.nan)
+        out["xmr"], out["mr_src"] = out["xb"], "the state's Melt Rate record"
     except KeyError:
-        pass
+        try:                                 # no record: the energy balance at the bed from the temperature field (plots/plot_melt.py; needs the velocities)
+            from plot_melt import melt_energy_profile
+            r = melt_energy_profile(path)
+            if r is not None:
+                out["xmr"], out["mr"], out["mr_src"] = r[0] * 1e3, r[1], "energy balance at the bed (flux jump + frictional heating)"
+        except Exception as e:           # noqa: BLE001
+            print(f"melt rate of {os.path.basename(path)}: {e!r}")
     out["x_gl"] = grounding_line(s.frozen, gx, X)
     if zname:
         gs = gids[zname][on_side(gids[zname])]
@@ -203,13 +210,16 @@ def main():
     series = [s for s in S if s["k"] is not None]
     timeser = bool(series) and all("t" in s for s in series) and len({round(s["p"], 9) for s in series}) == 1
     specser = bool(series) and all("xbd" in s for s in series) and len({round(s["p"], 9) for s in series}) == 1
+    tdiv, tunit = 1e3, "kyr"
     if specser:      # `ess spectrum`: the cold/temperate boundary instead of Tsurf (no patch: the terminus)
         xmax_b = max(s["xb"].max() for s in S)
         px = lambda s: (s["xbd"] if np.isfinite(s.get("xbd", np.nan)) else xmax_b) / 1e3
         xl = "cold/temperate boundary (km)"
     else:
-        px = (lambda s: s.get("t", 0.0) / 1e3) if timeser else (lambda s: s["p"])
-        xl = "t (kyr)" if timeser else "Tsurf"
+        short = timeser and max(s["t"] for s in series) < 1e3        # a run of years, not kyr (a transient): years on the axis
+        tdiv, tunit = (1.0, "yr") if short else (1e3, "kyr")
+        px = (lambda s: s.get("t", 0.0) / tdiv) if timeser else (lambda s: s["p"])
+        xl = f"t ({tunit})" if timeser else "Tsurf"
     print(f"{len(S)} states: Tsurf = " + ", ".join(f"{s['p']:.3f}" for s in S))
     nv = sum("ub" in s for s in S)
     print(f"velocities for {nv} of {len(S)} states" + ("" if nv else " (run `ess velocity` to add them)"))
@@ -278,6 +288,8 @@ def main():
         tr = traces0(s)
         if hrow:                                   # last row: the water sheet (`ess spectrum`)
             tr.append(line(s["xb"], s["hw"], "#2980b9", "h", "m") if "hw" in s else E)
+        if mrow:                                   # the basal melt rate (positive melting)
+            tr.append(line(s["xmr"], s["mr"], "#8e44ad", "melt", "m/yr") if "mr" in s else E)
         return tr
 
     def traces0(s):
@@ -301,7 +313,7 @@ def main():
 
     def title(s):
         extra = f", warmest cold-bed node {s['Tb_cold_max']:.3f} K" if "Tb_cold_max" in s else ""
-        when = f", t = {s['t'] / 1e3:.2f} kyr" if "t" in s else ""
+        when = (f", t = {s['t'] / tdiv:.2f} {tunit}" if "t" in s and timeser else f", t = {s['t'] / 1e3:.2f} kyr" if "t" in s else "")
         return f"{s['name']}: Tsurf = {s['p']:.4f} K{when}{extra}"
 
     # ---- top panel: the branch, coloured by stability type, with the current state marked
@@ -330,9 +342,16 @@ def main():
         where = [1, 2, 2, 2, 3, 3, 4, 4]
         sec_rows = {}
     hrow = any("hw" in s for s in S)
+    mrow = any("mr" in s for s in S)
+    if hrow or mrow:
+        where = where[:len(traces0(S[0]))]
     if hrow:
-        titles += ["water sheet thickness h (m), steady hydrology on the temperate patch"]
-        where = where[:len(traces0(S[0]))] + [len(titles) - o]
+        titles += ["water sheet thickness h (m)"]
+        where += [len(titles) - o]
+    if mrow:
+        src = next(s["mr_src"] for s in S if "mr" in s)
+        titles += [f"basal melt rate (m/yr of ice; negative: refreezing), from {src}"]
+        where += [len(titles) - o]
     rows = len(titles)
     for k_, r_ in sec_rows.items():                # colour bars beside their rows
         if k_ in crange:
