@@ -77,6 +77,7 @@ def cluster_profiles(P, order, tol):
 NODE_FLOOR = float(os.environ.get("NODE_FLOOR", "1e-3"))   # env NODE_FLOOR: a node is counted where the profile is above this fraction of its maximum (the decaying tail up to there is included)
 NODE_PLUS = int(os.environ.get("NODE_PLUS", "1"))          # env NODE_PLUS: added to the sign changes: the decay of the tail to zero counts as a node (0 to count only the sign changes)
 NODE_FIELD = os.environ.get("NODE_FIELD", "surface")      # env NODE_FIELD=bed: the nodes counted on the bed temperature profile instead of the surface perturbation
+INTERP = os.environ.get("INTERP", "cubic")                 # env INTERP=linear: the colour surface between the modes (cubic: Clough-Tocher, smooth; clipped to the range of the modes' sigma)
 GROUP = os.environ.get("GROUP", "nodes")                   # env GROUP=overlap: the families by profile overlap (FAM_TOL) instead of by the number of nodes
 
 
@@ -227,7 +228,15 @@ def main():
             sx_, sy_ = (np.ptp(px) or 1.0), (np.ptp(py) or 1.0)
             GX, GY = np.meshgrid(gx, gy)
             if np.ptp(px) > 0 and np.ptp(py) > 0:
-                Zi = griddata(((px - px.min()) / sx_, (py - py.min()) / sy_), pz, ((GX - px.min()) / sx_, (GY - py.min()) / sy_), method="linear")
+                src_, dst_ = ((px - px.min()) / sx_, (py - py.min()) / sy_), ((GX - px.min()) / sx_, (GY - py.min()) / sy_)
+                try:
+                    Zi = griddata(src_, pz, dst_, method=INTERP)
+                except Exception as e2_:                                           # noqa: BLE001  (cubic needs at least 3 points that are not on a line)
+                    print(f"colour surface: {INTERP} failed ({e2_!r}); linear")
+                    Zi = griddata(src_, pz, dst_, method="linear")
+                if INTERP == "cubic":
+                    Zi = np.clip(Zi, pz.min(), pz.max())                            # a cubic can overshoot: no stronger extreme than the modes'
+
         except Exception as e_:                                                    # noqa: BLE001  (no scipy, or the points are collinear)
             print(f"colour surface: {e_!r}")
         if Zi is None or not np.isfinite(Zi).any():
