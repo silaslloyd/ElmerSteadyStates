@@ -50,6 +50,30 @@ def grid(x, y, v):
     return ux, uy, G
 
 
+FAM_TOL = float(os.environ.get("FAM_TOL", "0.85"))     # env FAM_TOL: two modes are one flowline family when their along-flow profiles correlate at least this much
+FAM_COLOURS = ["#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22", "#7f7f7f"]
+
+
+def cluster_profiles(P, order, tol):
+    """Greedy grouping of the rows of P (one along-flow profile per mode) by correlation: the modes are taken in `order` (most
+    unstable / largest |mu| first); a mode joins the family whose first (leading) member its profile correlates with best, when that
+    correlation is >= tol, else it starts a new family. Returns the family index of every mode (0 = the leading mode's family)."""
+    Q = np.nan_to_num(np.asarray(P, float))
+    Q = Q - Q.mean(axis=1, keepdims=True)
+    nrm = np.linalg.norm(Q, axis=1)
+    Q = Q / np.where(nrm > 0, nrm, 1.0)[:, None]
+    C = Q @ Q.T
+    fam, reps = np.full(len(Q), -1), []
+    for i in order:
+        best = max(range(len(reps)), key=lambda f: C[i, reps[f]], default=None)
+        if best is not None and C[i, reps[best]] >= tol:
+            fam[i] = best
+        else:
+            reps.append(i)
+            fam[i] = len(reps) - 1
+    return fam
+
+
 def main():
     f = sys.argv[1] if len(sys.argv) > 1 else FILE
     f = f if os.path.isabs(f) else os.path.join(REPO, f)
@@ -96,9 +120,24 @@ def main():
         fig.update_xaxes(title_text="n (across-flow wavenumber: wavelength W/n periodic, 2W/n walls)", row=r_sp, col=1)
         fig.update_yaxes(title_text="mode", row=r_sp, col=1)
         lam = z["spanwise_wavelength"] / 1e3
-        fig.add_trace(go.Scatter(x=lam, y=sigma.real, mode="markers+text", text=[str(i) for i in range(nm)], textposition="top center",
-                                 marker=dict(size=9, color=np.where(conv, "#1f77b4", "#bbbbbb")),
-                                 hovertemplate="wavelength %{x:.3g} km<br>sigma %{y:.3e} /yr<extra></extra>"), r_sp + 1, 1)
+        prof = []                                                                 # every mode's along-flow profile: rms over y of its bed temperature perturbation (any n, either phase)
+        for i in range(nm):
+            sr, si = lay.split(V[:, i].real), lay.split(V[:, i].imag)
+            _, _, Gr = grid(xb, yb, sr[tname][ibT])
+            _, _, Gi = grid(xb, yb, si[tname][ibT])
+            prof.append(np.sqrt(np.nanmean(Gr ** 2 + Gi ** 2, axis=0)))
+        fam = cluster_profiles(np.array(prof), np.argsort(-np.abs(mu)), FAM_TOL)
+        print(f"flowline families (profiles correlate >= {FAM_TOL:g}; env FAM_TOL to change):")
+        for k_ in range(int(fam.max()) + 1):
+            m_ = [int(i) for i in np.where(fam == k_)[0]]
+            print(f"  family {k_ + 1}: modes {m_}; n = {[int(z['spanwise_n'][i]) for i in m_]}; sigma = {[float(f'{sigma[i].real:.3g}') for i in m_]}")
+        for k_ in range(int(fam.max()) + 1):                                      # one trace per family: a legend entry that toggles it
+            m_ = np.where(fam == k_)[0]
+            fig.add_trace(go.Scatter(x=lam[m_], y=sigma.real[m_], mode="markers+text", text=[str(i) for i in m_], textposition="top center",
+                                     name=f"family {k_ + 1}: modes {', '.join(str(i) for i in m_)}", legendgroup=f"fam{k_}", showlegend=True,
+                                     marker=dict(size=9, color=FAM_COLOURS[k_ % len(FAM_COLOURS)],
+                                                 symbol=["circle" if conv[i] else "circle-open" for i in m_], line=dict(width=1.5)),
+                                     hovertemplate="mode %{text}<br>wavelength %{x:.3g} km<br>sigma %{y:.3e} /yr<extra></extra>"), r_sp + 1, 1)
         fig.add_hline(y=0, line=dict(dash="dot", color="grey"), row=r_sp + 1, col=1)
         fig.update_xaxes(title_text="spanwise wavelength (km)", row=r_sp + 1, col=1)
         fig.update_yaxes(title_text="sigma (1/yr)", row=r_sp + 1, col=1)
@@ -124,7 +163,7 @@ def main():
             fig.add_trace(go.Heatmap(x=ux / 1e3, y=uy / 1e3, z=G, colorscale="RdBu_r", zmin=-1, zmax=1, visible=vis,
                                      showscale=(r == 1), colorbar=dict(len=0.12, y=1 - 0.5 / rows, title="rel."),
                                      hovertemplate="x %{x:.1f} km<br>y %{y:.2f} km<br>%{z:.3g}<extra></extra>"), r, 1)
-        fig.add_trace(go.Scatter(x=[ux[0] / 1e3, ux[-1] / 1e3], y=[ystar / 1e3] * 2, mode="lines", visible=vis, hoverinfo="skip",
+        fig.add_trace(go.Scatter(x=[ux[0] / 1e3, ux[-1] / 1e3], y=[ystar / 1e3] * 2, mode="lines", visible=vis, hoverinfo="skip", showlegend=False,
                                  line=dict(color="black", width=1, dash="dash")), 1, 1)
         sel = yTr == ystar                                                        # the section: the nodes of this y, ice only (no bedrock)
         mb = np.round(yb, 0) == ystar
@@ -135,9 +174,9 @@ def main():
         fig.add_trace(go.Heatmap(x=xg / 1e3, y=zg, z=Gt, colorscale="RdBu_r", zmin=-1, zmax=1, visible=vis, showscale=True,
                                  colorbar=dict(len=0.12, y=1 - 2.5 / rows, title="rel."),
                                  hovertemplate="x %{x:.1f} km<br>z %{y:.0f} m<br>%{z:.3g}<extra></extra>"), 3, 1)
-        fig.add_trace(go.Scatter(x=ux / 1e3, y=Gb[iy], mode="lines", visible=vis, name="bed T", line=dict(color="#d62728"),
+        fig.add_trace(go.Scatter(x=ux / 1e3, y=Gb[iy], mode="lines", visible=vis, showlegend=False, name="bed T", line=dict(color="#d62728"),
                                  hovertemplate="x %{x:.1f} km<br>%{y:.3g}<extra>bed T</extra>"), 4, 1)
-        fig.add_trace(go.Scatter(x=uxs / 1e3, y=Gs[int(np.argmin(np.abs(uys - ystar)))], mode="lines", visible=vis, name="surface",
+        fig.add_trace(go.Scatter(x=uxs / 1e3, y=Gs[int(np.argmin(np.abs(uys - ystar)))], mode="lines", visible=vis, showlegend=False, name="surface",
                                  line=dict(color="#1f77b4"), hovertemplate="x %{x:.1f} km<br>%{y:.3g}<extra>surface</extra>"), 4, 1)
     for r in (1, 2):
         fig.update_yaxes(title_text="y (km)", row=r, col=1)
@@ -151,14 +190,16 @@ def main():
         i, part = combos[k]
         return (f"mode {i} ({part} part): |mu| = {abs(mu[i]):.5f}, Im(mu)/|mu| = {mu[i].imag / abs(mu[i]):+.3f}, sigma = {sigma[i].real:+.3e} /yr"
                 + (f", dominant n = {z['spanwise_n'][i]} (wavelength {z['spanwise_wavelength'][i] / 1e3:.3g} km)" if has_span else "")
-                + ("" if conv[i] else "  [not converged]") + f"; section at y = {ystars[k] / 1e3:.1f} km  -  Tsurf = {float(z['p']):.4f} K")
+                + (f", flowline family {fam[i] + 1}" if has_span else "") + ("" if conv[i] else "  [not converged]") + f"; section at y = {ystars[k] / 1e3:.1f} km  -  Tsurf = {float(z['p']):.4f} K")
     steps = []
     for k, (i, part) in enumerate(combos):
-        vis = [True] * nstat + [False] * (NT * len(combos))
+        vis = [False] * (NT * len(combos))                                        # only the mode traces: the static ones (spectrum, family legend toggles) are left alone
         for j in range(NT):
-            vis[nstat + NT * k + j] = True
-        steps.append(dict(method="update", label=f"{i}{'' if part == 'real' else 'i'}", args=[{"visible": vis}, {"title": head(k)}]))
-    fig.update_layout(title=head(2 * first), height=330 * rows + 80, template="plotly_white", showlegend=False,
+            vis[NT * k + j] = True
+        steps.append(dict(method="update", label=f"{i}{'' if part == 'real' else 'i'}",
+                          args=[{"visible": vis}, {"title": head(k)}, list(range(nstat, nstat + NT * len(combos)))]))
+    fig.update_layout(title=head(2 * first), height=330 * rows + 80, template="plotly_white", showlegend=has_span,
+                      legend=dict(title="flowline family (click to hide / show)", x=1.02, y=0.0, yanchor="bottom"),
                       sliders=[dict(active=2 * first, steps=steps, currentvalue=dict(prefix="mode (suffix i = imaginary part): "), pad=dict(t=40))])
     out = os.path.join(os.path.dirname(f), "modes_3d.html")
     fig.write_html(out, include_plotlyjs="cdn")
