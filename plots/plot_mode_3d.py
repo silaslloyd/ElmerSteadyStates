@@ -78,6 +78,27 @@ NODE_FLOOR = float(os.environ.get("NODE_FLOOR", "1e-3"))   # env NODE_FLOOR: a n
 GROUP = os.environ.get("GROUP", "nodes")                   # env GROUP=overlap: the families by profile overlap (FAM_TOL) instead of by the number of nodes
 
 
+PARULA = [(0.2422, 0.1504, 0.6603), (0.2810, 0.3228, 0.9579), (0.1786, 0.5289, 0.9682), (0.0689, 0.6948, 0.8394),
+          (0.2161, 0.7843, 0.5923), (0.6720, 0.7793, 0.2227), (0.9970, 0.7659, 0.2199), (0.9769, 0.9839, 0.0805)]
+
+
+def growth_colorscale(zmin, zmax):
+    """parula above zero, greys below it (light near zero, dark at the most negative), the break at 0 on the colour bar"""
+    rgb = lambda c: f"rgb({int(round(255 * c[0]))},{int(round(255 * c[1]))},{int(round(255 * c[2]))})"
+    pos = [[0.0, rgb(c)] for c in PARULA]
+    neg = [(0.35, 0.35, 0.35), (0.55, 0.55, 0.55), (0.75, 0.75, 0.75), (0.9, 0.9, 0.9)]          # dark -> light, towards 0
+    if zmin >= 0:
+        return [[i / (len(PARULA) - 1), rgb(c)] for i, c in enumerate(PARULA)]
+    if zmax <= 0:
+        return [[i / (len(neg) - 1), rgb(c)] for i, c in enumerate(neg)]
+    f0 = -zmin / (zmax - zmin)
+    sc = [[f0 * i / (len(neg) - 1), rgb(c)] for i, c in enumerate(neg)]
+    sc[-1][0] = max(f0 - 1e-6, sc[-2][0] + 1e-9)
+    sc += [[f0 + (1 - f0) * i / (len(PARULA) - 1), rgb(c)] for i, c in enumerate(PARULA)]
+    sc[-1][0] = 1.0
+    return sc
+
+
 def count_nodes(a, floor):
     """The nodes (sign changes) of a complex along-flow profile a(x): the global complex phase is rotated away so that the real part is the
     dominant one, then the sign changes of the real part between the points where |a| >= floor x max|a| (so the decaying tail counts as far
@@ -134,7 +155,7 @@ def main():
               "along the flow at that y: bed temperature and surface perturbation (each scaled to max 1 over the strip)"]
     if has_span:
         titles += ["across-flow spectrum of each mode (energy fraction in n)",
-                   "modes: growth rate against spanwise wavelength"]
+                   "growth rate sigma: spanwise wavelength against the number of nodes of the flowline profile (parula: growing, grey: decaying)"]
     fig = make_subplots(rows=rows, cols=1, subplot_titles=titles, vertical_spacing=0.045)
     r_sp = 5
     if has_span:                                                                  # static traces first: 0 spectrum, 1 growth rate
@@ -161,6 +182,7 @@ def main():
                 parts.append(a_ / (np.linalg.norm(a_) or 1.0))
             prof.append(np.concatenate(parts))
             nodes.append(nd)                                                      # [(bed T real, imag), (surface real, imag)]
+        nb = np.array([nd[0][0] for nd in nodes])
         if GROUP == "overlap":
             fam, Cov = cluster_profiles(np.array(prof), np.argsort(-np.abs(mu)), FAM_TOL)
             flab = [f"family {k_ + 1}" for k_ in range(int(fam.max()) + 1)]
@@ -180,16 +202,27 @@ def main():
         for k_ in range(int(fam.max()) + 1):
             m_ = [int(i) for i in np.where(fam == k_)[0]]
             print(f"  {flab[k_]}: modes {m_}; n = {[int(z['spanwise_n'][i]) for i in m_]}; sigma = {[float(f'{sigma[i].real:.3g}') for i in m_]}")
-        for k_ in range(int(fam.max()) + 1):                                      # one trace per family: a legend entry that toggles it
-            m_ = np.where(fam == k_)[0]
-            fig.add_trace(go.Scatter(x=lam[m_], y=sigma.real[m_], mode="markers+text", text=[str(i) for i in m_], textposition="top center",
-                                     name=f"{flab[k_]}: modes {', '.join(str(i) for i in m_)}", legendgroup=f"fam{k_}", showlegend=True,
-                                     marker=dict(size=9, color=FAM_COLOURS[k_ % len(FAM_COLOURS)],
-                                                 symbol=["circle" if conv[i] else "circle-open" for i in m_], line=dict(width=1.5)),
-                                     hovertemplate="mode %{text}<br>wavelength %{x:.3g} km<br>sigma %{y:.3e} /yr<extra></extra>"), r_sp + 1, 1)
-        fig.add_hline(y=0, line=dict(dash="dot", color="grey"), row=r_sp + 1, col=1)
-        fig.update_xaxes(title_text="spanwise wavelength (km)", row=r_sp + 1, col=1)
-        fig.update_yaxes(title_text="sigma (1/yr)", row=r_sp + 1, col=1)
+        lam_u = np.unique(np.round(lam, 6))                                       # the map: one column per wavelength (n), one row per node count, the leading (largest sigma) mode of the cell
+        nb_u = np.arange(int(nb.min()), int(nb.max()) + 1)
+        Zg = np.full((len(nb_u), len(lam_u)), np.nan)
+        Tg = np.full(Zg.shape, "", dtype=object)
+        Hg = np.full(Zg.shape, "", dtype=object)
+        for i in range(nm):
+            r_, c_ = int(nb[i] - nb_u[0]), int(np.searchsorted(lam_u, np.round(lam[i], 6)))
+            if not np.isfinite(Zg[r_, c_]) or sigma[i].real > Zg[r_, c_]:
+                Zg[r_, c_] = sigma[i].real
+                Tg[r_, c_] = f"{i}" + ("" if conv[i] else "?")
+                Hg[r_, c_] = (f"mode {i}{'' if conv[i] else ' (not converged)'}<br>wavelength {lam[i]:.3g} km (n = {int(z['spanwise_n'][i])})"
+                              f"<br>{int(nb[i])} nodes<br>sigma {sigma[i].real:+.3e} /yr")
+        zmax_, zmin_ = float(np.nanmax(Zg)), float(np.nanmin(Zg))
+        zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_                     # symmetric about 0 when there are growing modes: the greys saturate at -max
+        fig.add_trace(go.Heatmap(x=list(range(len(lam_u))), y=nb_u, z=Zg, text=Tg, hovertext=Hg, hoverinfo="text", texttemplate="%{text}",
+                                 colorscale=growth_colorscale(zmin_, zmax_), zmin=zmin_, zmax=zmax_, xgap=2, ygap=2, hoverongaps=False,
+                                 colorbar=dict(len=0.12, y=1 - (r_sp + 0.5) / rows, title="sigma (1/yr)")), r_sp + 1, 1)
+        fig.update_xaxes(tickmode="array", tickvals=list(range(len(lam_u))), ticktext=[f"{v:.3g}" for v in lam_u], row=r_sp + 1, col=1)
+        fig.update_yaxes(tickmode="array", tickvals=list(nb_u), row=r_sp + 1, col=1)
+        fig.update_xaxes(title_text="spanwise wavelength (km), one column per n; cell label = the leading mode (? = not converged)", row=r_sp + 1, col=1)
+        fig.update_yaxes(title_text="nodes of the flowline profile", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
     NT = 6                                                                        # traces per (mode, part)
@@ -247,8 +280,7 @@ def main():
             vis[NT * k + j] = True
         steps.append(dict(method="update", label=f"{i}{'' if part == 'real' else 'i'}",
                           args=[{"visible": vis}, {"title": head(k)}, list(range(nstat, nstat + NT * len(combos)))]))
-    fig.update_layout(title=head(2 * first), height=330 * rows + 80, template="plotly_white", showlegend=has_span,
-                      legend=dict(title="flowline mode (click to hide / show)", x=1.02, y=0.0, yanchor="bottom"),
+    fig.update_layout(title=head(2 * first), height=330 * rows + 80, template="plotly_white", showlegend=False,
                       sliders=[dict(active=2 * first, steps=steps, currentvalue=dict(prefix="mode (suffix i = imaginary part): "), pad=dict(t=40))])
     out = os.path.join(os.path.dirname(f), "modes_3d.html")
     fig.write_html(out, include_plotlyjs="cdn")
