@@ -203,14 +203,15 @@ def main():
         for k_ in range(int(fam.max()) + 1):
             m_ = [int(i) for i in np.where(fam == k_)[0]]
             print(f"  {flab[k_]}: modes {m_}; n = {[int(z['spanwise_n'][i]) for i in m_]}; sigma = {[float(f'{sigma[i].real:.3g}') for i in m_]}")
-        xl = np.asarray(z["spanwise_n"], float)                                    # the map: each mode a point (spanwise wavenumber n, nodes along the flow); the leading (largest sigma) mode of a cell if several coincide
+        nsp = np.asarray(z["spanwise_n"], float)
+        xl = np.log10(np.maximum(nsp, 0.5))                                        # the map, both axes logarithmic: each mode a point (log10 n, log10 nodes along the flow); the leading (largest sigma) mode of a cell if several coincide
         cells = {}
         for i in range(nm):
             k_ = (round(float(xl[i]), 6), int(nb[i]))
             if k_ not in cells or sigma[i].real > sigma[cells[k_]].real:
                 cells[k_] = i
         lead = np.array(sorted(cells.values()))
-        px, py, pz = xl[lead], nb[lead].astype(float), sigma.real[lead]
+        px, py, pz = xl[lead], np.log10(np.maximum(nb[lead].astype(float), 0.5)), sigma.real[lead]
         zmax_, zmin_ = float(pz.max()), float(pz.min())
         zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_                     # symmetric about 0 when there are growing modes: the greys saturate at -max
         csc = growth_colorscale(zmin_, zmax_)
@@ -242,14 +243,15 @@ def main():
         fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[str(i) for i in lead], textposition="top center",
                                  marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
                                              symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
-                                 customdata=np.column_stack([lam[lead], pz]),
-                                 hovertemplate="mode %{text}<br>n = %{x:.0f} (wavelength %{customdata[0]:.3g} km)<br>%{y:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"),
+                                 customdata=np.column_stack([lam[lead], pz, nsp[lead], nb[lead]]),
+                                 hovertemplate="mode %{text}<br>n = %{customdata[2]:.0f} (wavelength %{customdata[0]:.3g} km)<br>%{customdata[3]:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"),
                       r_sp + 1, 1)
-        if np.ptp(px) <= 20:
-            fig.update_xaxes(tickmode="linear", tick0=0, dtick=1, row=r_sp + 1, col=1)
-        fig.update_yaxes(tickmode="array", tickvals=[int(v) for v in np.unique(nb)], row=r_sp + 1, col=1)
-        fig.update_xaxes(title_text="spanwise wavenumber n (n wavelengths across the strip; hover for km); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
-        fig.update_yaxes(title_text="nodes along the flow (sign changes + 1: the decaying tail counts)", row=r_sp + 1, col=1)
+        nx_ = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
+        fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nx_], ticktext=[str(v) for v in nx_], row=r_sp + 1, col=1)
+        ny_ = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if py.min() - 0.02 <= np.log10(v) <= py.max() + 0.02]
+        fig.update_yaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in ny_], ticktext=[str(v) for v in ny_], row=r_sp + 1, col=1)
+        fig.update_xaxes(title_text="spanwise wavenumber n (log scale; n wavelengths across the strip, hover for km); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
+        fig.update_yaxes(title_text="nodes along the flow (log scale; sign changes + 1: the decaying tail counts)", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
     NT = 6                                                                        # traces per (mode, part)
