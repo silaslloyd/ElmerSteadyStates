@@ -239,7 +239,7 @@ def tsurf_of(csvfile):
 
 
 def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
-    """(x head km, Tsurf K, |mu| of the most unstable OSCILLATING (complex) Ritz mode, converged?, folder) per Arnoldi folder: state_NNNNN has d = NNNNN x 100 m,
+    """(x head km, Tsurf K, |mu| of the most unstable OSCILLATING (complex) Ritz mode, converged?, folder) per Arnoldi folder: state_NNNNN (or state_NNNNN_<tag>) has d = NNNNN x 100 m,
     x = x_gl - d (x_gl from the points' x_gl_km: 548.93); Tsurf = p of stability.npz (a run still going: of its remesh state). Folders without a complex pair or without Tsurf are skipped."""
     out = []
     try:
@@ -249,7 +249,7 @@ def stability_points(pattern="work/gl_ssa_gl549/stability/state_*"):
         print(f"no stability colouring: {e}")
         return out
     for fo in sorted(glob.glob(pattern)):
-        m = re.search(r"state_(\d+)$", fo.rstrip("/"))
+        m = re.search(r"state_(\d+)(?:_[0-9A-Za-z]+)?$", fo.rstrip("/"))      # state_NNNNN, or state_NNNNN_<tag>: the same d at another Tsurf (its own folder)
         ck, base = os.path.join(fo, "arnoldi.npz"), os.path.join(fo, "stability.npz")
         if not m or not os.path.exists(ck):
             continue
