@@ -74,6 +74,31 @@ def cluster_profiles(P, order, tol):
     return fam, C
 
 
+NODE_FLOOR = float(os.environ.get("NODE_FLOOR", "1e-3"))   # env NODE_FLOOR: a node is counted where the profile is above this fraction of its maximum (the decaying tail up to there is included)
+GROUP = os.environ.get("GROUP", "nodes")                   # env GROUP=overlap: the families by profile overlap (FAM_TOL) instead of by the number of nodes
+
+
+def count_nodes(a, floor):
+    """The nodes (sign changes) of a complex along-flow profile a(x): the global complex phase is rotated away so that the real part is the
+    dominant one, then the sign changes of the real part between the points where |a| >= floor x max|a| (so the decaying tail counts as far
+    as the profile is above the floor). Returns (nodes of the real part, nodes of the imaginary part: 0 for a real mode)."""
+    a = np.nan_to_num(np.asarray(a, complex))
+    amp = np.abs(a)
+    if not amp.max() > 0:
+        return 0, 0
+    r = a * np.exp(-0.5j * np.angle(np.sum(a * a)))
+    keep = amp >= floor * amp.max()
+    out = []
+    for k_, part in enumerate((r.real, r.imag)):
+        if k_ == 1 and np.linalg.norm(r.imag) < 1e-3 * np.linalg.norm(r.real):
+            out.append(0)                                                    # a real mode: its imaginary part is only noise
+            continue
+        s = np.sign(part[keep])
+        s = s[s != 0]
+        out.append(int(np.sum(s[1:] != s[:-1])))
+    return out[0], out[1]
+
+
 def main():
     f = sys.argv[1] if len(sys.argv) > 1 else FILE
     f = f if os.path.isabs(f) else os.path.join(REPO, f)
@@ -120,11 +145,11 @@ def main():
         fig.update_xaxes(title_text="n (across-flow wavenumber: wavelength W/n periodic, 2W/n walls)", row=r_sp, col=1)
         fig.update_yaxes(title_text="mode", row=r_sp, col=1)
         lam = z["spanwise_wavelength"] / 1e3
-        prof = []                                                                 # every mode's complex along-flow profile at its own wavelength: the bed T and surface perturbation
+        prof, nodes = [], []                                                      # every mode's complex along-flow profile at its own wavelength: the bed T and surface perturbation
         for i in range(nm):                                                       # projected on exp(-i 2 pi y / lambda) over y (cos and sin together: the phase drops out)
             sr, si = lay.split(V[:, i].real), lay.split(V[:, i].imag)
             lam_i = float(z["spanwise_wavelength"][i])
-            parts = []
+            parts, nd = [], []
             for xx, yy, nme, ind in ((xb, yb, tname, ibT), (xs, ys, zname, None)):
                 fr = sr[nme] if ind is None else sr[nme][ind]
                 fi = si[nme] if ind is None else si[nme][ind]
@@ -132,21 +157,33 @@ def main():
                 _, _, Gi = grid(xx, yy, fi)
                 ker = np.exp(-2j * np.pi * uy_ / lam_i) if np.isfinite(lam_i) and lam_i > 0 else np.ones(len(uy_))
                 a_ = np.nansum(np.nan_to_num(Gr + 1j * Gi) * ker[:, None], axis=0)
+                nd.append(count_nodes(a_, NODE_FLOOR))
                 parts.append(a_ / (np.linalg.norm(a_) or 1.0))
             prof.append(np.concatenate(parts))
-        fam, Cov = cluster_profiles(np.array(prof), np.argsort(-np.abs(mu)), FAM_TOL)
-        nshow = min(nm, 14)
-        print(f"flowline overlap |<p_i,p_j>| of modes 0..{nshow - 1} (1 = the same flowline structure; groups form at >= {FAM_TOL:g}, env FAM_TOL):")
-        for i in range(nshow):
-            print(f"  {i:2d} " + " ".join(f"{Cov[i, j]:.2f}" for j in range(nshow)))
-        print(f"flowline families (profiles correlate >= {FAM_TOL:g}; env FAM_TOL to change):")
+            nodes.append(nd)                                                      # [(bed T real, imag), (surface real, imag)]
+        if GROUP == "overlap":
+            fam, Cov = cluster_profiles(np.array(prof), np.argsort(-np.abs(mu)), FAM_TOL)
+            flab = [f"family {k_ + 1}" for k_ in range(int(fam.max()) + 1)]
+            print(f"flowline families by overlap |<p_i,p_j>| >= {FAM_TOL:g} (env FAM_TOL); overlap matrix of modes 0..{min(nm, 14) - 1}:")
+            for i in range(min(nm, 14)):
+                print(f"  {i:2d} " + " ".join(f"{Cov[i, j]:.2f}" for j in range(min(nm, 14))))
+        else:                                                                     # by the number of nodes of the bed temperature profile (real part, decaying tail included)
+            nb = np.array([nd[0][0] for nd in nodes])
+            keys = sorted(set(int(v) for v in nb))
+            fam = np.array([keys.index(int(v)) for v in nb])
+            flab = [f"{k_} node{'' if k_ == 1 else 's'}" for k_ in keys]
+            print(f"nodes of every mode's flowline profile (sign changes where |profile| >= {NODE_FLOOR:g} x its max, env NODE_FLOOR; families by the bed T real part):")
+            print("  mode  bedT(re,im)  surface(re,im)   n   wavelength km   sigma /yr")
+            for i in range(nm):
+                print(f"  {i:3d}   {nodes[i][0][0]:2d},{nodes[i][0][1]:2d}        {nodes[i][1][0]:2d},{nodes[i][1][1]:2d}       {int(z['spanwise_n'][i]):3d}   {lam[i]:10.3g}   {sigma[i].real:+.3e}")
+        print("families:")
         for k_ in range(int(fam.max()) + 1):
             m_ = [int(i) for i in np.where(fam == k_)[0]]
-            print(f"  family {k_ + 1}: modes {m_}; n = {[int(z['spanwise_n'][i]) for i in m_]}; sigma = {[float(f'{sigma[i].real:.3g}') for i in m_]}")
+            print(f"  {flab[k_]}: modes {m_}; n = {[int(z['spanwise_n'][i]) for i in m_]}; sigma = {[float(f'{sigma[i].real:.3g}') for i in m_]}")
         for k_ in range(int(fam.max()) + 1):                                      # one trace per family: a legend entry that toggles it
             m_ = np.where(fam == k_)[0]
             fig.add_trace(go.Scatter(x=lam[m_], y=sigma.real[m_], mode="markers+text", text=[str(i) for i in m_], textposition="top center",
-                                     name=f"family {k_ + 1}: modes {', '.join(str(i) for i in m_)}", legendgroup=f"fam{k_}", showlegend=True,
+                                     name=f"{flab[k_]}: modes {', '.join(str(i) for i in m_)}", legendgroup=f"fam{k_}", showlegend=True,
                                      marker=dict(size=9, color=FAM_COLOURS[k_ % len(FAM_COLOURS)],
                                                  symbol=["circle" if conv[i] else "circle-open" for i in m_], line=dict(width=1.5)),
                                      hovertemplate="mode %{text}<br>wavelength %{x:.3g} km<br>sigma %{y:.3e} /yr<extra></extra>"), r_sp + 1, 1)
@@ -202,7 +239,7 @@ def main():
         i, part = combos[k]
         return (f"mode {i} ({part} part): |mu| = {abs(mu[i]):.5f}, Im(mu)/|mu| = {mu[i].imag / abs(mu[i]):+.3f}, sigma = {sigma[i].real:+.3e} /yr"
                 + (f", dominant n = {z['spanwise_n'][i]} (wavelength {z['spanwise_wavelength'][i] / 1e3:.3g} km)" if has_span else "")
-                + (f", flowline family {fam[i] + 1}" if has_span else "") + ("" if conv[i] else "  [not converged]") + f"; section at y = {ystars[k] / 1e3:.1f} km  -  Tsurf = {float(z['p']):.4f} K")
+                + (f", flowline: {flab[fam[i]]}" if has_span else "") + ("" if conv[i] else "  [not converged]") + f"; section at y = {ystars[k] / 1e3:.1f} km  -  Tsurf = {float(z['p']):.4f} K")
     steps = []
     for k, (i, part) in enumerate(combos):
         vis = [False] * (NT * len(combos))                                        # only the mode traces: the static ones (spectrum, family legend toggles) are left alone
@@ -211,7 +248,7 @@ def main():
         steps.append(dict(method="update", label=f"{i}{'' if part == 'real' else 'i'}",
                           args=[{"visible": vis}, {"title": head(k)}, list(range(nstat, nstat + NT * len(combos)))]))
     fig.update_layout(title=head(2 * first), height=330 * rows + 80, template="plotly_white", showlegend=has_span,
-                      legend=dict(title="flowline family (click to hide / show)", x=1.02, y=0.0, yanchor="bottom"),
+                      legend=dict(title="flowline mode (click to hide / show)", x=1.02, y=0.0, yanchor="bottom"),
                       sliders=[dict(active=2 * first, steps=steps, currentvalue=dict(prefix="mode (suffix i = imaginary part): "), pad=dict(t=40))])
     out = os.path.join(os.path.dirname(f), "modes_3d.html")
     fig.write_html(out, include_plotlyjs="cdn")
