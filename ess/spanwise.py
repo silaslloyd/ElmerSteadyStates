@@ -91,12 +91,41 @@ class Spanwise:
         w[1:] += dy / 2
         return w
 
+    def _same_lines(self):
+        """(nl, ny) index array of the lines when they all have the same y nodes (a structured strip: always), else None."""
+        if not hasattr(self, "_idx2"):
+            self._idx2 = None
+            ys = [y for _, y in self.lines]
+            if ys and len({len(y) for y in ys}) == 1:
+                Y2 = np.array(ys)
+                if np.allclose(Y2, Y2[0], rtol=0, atol=1e-6 * self.W):
+                    self._idx2, self._y2 = np.array([i for i, _ in self.lines]), Y2[0]
+        return self._idx2
+
     def spectrum(self, v, nmax=None):
         """Energy fraction in each n = 0..nmax, summed over all lines (complex v: |re|^2 + |im|^2): walls the
         cos(n pi y / W) part, periodic the cos and sin(2 pi n y / W) parts together."""
         nmax = self.nmax if nmax is None else nmax
         E = np.zeros(nmax + 1)
         f = 2.0 if self.periodic else 1.0
+        idx2 = self._same_lines()
+        if idx2 is not None:                      # all lines share their y nodes: every n at once for all lines (matrix products, no loop over lines)
+            y = self._y2
+            w = self._weights(y)
+            eta = (y - self.y0) / self.W
+            V2 = np.asarray(v)[idx2]
+            for nn in range(nmax + 1):
+                bases = [np.cos(f * nn * np.pi * eta)]
+                if self.periodic and nn > 0:
+                    bases.append(np.sin(f * nn * np.pi * eta))
+                for c in bases:
+                    cc = np.sum(w * c * c)
+                    if cc <= 1e-9 * np.sum(w):
+                        continue
+                    a = V2 @ (w * c) / cc
+                    E[nn] += np.sum(np.abs(a) ** 2) * cc
+            tot = E.sum()
+            return E / tot if tot > 0 else E
         for idx, y in self.lines:
             w = self._weights(y)
             eta = (y - self.y0) / self.W

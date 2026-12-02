@@ -93,7 +93,7 @@ def main():
         fig.add_trace(go.Heatmap(z=S, x=np.arange(S.shape[1]), y=np.arange(S.shape[0]), colorscale="Viridis",
                                  colorbar=dict(len=0.12, y=1 - (r_sp - 0.5) / rows, title="fraction"),
                                  hovertemplate="mode %{y}<br>n %{x}<br>%{z:.2f}<extra></extra>"), r_sp, 1)
-        fig.update_xaxes(title_text="n (across-flow cos(n pi y / W))", row=r_sp, col=1)
+        fig.update_xaxes(title_text="n (across-flow wavenumber: wavelength W/n periodic, 2W/n walls)", row=r_sp, col=1)
         fig.update_yaxes(title_text="mode", row=r_sp, col=1)
         lam = z["spanwise_wavelength"] / 1e3
         fig.add_trace(go.Scatter(x=lam, y=sigma.real, mode="markers+text", text=[str(i) for i in range(nm)], textposition="top center",
