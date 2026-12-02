@@ -35,6 +35,8 @@ SHOW = bool(os.environ.get("DISPLAY") or sys.platform == "darwin")   # open the 
 VIEW = os.environ.get("VIEW", "slider")       # (env VIEW=overlay) # "slider": one state at a time; "overlay": all states, coloured along the branch
 MODE = os.environ.get("MODE", "absolute")     # (env MODE=difference) # overlay only: "absolute", or "difference" (change from the first state)
 COLORSCALE = "Viridis"
+FLUX = bool(os.environ.get("FLUX"))           # (env FLUX=1) # slider only: one more row under the melt rate: its integral along x, the steady water flux Q(x) = int melt dx (m^2/yr of water per metre of width)
+RHO_I_W = 0.917                               # ice density / water density: m/yr of ice -> m/yr of water
 VEL_PLOT = os.environ.get("VEL_PLOT", "contour")  # (env VEL_PLOT=lines: no x-z sections, a small page) # slider only: "contour" (filled x-z sections of T, u, w in the ice, surface drawn on
                       # them) or "lines" (surface elevation panel; u, w at the surface and bed)
 VEL_NZ = 60           # vertical points of the contour grids (more: finer, but a bigger html)
@@ -284,12 +286,23 @@ def main():
     def outline(s):
         return [surface(s), base(s), bedline(s)]
 
+    def water_flux(s):
+        x, m = np.asarray(s["xmr"], float), np.asarray(s["mr"], float)
+        o_ = np.argsort(x)
+        x, m = x[o_], np.nan_to_num(m[o_], nan=0.0)                  # no melt value off the patch: zero there
+        q = np.concatenate([[0.0], np.cumsum(0.5 * (m[1:] + m[:-1]) * np.diff(x))]) * RHO_I_W
+        out = np.empty_like(q)
+        out[o_] = q
+        return out
+
     def traces(s):
         tr = traces0(s)
         if hrow:                                   # last row: the water sheet (`ess spectrum`)
             tr.append(line(s["xb"], s["hw"], "#2980b9", "h", "m") if "hw" in s else E)
         if mrow:                                   # the basal melt rate (positive melting)
             tr.append(line(s["xmr"], s["mr"], "#8e44ad", "melt", "m/yr") if "mr" in s else E)
+        if frow:                                   # the integrated melt: the water flux (positive downstream), refreezing takes it back
+            tr.append(line(s["xmr"], water_flux(s), "#16a085", "Q", "m^2/yr") if "mr" in s else E)
         return tr
 
     def traces0(s):
@@ -343,6 +356,7 @@ def main():
         sec_rows = {}
     hrow = any("hw" in s for s in S)
     mrow = any("mr" in s for s in S)
+    frow = FLUX and mrow
     if hrow or mrow:
         where = where[:len(traces0(S[0]))]
     if hrow:
@@ -351,6 +365,9 @@ def main():
     if mrow:
         src = next(s["mr_src"] for s in S if "mr" in s)
         titles += [f"basal melt rate (m/yr of ice; negative: refreezing), from {src}"]
+        where += [len(titles) - o]
+    if frow:
+        titles += ["water flux Q(x) = integral of the basal melt rate along x (m^2/yr of water per metre width; x 3.17e-8 for m^2/s)"]
         where += [len(titles) - o]
     rows = len(titles)
     for k_, r_ in sec_rows.items():                # colour bars beside their rows
