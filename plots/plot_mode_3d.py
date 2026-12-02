@@ -202,26 +202,52 @@ def main():
         for k_ in range(int(fam.max()) + 1):
             m_ = [int(i) for i in np.where(fam == k_)[0]]
             print(f"  {flab[k_]}: modes {m_}; n = {[int(z['spanwise_n'][i]) for i in m_]}; sigma = {[float(f'{sigma[i].real:.3g}') for i in m_]}")
-        lam_u = np.unique(np.round(lam, 6))                                       # the map: one column per wavelength (n), one row per node count, the leading (largest sigma) mode of the cell
-        nb_u = np.arange(int(nb.min()), int(nb.max()) + 1)
-        Zg = np.full((len(nb_u), len(lam_u)), np.nan)
-        Tg = np.full(Zg.shape, "", dtype=object)
-        Hg = np.full(Zg.shape, "", dtype=object)
+        xl = np.log10(lam)                                                         # the map: each mode a point (log wavelength, nodes); the leading (largest sigma) mode of a cell if several coincide
+        cells = {}
         for i in range(nm):
-            r_, c_ = int(nb[i] - nb_u[0]), int(np.searchsorted(lam_u, np.round(lam[i], 6)))
-            if not np.isfinite(Zg[r_, c_]) or sigma[i].real > Zg[r_, c_]:
-                Zg[r_, c_] = sigma[i].real
-                Tg[r_, c_] = f"{i}" + ("" if conv[i] else "?")
-                Hg[r_, c_] = (f"mode {i}{'' if conv[i] else ' (not converged)'}<br>wavelength {lam[i]:.3g} km (n = {int(z['spanwise_n'][i])})"
-                              f"<br>{int(nb[i])} nodes<br>sigma {sigma[i].real:+.3e} /yr")
-        zmax_, zmin_ = float(np.nanmax(Zg)), float(np.nanmin(Zg))
+            k_ = (round(float(xl[i]), 6), int(nb[i]))
+            if k_ not in cells or sigma[i].real > sigma[cells[k_]].real:
+                cells[k_] = i
+        lead = np.array(sorted(cells.values()))
+        px, py, pz = xl[lead], nb[lead].astype(float), sigma.real[lead]
+        zmax_, zmin_ = float(pz.max()), float(pz.min())
         zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_                     # symmetric about 0 when there are growing modes: the greys saturate at -max
-        fig.add_trace(go.Heatmap(x=list(range(len(lam_u))), y=nb_u, z=Zg, text=Tg, hovertext=Hg, hoverinfo="text", texttemplate="%{text}",
-                                 colorscale=growth_colorscale(zmin_, zmax_), zmin=zmin_, zmax=zmax_, xgap=2, ygap=2, hoverongaps=False,
-                                 colorbar=dict(len=0.12, y=1 - (r_sp + 0.5) / rows, title="sigma (1/yr)")), r_sp + 1, 1)
-        fig.update_xaxes(tickmode="array", tickvals=list(range(len(lam_u))), ticktext=[f"{v:.3g}" for v in lam_u], row=r_sp + 1, col=1)
-        fig.update_yaxes(tickmode="array", tickvals=list(nb_u), row=r_sp + 1, col=1)
-        fig.update_xaxes(title_text="spanwise wavelength (km), one column per n; cell label = the leading mode (? = not converged)", row=r_sp + 1, col=1)
+        csc = growth_colorscale(zmin_, zmax_)
+        gx = np.linspace(px.min(), px.max(), 300)
+        y0, y1 = (py.min(), py.max()) if np.ptp(py) > 0 else (py.min() - 0.5, py.max() + 0.5)
+        gy = np.linspace(y0, y1, 120)
+        Zi = None
+        try:                                                                       # linear interpolation between the points (Delaunay), on axes scaled to 0..1
+            from scipy.interpolate import griddata
+            sx_, sy_ = (np.ptp(px) or 1.0), (np.ptp(py) or 1.0)
+            GX, GY = np.meshgrid(gx, gy)
+            if np.ptp(px) > 0 and np.ptp(py) > 0:
+                Zi = griddata(((px - px.min()) / sx_, (py - py.min()) / sy_), pz, ((GX - px.min()) / sx_, (GY - py.min()) / sy_), method="linear")
+        except Exception as e_:                                                    # noqa: BLE001  (no scipy, or the points are collinear)
+            print(f"colour surface: {e_!r}")
+        if Zi is None or not np.isfinite(Zi).any():
+            if np.ptp(py) == 0 and len(px) > 1:                                    # one node row: interpolate along it, over a band around the row
+                o_ = np.argsort(px)
+                Zi = np.tile(np.interp(gx, px[o_], pz[o_]), (len(gy), 1))
+            elif np.ptp(px) == 0 and len(py) > 1:                                  # one wavelength: along the nodes
+                o_ = np.argsort(py)
+                Zi = np.tile(np.interp(gy, py[o_], pz[o_])[:, None], (1, len(gx)))
+            else:
+                Zi = None
+                print("colour surface: not interpolated (needs scipy and points that are not on a line)")
+        if Zi is not None:
+            fig.add_trace(go.Heatmap(x=gx, y=gy, z=Zi, colorscale=csc, zmin=zmin_, zmax=zmax_, hoverinfo="skip", zsmooth="best",
+                                     colorbar=dict(len=0.12, y=1 - (r_sp + 0.5) / rows, title="sigma (1/yr)")), r_sp + 1, 1)
+        fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[str(i) for i in lead], textposition="top center",
+                                 marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
+                                             symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
+                                 customdata=np.column_stack([lam[lead], pz]),
+                                 hovertemplate="mode %{text}<br>wavelength %{customdata[0]:.3g} km<br>%{y:.0f} nodes<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"),
+                      r_sp + 1, 1)
+        nice = [v for v in (1000, 500, 300, 200, 150, 100, 75, 50, 40, 30, 20, 15, 10, 7, 5, 3, 2, 1) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
+        fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nice], ticktext=[str(v) for v in nice], row=r_sp + 1, col=1)
+        fig.update_yaxes(tickmode="array", tickvals=[int(v) for v in np.unique(nb)], row=r_sp + 1, col=1)
+        fig.update_xaxes(title_text="spanwise wavelength (km, log scale); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
         fig.update_yaxes(title_text="nodes of the flowline profile", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
