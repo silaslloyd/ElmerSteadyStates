@@ -156,7 +156,7 @@ def main():
               "along the flow at that y: bed temperature and surface perturbation (each scaled to max 1 over the strip)"]
     if has_span:
         titles += ["across-flow spectrum of each mode (energy fraction in n)",
-                   "growth rate sigma: spanwise wavenumber n against the number of nodes along the flow (parula: growing, grey: decaying)"]
+                   "growth rate sigma: number of nodes along the flow against the spanwise wavenumber n (parula: growing, grey: decaying)"]
     fig = make_subplots(rows=rows, cols=1, subplot_titles=titles, vertical_spacing=0.045)
     r_sp = 5
     if has_span:                                                                  # static traces first: 0 spectrum, 1 growth rate
@@ -211,7 +211,7 @@ def main():
             if k_ not in cells or sigma[i].real > sigma[cells[k_]].real:
                 cells[k_] = i
         lead = np.array(sorted(cells.values()))
-        px, py, pz = xl[lead], np.log10(np.maximum(nb[lead].astype(float), 0.5)), sigma.real[lead]
+        px, py, pz = np.log10(np.maximum(nb[lead].astype(float), 0.5)), xl[lead], sigma.real[lead]     # x: nodes along the flow, y: the spanwise wavenumber n (both log10)
         zmax_, zmin_ = float(pz.max()), float(pz.min())
         zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_                     # symmetric about 0 when there are growing modes: the greys saturate at -max
         csc = growth_colorscale(zmin_, zmax_)
@@ -250,8 +250,8 @@ def main():
         fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nx_], ticktext=[str(v) for v in nx_], row=r_sp + 1, col=1)
         ny_ = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if py.min() - 0.02 <= np.log10(v) <= py.max() + 0.02]
         fig.update_yaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in ny_], ticktext=[str(v) for v in ny_], row=r_sp + 1, col=1)
-        fig.update_xaxes(title_text="spanwise wavenumber n (log scale; n wavelengths across the strip, hover for km); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
-        fig.update_yaxes(title_text="nodes along the flow (log scale; sign changes + 1: the decaying tail counts)", row=r_sp + 1, col=1)
+        fig.update_xaxes(title_text="nodes along the flow (log scale; sign changes + 1: the decaying tail counts); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
+        fig.update_yaxes(title_text="spanwise wavenumber n (log scale; n wavelengths across the strip, hover for km)", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
     NT = 6                                                                        # traces per (mode, part)
