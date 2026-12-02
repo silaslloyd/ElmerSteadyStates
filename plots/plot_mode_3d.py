@@ -50,19 +50,19 @@ def grid(x, y, v):
     return ux, uy, G
 
 
-FAM_TOL = float(os.environ.get("FAM_TOL", "0.85"))     # env FAM_TOL: two modes are one flowline family when their along-flow profiles correlate at least this much
+FAM_TOL = float(os.environ.get("FAM_TOL", "0.95"))     # env FAM_TOL: two modes are one flowline family when their along-flow profiles correlate at least this much
 FAM_COLOURS = ["#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22", "#7f7f7f"]
 
 
 def cluster_profiles(P, order, tol):
-    """Greedy grouping of the rows of P (one along-flow profile per mode) by correlation: the modes are taken in `order` (most
-    unstable / largest |mu| first); a mode joins the family whose first (leading) member its profile correlates with best, when that
-    correlation is >= tol, else it starts a new family. Returns the family index of every mode (0 = the leading mode's family)."""
-    Q = np.nan_to_num(np.asarray(P, float))
-    Q = Q - Q.mean(axis=1, keepdims=True)
+    """Greedy grouping of the rows of P (one complex along-flow profile per mode) by their overlap |<p_i, p_j>| / (|p_i||p_j|): invariant
+    to a complex scalar (the cos/sin phase, the normalisation), sensitive to where a profile changes sign. The modes are taken in `order`
+    (largest |mu| first); a mode joins the family whose leading member it overlaps best, when that is >= tol, else it starts a new family.
+    Returns the family index of every mode (0 = the leading mode's family) and the overlap matrix."""
+    Q = np.nan_to_num(np.asarray(P, complex))
     nrm = np.linalg.norm(Q, axis=1)
     Q = Q / np.where(nrm > 0, nrm, 1.0)[:, None]
-    C = Q @ Q.T
+    C = np.abs(Q @ Q.conj().T)
     fam, reps = np.full(len(Q), -1), []
     for i in order:
         best = max(range(len(reps)), key=lambda f: C[i, reps[f]], default=None)
@@ -71,7 +71,7 @@ def cluster_profiles(P, order, tol):
         else:
             reps.append(i)
             fam[i] = len(reps) - 1
-    return fam
+    return fam, C
 
 
 def main():
@@ -120,13 +120,25 @@ def main():
         fig.update_xaxes(title_text="n (across-flow wavenumber: wavelength W/n periodic, 2W/n walls)", row=r_sp, col=1)
         fig.update_yaxes(title_text="mode", row=r_sp, col=1)
         lam = z["spanwise_wavelength"] / 1e3
-        prof = []                                                                 # every mode's along-flow profile: rms over y of its bed temperature perturbation (any n, either phase)
-        for i in range(nm):
+        prof = []                                                                 # every mode's complex along-flow profile at its own wavelength: the bed T and surface perturbation
+        for i in range(nm):                                                       # projected on exp(-i 2 pi y / lambda) over y (cos and sin together: the phase drops out)
             sr, si = lay.split(V[:, i].real), lay.split(V[:, i].imag)
-            _, _, Gr = grid(xb, yb, sr[tname][ibT])
-            _, _, Gi = grid(xb, yb, si[tname][ibT])
-            prof.append(np.sqrt(np.nanmean(Gr ** 2 + Gi ** 2, axis=0)))
-        fam = cluster_profiles(np.array(prof), np.argsort(-np.abs(mu)), FAM_TOL)
+            lam_i = float(z["spanwise_wavelength"][i])
+            parts = []
+            for xx, yy, nme, ind in ((xb, yb, tname, ibT), (xs, ys, zname, None)):
+                fr = sr[nme] if ind is None else sr[nme][ind]
+                fi = si[nme] if ind is None else si[nme][ind]
+                _, uy_, Gr = grid(xx, yy, fr)
+                _, _, Gi = grid(xx, yy, fi)
+                ker = np.exp(-2j * np.pi * uy_ / lam_i) if np.isfinite(lam_i) and lam_i > 0 else np.ones(len(uy_))
+                a_ = np.nansum(np.nan_to_num(Gr + 1j * Gi) * ker[:, None], axis=0)
+                parts.append(a_ / (np.linalg.norm(a_) or 1.0))
+            prof.append(np.concatenate(parts))
+        fam, Cov = cluster_profiles(np.array(prof), np.argsort(-np.abs(mu)), FAM_TOL)
+        nshow = min(nm, 14)
+        print(f"flowline overlap |<p_i,p_j>| of modes 0..{nshow - 1} (1 = the same flowline structure; groups form at >= {FAM_TOL:g}, env FAM_TOL):")
+        for i in range(nshow):
+            print(f"  {i:2d} " + " ".join(f"{Cov[i, j]:.2f}" for j in range(nshow)))
         print(f"flowline families (profiles correlate >= {FAM_TOL:g}; env FAM_TOL to change):")
         for k_ in range(int(fam.max()) + 1):
             m_ = [int(i) for i in np.where(fam == k_)[0]]
