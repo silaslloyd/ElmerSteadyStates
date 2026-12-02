@@ -1492,15 +1492,20 @@ def cmd_stability(args):
     if args.spanwise:
         from .spanwise import Spanwise
         span = Spanwise(saved.layout, saved.diag, periodic=bool(cfg["case"].get("periodic_sides", False)))
-        sdir += "_spanwise"
+        sdir += "_spanwise" + (f"_n{args.span_n}" if getattr(args, "span_n", 0) else "")
         os.makedirs(sdir, exist_ok=True)
         log.info(f"stability: spanwise modes on a strip of width {span.W / 1e3:g} km "
                  f"({'periodic sides' if span.periodic else 'free-slip walls'}), {span.ny} nodes across "
                  f"(n = 1..{span.nmax}, wavelengths {span.wavenumber(1)[1] / 1e3:g}..{span.wavenumber(span.nmax)[1] / 1e3:.3g} km"
                  f"{'; each n a cos/sin pair' if span.periodic else ''}); "
                  f"the across-flow mean (n = 0, the 2D modes) is projected out")
+    proj = span.project if span else None
+    if span and getattr(args, "span_n", 0):         # the Arnoldi in one across-flow sector: the cos/sin pair of that n only (its leading flowline modes)
+        proj = span.sector(args.span_n)
+        log.info(f"stability: restricted to the sector n = {args.span_n} (wavelength {span.wavenumber(args.span_n)[1] / 1e3:g} km): "
+                 "the start vector and every product are projected onto it")
     st = stability(prob, y, saved.p, spec, opt, checkpoint=os.path.join(sdir, "arnoldi.npz"),
-                   project=span.project if span else None)
+                   project=proj)
     vec = st.vectors * prob.s[:, None]
     extra = {}
     if span:
@@ -1910,6 +1915,9 @@ def main(argv=None):
     s.add_argument("--spanwise", action="store_true",
                    help="3D strip (y_elements > 1): project out the across-flow mean and classify the modes "
                         "by spanwise wavenumber")
+    s.add_argument("--span-n", type=int, default=0,
+                   help="with --spanwise: Arnoldi restricted to the sector of one across-flow wavenumber n (wavelength W/n periodic): "
+                        "its own folder <label>_spanwise_n<N>; a few steps give that wavelength's leading flowline modes")
     s.add_argument("--map", default="stability_map", choices=["stability_map", "map"],
                    help="map to linearise: [stability_map] (physical, default) or [map] (the one Newton "
                         "and continuation use: |mu| near 1 there means an ill-conditioned Newton system)")

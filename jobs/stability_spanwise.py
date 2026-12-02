@@ -75,6 +75,7 @@ def main():
     ap.add_argument("--gl-fine", type=float, default=250.0, help="element size (m) over the grounding-line band (default 250; with 1 km rows across: 1000, so the triangles are not flat)")
     ap.add_argument("--map-steps", type=int, default=10)
     ap.add_argument("--m", type=int, default=30)
+    ap.add_argument("--span-n", type=int, default=0, help="Arnoldi restricted to the sector of this across-flow wavenumber (ess stability --span-n)")
     ap.add_argument("--solver", choices=("iterative", "direct"), default="iterative")
     ap.add_argument("--gl-rounds", type=int, default=6)
     ap.add_argument("--shelf-km", type=float, default=15.0,
@@ -176,7 +177,7 @@ def main():
     named = os.path.join(work, "stability_spanwise", tag, f"{tag}_d{int(round(d * 10)):05d}.npz")
     if not os.path.exists(named):
         shutil.copyfile(got[1], named)
-    run([py, "-u", "-m", "ess", "stability", cfgf, "--state", named, "--m", str(a.m), "--spanwise"], renv)
+    run([py, "-u", "-m", "ess", "stability", cfgf, "--state", named, "--m", str(a.m), "--spanwise"] + (["--span-n", str(a.span_n)] if a.span_n else []), renv)
     log("done")
 
 

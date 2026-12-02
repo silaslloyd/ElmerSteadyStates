@@ -81,6 +81,33 @@ class Spanwise:
             v[idx] -= np.sum(w * v[idx]) / np.sum(w)
         return v
 
+    def sector(self, n):
+        """Projection onto the sector of one across-flow wavenumber n (walls cos(n pi y / W); periodic cos and sin(2 pi n y / W)), for an Arnoldi that stays
+        in that sector: the other n (also those the noise of the map feeds, which the unstable ones would amplify) are removed from every vector."""
+        n = int(n)
+        if not 1 <= n <= self.nmax:
+            raise ValueError(f"n = {n}: this strip resolves n = 1..{self.nmax}")
+        idx2 = self._same_lines()
+        if idx2 is None:
+            raise ValueError("a sector needs all node lines across the flow to share their y nodes (a structured strip)")
+        y = self._y2
+        w = self._weights(y)
+        eta = (y - self.y0) / self.W
+        f = 2.0 if self.periodic else 1.0
+        bases = [np.cos(f * n * np.pi * eta)] + ([np.sin(f * n * np.pi * eta)] if self.periodic else [])
+        bases = [(c, np.sum(w * c * c)) for c in bases]
+
+        def P(v):
+            v = np.asarray(v)
+            V2 = v[idx2]
+            out2 = np.zeros_like(V2)
+            for c, cc in bases:
+                out2 += np.outer(V2 @ (w * c) / cc, c)
+            out = np.zeros_like(v)
+            out[idx2] = out2
+            return out
+        return P
+
     def _weights(self, y):
         """Trapezoid weights on the line's y nodes (DCT-I weights on a uniform grid)."""
         if len(y) == 1:
