@@ -5,7 +5,8 @@ converged), as a page of its own and built from the small eigenvalue table only 
 
     python3 plots/plot_mode_map.py /tmp/modes3d/Z0400n100s5h1g1_d01489.csv [OUT.html]
     (`BRANCH=1 D3=1 MAP=1 MODES=32 bash plots/stability_modes.sh` builds the table from the current checkpoint on tethys, fetches only it, and plots this)
-Env: INTERP=cubic|linear (colour surface between the modes, default cubic), ALLMODES=1 (default: all modes drawn, unconverged ones as diamonds), SHOW=0.
+Env: INTERP=linear|cubic (colour surface between the modes; default linear: it never goes above or below the neighbouring modes; cubic overshoots into blobs where the points are sparse),
+     MASK=0.2 (no colour farther than this from every mode, axes scaled to 0..1; MASK=0 colours the whole convex hull), ALLMODES=1 (default: all modes drawn, unconverged ones as diamonds), SHOW=0.
 """
 import os
 import sys
@@ -17,7 +18,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 from plot_mode_3d import growth_colorscale  # noqa: E402
 
-INTERP = os.environ.get("INTERP", "cubic")
+INTERP = os.environ.get("INTERP", "linear")
+MASK = float(os.environ.get("MASK", "0.2"))
 
 
 def main():
@@ -58,6 +60,10 @@ def main():
             Zi = griddata(src, pz, dst, method="linear")
         if INTERP == "cubic":
             Zi = np.clip(Zi, pz.min(), pz.max())
+        if MASK > 0:                                                               # no colour where no mode is near: farther than MASK (axes scaled to 0..1) from every point
+            from scipy.spatial import cKDTree
+            d_, _ = cKDTree(np.column_stack(src)).query(np.column_stack([dst[0].ravel(), dst[1].ravel()]))
+            Zi = np.where(d_.reshape(Zi.shape) <= MASK, Zi, np.nan)
     elif len(px) > 1:                                                              # all modes in one family (or one wavenumber): interpolate along the line
         if np.ptp(py) == 0:
             o = np.argsort(px)
