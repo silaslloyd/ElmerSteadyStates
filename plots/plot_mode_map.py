@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """
-Colour map of the GROWTH RATE only of a 3D-strip Arnoldi (`ess stability --spanwise`): x = spanwise wavenumber (labelled with the wavelength), y = flowline family (the
-number of nodes along the flow), colour = sigma (/yr) of the fastest converged mode of that cell; red grows, blue decays, white = 0. Cell text = sigma in 1e-4 /yr.
+The growth-rate colour map of plots/plot_mode_3d.py (nodes along the flow against the spanwise wavenumber k, parula = growing, grey = decaying, a point per mode, diamond = not
+converged), as a page of its own and built from the small eigenvalue table only (mode, n, wavelength_km, sigma, converged, nodes: no eigenvectors).
 
-    python3 plots/plot_mode_map.py /tmp/modes3d/Z0400n100s5h1g1_d01489.csv [OUT.html]      (the small table of plots/plot_mode_branch.py: mode,n,wavelength_km,sigma,converged,nodes)
-    (`BRANCH=1 D3=1 MAP=1 bash plots/stability_modes.sh` makes the table from the current checkpoint on tethys and plots this)
-Env: ALLMODES=1 also the modes that are not converged (default: converged only); SHOW=0 does not open the browser.
+    python3 plots/plot_mode_map.py /tmp/modes3d/Z0400n100s5h1g1_d01489.csv [OUT.html]
+    (`BRANCH=1 D3=1 MAP=1 MODES=32 bash plots/stability_modes.sh` builds the table from the current checkpoint on tethys, fetches only it, and plots this)
+Env: INTERP=cubic|linear (colour surface between the modes, default cubic), ALLMODES=1 (default: all modes drawn, unconverged ones as diamonds), SHOW=0.
 """
 import os
 import sys
 
 import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+from plot_mode_3d import growth_colorscale  # noqa: E402
+
+INTERP = os.environ.get("INTERP", "cubic")
 
 
 def main():
@@ -19,27 +26,61 @@ def main():
     f = sys.argv[1]
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(f)[0] + "_map.html"
     T = np.genfromtxt(f, delimiter=",", names=True)
-    sig, lam, nodes, conv = T["sigma"], T["wavelength_km"], T["nodes"].astype(int), T["converged"].astype(bool)
-    use = np.isfinite(sig) & (conv | (os.environ.get("ALLMODES") == "1"))
-    ks = sorted({round(2 * np.pi / l, 6) if np.isfinite(l) and l > 0 else 0.0 for l in lam[use]})
-    fam = sorted(set(nodes[use]))
-    Z = np.full((len(fam), len(ks)), np.nan)
-    for s, l, n in zip(sig[use], lam[use], nodes[use]):
-        k = round(2 * np.pi / l, 6) if np.isfinite(l) and l > 0 else 0.0
-        i, j = fam.index(n), ks.index(k)
-        Z[i, j] = s if np.isnan(Z[i, j]) else max(Z[i, j], s)
-    xl = [f"k = {k:.3f}<br>{'inf' if k == 0 else f'{2 * np.pi / k:.3g}'} km" for k in ks]
-    zm = float(np.nanmax(np.abs(Z)))
+    ids, nsp, lam, sigma, conv, nodes = (T["mode"].astype(int), T["n"], T["wavelength_km"], T["sigma"], T["converged"].astype(bool), T["nodes"])
+    ok = np.isfinite(lam) & (lam > 0) & np.isfinite(sigma)
+    ids, nsp, lam, sigma, conv, nodes = ids[ok], nsp[ok], lam[ok], sigma[ok], conv[ok], nodes[ok]
+    kw = 2 * np.pi / lam
+    cells = {}                                                                     # the leading (largest sigma) mode of a cell (n, nodes), as the 3D viewer
+    for i in range(len(ids)):
+        c = (round(float(np.log10(max(nsp[i], 0.5))), 6), int(nodes[i]))
+        if c not in cells or sigma[i] > sigma[cells[c]]:
+            cells[c] = i
+    lead = np.array(sorted(cells.values()))
+    px, py, pz = np.log10(np.maximum(nodes[lead].astype(float), 0.5)), np.log10(kw[lead]), sigma[lead]
+    zmax_, zmin_ = float(pz.max()), float(pz.min())
+    zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_
+    csc = growth_colorscale(zmin_, zmax_)
     import plotly.graph_objects as go
-    fig = go.Figure(go.Heatmap(z=Z, x=xl, y=[f"{n} nodes" for n in fam], zmin=-zm, zmax=zm, colorscale="RdBu_r", zmid=0, xgap=2, ygap=2,
-                               text=[[("" if np.isnan(v) else f"{v * 1e4:+.2f}") for v in r] for r in Z], texttemplate="%{text}",
-                               hovertemplate="%{y}, %{x}<br>sigma = %{z:+.4e} /yr<extra></extra>",
-                               colorbar=dict(title="sigma (/yr)", exponentformat="e")))
-    fig.update_layout(title=f"growth rate sigma (/yr): flowline family against spanwise wavenumber, {int(use.sum())} modes (cell text: sigma in 1e-4 /yr)",
-                      xaxis_title="spanwise wavenumber k = 2 pi / wavelength (rad/km), wavelength", yaxis_title="flowline family", template="plotly_white",
-                      height=max(450, 90 * len(fam) + 220))
+    fig = go.Figure()
+    gx = np.linspace(px.min(), px.max(), 300)
+    y0, y1 = (py.min(), py.max()) if np.ptp(py) > 0 else (py.min() - 0.5, py.max() + 0.5)
+    gy = np.linspace(y0, y1, 120)
+    Zi = None
+    if np.ptp(px) > 0 and np.ptp(py) > 0:
+        from scipy.interpolate import griddata
+        sx, sy = np.ptp(px), np.ptp(py)
+        GX, GY = np.meshgrid(gx, gy)
+        src, dst = ((px - px.min()) / sx, (py - py.min()) / sy), ((GX - px.min()) / sx, (GY - py.min()) / sy)
+        try:
+            Zi = griddata(src, pz, dst, method=INTERP)
+        except Exception as e:                                                     # noqa: BLE001
+            print(f"{INTERP} failed ({e!r}); linear")
+            Zi = griddata(src, pz, dst, method="linear")
+        if INTERP == "cubic":
+            Zi = np.clip(Zi, pz.min(), pz.max())
+    elif len(px) > 1:                                                              # all modes in one family (or one wavenumber): interpolate along the line
+        if np.ptp(py) == 0:
+            o = np.argsort(px)
+            Zi = np.tile(np.interp(gx, px[o], pz[o]), (len(gy), 1))
+        else:
+            o = np.argsort(py)
+            Zi = np.tile(np.interp(gy, py[o], pz[o])[:, None], (1, len(gx)))
+    if Zi is not None:
+        fig.add_trace(go.Heatmap(x=gx, y=gy, z=Zi, colorscale=csc, zmin=zmin_, zmax=zmax_, hoverinfo="skip", zsmooth="best", colorbar=dict(title="sigma (1/yr)")))
+    fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[str(i) for i in ids[lead]], textposition="top center", showlegend=False,
+                             marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
+                                         symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
+                             customdata=np.column_stack([lam[lead], pz, nsp[lead], nodes[lead], kw[lead]]),
+                             hovertemplate="mode %{text}<br>k = %{customdata[4]:.3g} rad/km (n = %{customdata[2]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[3]:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"))
+    nx = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
+    ky = [m * 10.0 ** e for e in range(-4, 3) for m in (1, 2, 5) if py.min() - 0.05 <= np.log10(m * 10.0 ** e) <= py.max() + 0.05]
+    fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nx], ticktext=[str(v) for v in nx],
+                     title_text="nodes along the flow of the surface profile (log scale; sign changes + 1: the decaying tail counts); points = modes (label = mode number, diamond = not converged)")
+    fig.update_yaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in ky], ticktext=[f"{v:g}" for v in ky],
+                     title_text="spanwise wavenumber k = 2 pi / wavelength (rad/km, log scale; hover for n and km)")
+    fig.update_layout(title=f"growth rate sigma: nodes along the flow against the spanwise wavenumber ({len(ids)} modes; parula: growing, grey: decaying)", template="plotly_white", height=700)
     fig.write_html(out, include_plotlyjs="cdn")
-    print(f"wrote {out}: {len(fam)} families x {len(ks)} wavenumbers; max sigma {np.nanmax(Z):+.4e} /yr")
+    print(f"wrote {out}; sigma from {pz.min():+.3e} to {pz.max():+.3e} /yr")
     if os.environ.get("SHOW", "1") == "1":
         import webbrowser
         webbrowser.open("file://" + os.path.abspath(out))

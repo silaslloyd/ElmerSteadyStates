@@ -10,7 +10,7 @@
 #   ALL=1 bash plots/stability_modes.sh          # every Ritz pair of the Arnoldi checkpoint (20, not only the 10 stability.npz keeps); MODES=n for fewer
 #   D3=1 bash plots/stability_modes.sh    # the 3D strip's (jobs/flowline_stability_spanwise.cmd) Ritz modes, also while it runs: the temperature at the bed and the
 #       surface perturbation over x and y, the across-flow spectrum, growth rate against wavelength (plots/plot_mode_3d.py, plotted HERE). MODES=n pairs (default 6);
-#       BRANCH=1 MAP=1: instead a colour map of the growth rate only (family x wavenumber, plots/plot_mode_map.py); MODES=n pairs (default 30)
+#       BRANCH=1 MAP=1: instead a colour map of the growth rate only (nodes along the flow against k, the lower panel of the 3D viewer, from the eigenvalue table only; plots/plot_mode_map.py); MODES=n pairs (default 30)
 #       BRANCH=1: instead the lowest flowline mode only, growth rate against the spanwise wavenumber with a cubic fit (plots/plot_mode_branch.py; NODES=k another family, DEG=n)
 #       S3 (default Z0400n100s5h1g1_d01489) the run's label, STATE3 the state it linearised at.
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
