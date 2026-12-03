@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -25,6 +25,8 @@ SPAN = 8.0     # K: how far the edges are continued beyond their coldest / warme
 FITINFO = {}
 MIN_DEG = 3          # the lowest degree the automatic choice tries (cubic); fewer rows than that allow: fewer
 POLY_DEG = None      # --deg N: force this polynomial degree for the edge fits (default: chosen by AIC)
+LOCAL_K = 5          # --local K: the continuation beyond an edge's coldest / warmest row is a LOCAL fit to its last K rows (0: the global polynomial continues)
+LOCAL_DEG = 2        # --local-deg N: the degree of that local fit (2: the end slope and a curvature; 1: a straight line)
 
 
 def _poly_curve(edge, refined, xgl, span, n):
@@ -64,16 +66,31 @@ def _poly_curve(edge, refined, xgl, span, n):
     solid = (np.linspace(T[0], T[-1], n), fx(np.linspace(T[0], T[-1], n)))
     out = []
     for way, t_end, sgn in (("colder", T[0], -1.0), ("warmer", T[-1], 1.0)):
+        fxw, dqw = fx, dq                                                # what continues the edge: the global polynomial ...
+        if LOCAL_K >= 2 and len(T) >= 3:                                 # ... or a local fit to the last rows at this end: it leaves the data with the data's own slope
+            sl = slice(0, LOCAL_K) if sgn < 0 else slice(len(T) - LOCAL_K, len(T))
+            Tl, Xl, sl_sig = T[sl], X[sl], sig[sl]
+            dl = min(LOCAL_DEG, len(Tl) - 1)
+            if T[-1] - T[0] > 0 and Tl[-1] - Tl[0] > 0.05:
+                ql = np.polyfit(Tl - t_end, Xl, dl, w=1.0 / sl_sig)
+                off = float(fx(t_end)) - float(np.polyval(ql, 0.0))       # joined to the global curve at the end of the data
+                fxw = lambda t, ql=ql, off=off, t_end=t_end: np.polyval(ql, np.asarray(t, float) - t_end) + off      # noqa: E731
+                dqw = np.polyder(ql)
+                dqw = np.poly1d(dqw)
+                dq_at = lambda t, dqw=dqw, t_end=t_end: dqw(np.asarray(t, float) - t_end)                          # noqa: E731
         h = np.linspace(0.0, span, 801)
         tt = t_end + sgn * h
-        xx = fx(tt)
-        bad = (xx < 0) | (xx > xgl) | (trend * np.polyval(dq, tt - tc) <= 0)
+        xx = fxw(tt)
+        if fxw is not fx:
+            bad = (xx < 0) | (xx > xgl) | (trend * dq_at(tt) <= 0)
+        else:
+            bad = (xx < 0) | (xx > xgl) | (trend * np.polyval(dq, tt - tc) <= 0)
         k = int(np.argmax(bad)) if bad.any() else len(h)
         if k >= 2:
             tt, xx = tt[:k], xx[:k]
             if k < len(h):                                              # the limit reached: end exactly on it
-                lim = 0.0 if xx[-1] + (fx(t_end + sgn * h[k]) - xx[-1]) < 0 else xgl
-                x2 = float(fx(t_end + sgn * h[k]))
+                lim = 0.0 if xx[-1] + (fxw(t_end + sgn * h[k]) - xx[-1]) < 0 else xgl
+                x2 = float(fxw(t_end + sgn * h[k]))
                 if x2 < 0 or x2 > xgl:
                     lim = 0.0 if x2 < 0 else xgl
                     fr = (lim - xx[-1]) / (x2 - xx[-1])
@@ -368,7 +385,11 @@ def main():
         a.remove("--sia")
     if "--sia-tsurf" in a:
         i = a.index("--sia-tsurf"); sia_T = float(a[i + 1]); del a[i:i + 2]
-    global POLY_DEG
+    global POLY_DEG, LOCAL_K, LOCAL_DEG
+    if "--local" in a:
+        i = a.index("--local"); LOCAL_K = int(a[i + 1]); del a[i:i + 2]
+    if "--local-deg" in a:
+        i = a.index("--local-deg"); LOCAL_DEG = int(a[i + 1]); del a[i:i + 2]
     if "--deg" in a:
         i = a.index("--deg"); POLY_DEG = int(a[i + 1]); del a[i:i + 2]
     if "--out" in a:
