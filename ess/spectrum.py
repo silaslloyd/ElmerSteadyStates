@@ -816,8 +816,9 @@ def run_sweep_marine(cfg, prob, model, saved, y0, p, newton_opt, outdir, *, d_st
         plan = [d_ for d_ in sweep_lengths(d_last, d_end, frac, smin, smax)[1:]]
         log.info(f"sweep: resuming after d = {d_last / 1e3:g} km ({len(plan)} lengths left)")
     xg0 = gl_position(frozen, diag)
-    log.info(f"sweep: p = {p:g}, grounding line {xg0 / 1e3:.2f} km; patch lengths {plan[0] / 1e3:g} .. "
-             f"{plan[-1] / 1e3:g} km, {len(plan)} states (steps {frac:g} x d in {smin / 1e3:g} .. {smax / 1e3:g} km); "
+    log.info(f"sweep: p = {p:g}, grounding line {xg0 / 1e3:.2f} km; patch lengths "
+             + (f"{plan[0] / 1e3:g} .. {plan[-1] / 1e3:g} km, " if plan else "none left (all converged already), ")      # an empty plan (a resumed folder that is done) is no error
+             + f"{len(plan)} states (steps {frac:g} x d in {smin / 1e3:g} .. {smax / 1e3:g} km); "
              f"grounding line by contact between Newton solves (up to {gl_rounds} rounds)")
     d_prev = float(done[-1]["d_km"]) * 1e3 if done else None
     y_prev, diag_prev, gm_prev = y, diag, frozen[kgm]
