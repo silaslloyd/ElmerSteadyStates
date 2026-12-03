@@ -403,11 +403,11 @@ def props(path):
         L = xb[sel].max() - xb[sel].min()
         res["tb"] = float(trap(tb[sel], xb[sel]) / L)
         if "xs" in o and "xzb" in o:
-            # the pressure-melting point at the bed, Tm = 273.15 - 8.7e-4 K/m * ice thickness (beta rho g), and the bed temperature normalised between the surface
+            # the melting point of the model: Tm = 273.15 K everywhere (the model has no pressure dependence), and the bed temperature normalised between the surface
             # temperature and Tm: theta = (Tb - Tsurf) / (Tm - Tsurf), 1 on the temperate bed, below 1 on the cold part. Its mean over the grounded bed =
             # temperate fraction + (1 - temperate fraction) * normalised mean of the subtemperate bed. deficit: the mean undercooling Tm - Tb (K).
             H = np.interp(xb[sel], o["xs"], o["zs"]) - np.interp(xb[sel], o["xzb"], o["zb"])
-            tm = 273.15 - 8.7e-4 * np.maximum(H, 0.0)
+            tm = np.full_like(H, 273.15)
             ts_ = float(o["p"])
             den = np.maximum(tm - ts_, 1e-6)
             th = np.clip((tb[sel] - ts_) / den, 0.0, 1.0)

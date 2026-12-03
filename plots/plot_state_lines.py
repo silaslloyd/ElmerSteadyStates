@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Surface profile Zs(x) (with the ice base and the bed where the state has them) and basal temperature Tb(x) (with the pressure-melting point Tm = 273.15 - 8.7e-4 K/m x ice
-thickness) and Tb - Tm, of one or more steady states, one small html. Run it where the states are (cluster) and fetch only the html.
+Surface profile Zs(x) (with the ice base and the bed where the state has them) and basal temperature Tb(x) (with the melting point of the model, Tm = 273.15 K: no pressure
+dependence) and Tb - Tm, of one or more steady states, one small html. Run it where the states are (cluster) and fetch only the html.
 
     python3 plots/plot_state_lines.py work/gl_ssa_gl549/sweep_gl549s100p_g500/seg_sm0500/points/state_00449.npz [more.npz ...] [OUT.html]
 Several states are drawn on top of each other, one colour each (the legend names the state and its Tsurf). A dotted vertical line marks the grounding line.
@@ -29,7 +29,7 @@ def main():
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=[0.38, 0.31, 0.31],
-                        subplot_titles=("surface profile", "basal temperature and the pressure-melting point", "basal temperature relative to the pressure-melting point, Tb - Tm (0 = temperate)"))
+                        subplot_titles=("surface profile", "basal temperature and the melting point (273.15 K)", "basal temperature relative to the melting point, Tb - 273.15 K (0 = temperate)"))
     for i, f in enumerate(files):
         s = extract(f)
         col = PAL[i % len(PAL)]
@@ -45,11 +45,10 @@ def main():
                                      hovertemplate="x %{x:.2f} km<br>bed %{y:.1f} m<extra>" + lab + "</extra>"), row=1, col=1)
         fig.add_trace(go.Scatter(x=s["xb"] / 1e3, y=s["Tb"], mode="lines", line=dict(color=col, width=2), name=lab, legendgroup=lab, showlegend=False,
                                  hovertemplate="x %{x:.2f} km<br>Tb %{y:.3f} K<extra>" + lab + "</extra>"), row=2, col=1)
-        if "zs" in s and "zb" in s:                                           # the pressure-melting point at the bed nodes
-            H = np.interp(s["xb"], s["xs"], s["zs"]) - np.interp(s["xb"], s["xzb"], s["zb"])
-            fig.add_trace(go.Scatter(x=s["xb"] / 1e3, y=273.15 - 8.7e-4 * H, mode="lines", line=dict(color=col, width=1.2, dash="dash"), name=lab + " Tm", legendgroup=lab, showlegend=False,
+        if True:                                                               # the melting point of the model: 273.15 K, no pressure dependence
+            fig.add_trace(go.Scatter(x=s["xb"] / 1e3, y=np.full(len(s["xb"]), 273.15), mode="lines", line=dict(color=col, width=1.2, dash="dash"), name=lab + " Tm (273.15 K)", legendgroup=lab, showlegend=False,
                                      hovertemplate="x %{x:.2f} km<br>Tm %{y:.3f} K<extra>" + lab + "</extra>"), row=2, col=1)
-            fig.add_trace(go.Scatter(x=s["xb"] / 1e3, y=np.asarray(s["Tb"]) - (273.15 - 8.7e-4 * H), mode="lines", line=dict(color=col, width=2), name=lab, legendgroup=lab, showlegend=False,
+            fig.add_trace(go.Scatter(x=s["xb"] / 1e3, y=np.asarray(s["Tb"]) - 273.15, mode="lines", line=dict(color=col, width=2), name=lab, legendgroup=lab, showlegend=False,
                                      hovertemplate="x %{x:.2f} km<br>Tb - Tm %{y:.3f} K<extra>" + lab + "</extra>"), row=3, col=1)
         if s.get("x_gl") is not None and np.isfinite(s["x_gl"]):
             for r in (1, 2, 3):
@@ -64,7 +63,7 @@ def main():
     fig.update_yaxes(title_text="elevation (m)", row=1, col=1)
     fig.update_yaxes(title_text="basal temperature (K)", row=2, col=1)
     fig.update_yaxes(title_text="Tb - Tm (K)", row=3, col=1)
-    fig.update_layout(template="plotly_white", height=950, legend=dict(orientation="h", y=-0.12), title="surface profile and basal temperature (dashed: ice base and bed in the upper panel, pressure-melting point in the lower; dotted vertical: grounding line)")
+    fig.update_layout(template="plotly_white", height=950, legend=dict(orientation="h", y=-0.12), title="surface profile and basal temperature (dashed: ice base and bed in the upper panel, melting point 273.15 K in the lower; dotted vertical: grounding line)")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
 

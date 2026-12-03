@@ -3,7 +3,7 @@
 pressure melting point (subtemperate sliding grows within a few K of it) and where the cold/temperate mask is
 temperate. Strips by x, sectors by the distance from the divide (r, or the outer radius - r for an inverted sector).
 
-    python3 plots/bed_temp_profile.py STATE.npz [STATE.npz ...] [--bin 50] [--beta 8.7e-4]
+    python3 plots/bed_temp_profile.py STATE.npz [STATE.npz ...] [--bin 50] [--beta 0]
 
 Per bin (km from the divide): bed nodes, mean and max basal T (K), mean and max Tb - Tpmp (Tpmp = 273.15 - beta H,
 beta K per m of ice), the fraction within 1 K and 3 K of Tpmp, the fraction ColdTempMask temperate (> 0) and grounded.
@@ -91,7 +91,7 @@ def profile(path, binkm, beta):
 
 def main():
     args = sys.argv[1:]
-    binkm, beta = 50.0, 8.7e-4
+    binkm, beta = 50.0, 0.0                # the model's melting point is 273.15 K (beta = 0); --beta B for a pressure-dependent one
     for o in ("--bin", "--beta"):
         if o in args:
             k = args.index(o)
