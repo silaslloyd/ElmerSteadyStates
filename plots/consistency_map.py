@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb [--cache FILE]] [--grad-arrows] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb [--cache FILE]] [--grad-arrows] [--labels] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -403,8 +403,9 @@ def props(path):
     return res
 
 
-def xvar_points(meta, xvar, cache_f):
-    """(x_head km, Tsurf, value) of every plotted point whose state is on disk or in the cache (json: state path -> props); the cache is written back"""
+def xvar_values(groups, xvar, cache_f):
+    """the other x variable of every sweep row: {(csv file, d km): value}, read from the states (or the json cache: state path -> props), and the
+    points (x head km, Tsurf, value) for the interpolation F; the cache is written back"""
     import json
     try:
         with open(cache_f) as fh:
@@ -412,42 +413,57 @@ def xvar_points(meta, xvar, cache_f):
     except (OSError, ValueError):
         cache = {}
     key = "tb" if xvar == "tb" else "area"
-    pts, ncomp, nmiss = [], 0, 0
-    for xh, ts, f, d in meta:
-        if d is None:
-            nmiss += 1
+    vals, pts, ncomp, nmiss = {}, [], 0, 0
+    for g in groups:
+        m = re.match(r"Tsurf_([0-9.]+)_K", g[0])
+        auto = g[0] == "Tsurf_auto"
+        if not m and not auto:
             continue
-        pth = state_path(f, d)
-        k = os.path.normpath(pth)
-        if k in cache and not isinstance(cache[k], dict):
-            del cache[k]
-        if k not in cache:
-            if not os.path.exists(pth):
+        ts = None if auto else float(m.group(1))
+        for f, r in rows_of(g[1:]):
+            if auto:
+                ts = num(r.get("p")) if "p" in r else tsurf_of(f)
+                if ts is None:
+                    continue
+            if str(r.get("converged", "1")).strip() in ("0", "False", ""):
+                continue
+            d, xh = num(r.get("d_km")), num(r.get("x_head_km"))
+            if d is None or xh is None:
+                continue
+            pth = state_path(f, d)
+            k = os.path.normpath(pth)
+            if k in cache and not isinstance(cache[k], dict):
+                del cache[k]
+            if k not in cache:
+                if not os.path.exists(pth):
+                    nmiss += 1
+                    continue
+                try:
+                    cache[k] = props(pth)
+                    ncomp += 1
+                    if ncomp % 20 == 0:
+                        print(f"{ncomp} states read ...")
+                except Exception as e:                                   # noqa: BLE001
+                    print(f"skip {pth}: {e!r}")
+                    continue
+            v = (cache.get(k) or {}).get(key)
+            if v is None:
                 nmiss += 1
                 continue
-            try:
-                cache[k] = props(pth)
-                ncomp += 1
-                if ncomp % 20 == 0:
-                    print(f"{ncomp} states read ...")
-            except Exception as e:                                       # noqa: BLE001
-                print(f"skip {pth}: {e!r}")
-                continue
-        v = (cache.get(k) or {}).get(key)
-        if v is None:
-            nmiss += 1
-        else:
+            vals[(f, d)] = v
             pts.append((xh, ts, v))
     with open(cache_f, "w") as fh:
         json.dump(cache, fh)
-    print(f"x variable '{xvar}': {len(pts)} points ({ncomp} states read, {nmiss} without a state or cached value); cache {cache_f}")
-    return pts
+    print(f"x variable '{xvar}': {len(pts)} rows with a value ({ncomp} states read, {nmiss} rows without a state or cached value); cache {cache_f}")
+    return vals, pts
 
 
-def apply_xvar(fig, pts, xvar):
-    """Every layer of the finished figure, x = head position (km) -> the other x variable F(x, Tsurf). F interpolates the points' values (radial basis,
-    linear kernel + plane, so it keeps sloping beyond them; clipped to the data's range +- 35 %). Scatter traces and annotations: point by point;
-    heatmaps / contours: each Tsurf row is re-sampled on a new regular x grid (the rows' x are monotone in the head position)."""
+def make_xvar(pts, XG):
+    """The other x variable v for the whole fitting code. The edges, the window, the shading and the timescale gradient are FITTED in this variable, so
+    each point gets the pseudo head position x' = (v - v_lo) / (v_hi - v_lo) * XG (0 .. XG like the head position, reversed if v falls with the head
+    position, so that 'left' and 'right' keep their meaning); the finished figure is converted back to v (unmap_xvar). F(x head, Tsurf) = v is the
+    interpolation (radial basis, linear kernel + plane, clipped to the data range +- 35 %) for the things that come as a head position: rows with no
+    state, the Arnoldi points, the trackers.  Returns (F, pz, info)."""
     from scipy.interpolate import RBFInterpolator
     agg = {}
     for x, t, v in pts:
@@ -458,6 +474,9 @@ def apply_xvar(fig, pts, xvar):
     rbf = RBFInterpolator(P, V, kernel="linear", degree=1, smoothing=1e-9)
     lo, hi = float(V.min()), float(V.max())
     clo, chi = lo - 0.35 * (hi - lo), hi + 0.35 * (hi - lo)
+    sgn = 1.0 if np.corrcoef(P[:, 0], V)[0, 1] >= 0 else -1.0
+    pad = 0.02 * (hi - lo)
+    vlo, vhi = lo - pad, hi + pad
 
     def F(x, t):
         xb, tb = np.broadcast_arrays(np.asarray(x, float), np.asarray(t, float))
@@ -467,29 +486,39 @@ def apply_xvar(fig, pts, xvar):
             out[ok] = np.clip(rbf(np.c_[xb[ok] / 25.0, tb[ok]]), clo, chi)
         return out
 
+    def pz(v):
+        u = (np.asarray(v, float) - vlo) / (vhi - vlo) * XG
+        return u if sgn > 0 else XG - u
+
+    return F, pz, dict(vlo=vlo, vhi=vhi, sgn=sgn, XG=XG, lo=lo, hi=hi)
+
+
+def unmap_xvar(fig, info, xvar):
+    """back from the pseudo head position to the variable: every trace, heatmap grid (kept increasing) and annotation in data coordinates"""
+    vlo, vhi, sgn, XG = info["vlo"], info["vhi"], info["sgn"], info["XG"]
+
+    def back(x):
+        u = np.asarray(x, float) / XG if sgn > 0 else 1.0 - np.asarray(x, float) / XG
+        return vlo + u * (vhi - vlo)
+
     for tr in fig.data:
-        if tr.x is None or tr.y is None:
+        if tr.x is None:
             continue
+        xv = back(np.array(tr.x, dtype=float))
         if tr.type in ("heatmap", "contour"):
-            gxv, gtv, z = np.asarray(tr.x, float), np.asarray(tr.y, float), np.asarray(tr.z, float)
-            XN = F(gxv[None, :], gtv[:, None])
-            gn = np.linspace(np.nanmin(XN), np.nanmax(XN), len(gxv))
-            Zn = np.full(z.shape, np.nan)
-            for j in range(len(gtv)):
-                o = np.argsort(XN[j])
-                ix = np.interp(gn, XN[j][o], o.astype(float), left=np.nan, right=np.nan)
-                ok = np.isfinite(ix)
-                Zn[j, ok] = z[j, np.rint(ix[ok]).astype(int)]
-            tr.x, tr.z = gn, Zn
+            if sgn < 0:
+                xv = xv[::-1]
+                tr.z = np.asarray(tr.z)[:, ::-1]
+            tr.x = xv
         else:
-            tr.x = F(np.array(tr.x, dtype=float), np.array(tr.y, dtype=float))
+            tr.x = xv
     for an in fig.layout.annotations:
-        if an.xref == "x" and an.yref == "y" and an.x is not None and an.y is not None:
-            if an.axref == "x" and an.ayref == "y" and an.ax is not None and an.ay is not None:
-                an.ax = float(F(an.ax, an.ay))
-            an.x = float(F(an.x, an.y))
-    dv = max(float(V.max() - V.min()), 1e-9)
-    fig.update_xaxes(range=[float(V.min()) - 0.08 * dv, float(V.max()) + 0.08 * dv])
+        if an.xref == "x" and an.x is not None:
+            an.x = float(back(an.x))
+            if an.axref == "x" and an.ax is not None:
+                an.ax = float(back(an.ax))
+    dv = info["hi"] - info["lo"]
+    fig.update_xaxes(range=[info["lo"] - 0.08 * dv, info["hi"] + 0.08 * dv])
     return ("ice area between the lower and upper surface, divide to grounding line (km^2, per m of width)" if xvar == "area"
             else "mean basal temperature of the grounded bed, divide to grounding line (K)")
 
@@ -538,6 +567,9 @@ def main():
         frac = False
     if "--cache" in a:
         i = a.index("--cache"); vcache = a[i + 1]; del a[i:i + 2]
+    labels = "--labels" in a                           # the two region labels "no thermal / hydrology state consistent with ..." (off by default)
+    if labels:
+        a.remove("--labels")
     grad_arrows = "--grad-arrows" in a                   # the black arrows along the gradient of ln|mu| in the timescale shading (off by default)
     if grad_arrows:
         a.remove("--grad-arrows")
@@ -563,10 +595,22 @@ def main():
             cur = []
         else:
             cur.append(t)
+    xvals, F_, pz_ = {}, None, None
+    if xvar:
+        try:
+            xvals, xpts = xvar_values(groups, xvar, vcache)
+            if len(xpts) < 6:
+                print(f"--xvar {xvar}: only {len(xpts)} rows have a state or a cached value; the x axis stays the head position")
+                xvar = None
+            else:
+                F_, pz_, xinfo = make_xvar(xpts, 548.93)
+        except Exception as e:                      # noqa: BLE001
+            print(f"--xvar {xvar} failed ({e!r}); the x axis stays the head position")
+            xvar = None
+    mapx = (lambda x, t: float(pz_(F_(x, t)))) if xvar else (lambda x, t: x)
     cls = {"green": ([], [], [], "consistent"), "orange": ([], [], [], "hydrologically forbidden"), "red": ([], [], [], "thermally forbidden")}
     counts = {k: 0 for k in cls}
     allp = []                                    # (x head km, Tsurf, class) of every point
-    meta = []                                    # (x head, Tsurf, csv file, d km) of every point, for --xvar
     xgl = 0.0                                    # the grounding line: the head can be anywhere from the divide (0) to it
     for g in groups:
         m = re.match(r"Tsurf_([0-9.]+)_K", g[0])
@@ -589,18 +633,21 @@ def main():
             xgl = max(xgl, num(r.get("x_gl_km"), 0.0) or 0.0)
             if xh is None:
                 continue
+            xh0 = xh                                 # the head position (hover text); xh: what is plotted and fitted
+            if xvar:
+                vv = xvals.get((f, d))
+                xh = float(pz_(vv)) if vv is not None else mapx(xh, ts)
             cold = int(num(r.get("n_cold_above_Tm"), 0) or 0)
             hyd = str(r.get("hydro_ok", "1")).strip() not in ("0", "False")
             k = "red" if cold > 0 else ("orange" if not hyd else "green")
             xs, ys, tx, _ = cls[k]
             xs.append(xh); ys.append(ts)
-            tx.append(f"Tsurf {ts:.2f} K<br>head x = {xh:.2f} km (d = {d if d is None else round(d, 2)} km)<br>"
+            tx.append(f"Tsurf {ts:.2f} K<br>head x = {xh0:.2f} km (d = {d if d is None else round(d, 2)} km)<br>"
                       f"Newton its {r.get('newton_its', '')}, rms(F) {num(r.get('rms_F'), float('nan')):.2e}<br>"
                       f"cold nodes above melting: {cold}; hydrology: {r.get('hydro_status', 'n/a')}"
                       + (f"<br>{'fully temperate check (no Newton)' if f.endswith('hydro.csv') else 'bisection' if f.endswith('bisect.csv') else 'sweep'}" ))
             counts[k] += 1
             allp.append((xh, ts, k))
-            meta.append((xh, ts, f, d))
     fig = go.Figure()
     # the two edges of the consistent window, per Tsurf. A row only marks an edge where that edge is BRACKETED by the data: the left edge
     # (the smallest consistent x) needs a not-consistent point within BRACKET km to its left (or the divide, x ~ 0), the right edge (the largest
@@ -648,6 +695,8 @@ def main():
             polyL = edge_poly(left, refined_l, xgl or 548.93, brackets=brk, fit="poly")
             polyR = edge_poly(right, refined_r, xgl or 548.93, brackets=brk, fit="poly")
             try:                                                   # the fitted edges, for the margin trackers' first predictions (jobs/gl_margin_track.py edge_prior)
+                if xvar:
+                    raise RuntimeError("not written for --xvar (the curves are in another variable)")
                 import json
                 curves = {n: {"T": [round(float(v), 4) for v in pl[0]], "x": [round(float(v), 3) for v in pl[1]]}
                           for n, pl in (("left", polyL), ("right", polyR)) if pl is not None}
@@ -688,11 +737,13 @@ def main():
             for cid, txt, colr in ((2, "no thermal state consistent<br>with temperate fraction", "#8b1a1a"),
                                    (1, "no hydrology state consistent<br>with temperate fraction", "#8a5200")):
                 jj, ii = np.nonzero(Z == cid)                       # the label sits on the cell of that class nearest its centroid, so always inside it
-                if len(jj):
+                if len(jj) and labels:
                     k = int(np.argmin(((jj - jj.mean()) / len(gt)) ** 2 + ((ii - ii.mean()) / len(gx)) ** 2))
                     fig.add_annotation(x=float(gx[ii[k]]), y=float(gt[jj[k]]), xref="x", yref="y", text=txt, showarrow=False,
                                        font=dict(size=15, color=colr), bgcolor="rgba(255,255,255,0.55)")
             sp = stability_points()
+            if xvar:
+                sp = [(mapx(q[0], q[1]),) + tuple(q[1:]) for q in sp]
             green = (Z == 0.0)
             inw = green
             col = [[0, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(40,170,60,0.28)"], [1 / 3, "rgba(255,150,0,0.28)"],
@@ -813,7 +864,7 @@ def main():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
     fig.update_xaxes(range=[-0.02 * (xgl or 550.0), 1.02 * (xgl or 550.0)])      # the full range: divide (x = 0) to the grounding line
-    sh = sia_head() if sia and allp else None
+    sh = sia_head() if sia and allp and not xvar else None
     if sh is not None:
         xh_sia = sh[0] * (xgl or 548.93)                         # the head position on this run's grounded length
         tl = [min(t for _, t, _ in allp) - 0.6, sia_T if sia_T is not None else max(t for _, t, _ in allp) + 0.6]
@@ -830,6 +881,7 @@ def main():
     if trackers:
         pl_ = [q for q in (locals().get("polyL"), locals().get("polyR")) if q is not None]
         for jid, t0, h0, t1 in running_trackers():
+            h0 = mapx(h0, t0)
             h1 = h0
             if pl_:                                                # moves along the nearer fitted edge, as the tracker's own first prediction does
                 q = min(pl_, key=lambda c: abs(float(np.interp(t0, c[0], c[1])) - h0))
@@ -861,14 +913,7 @@ def main():
         fig.update_xaxes(range=[-0.02, 1.02])
         xtitle = "fraction of the grounded bed that is temperate (1 = all of it, head at the divide; 0 = none)"
     if xvar:
-        try:
-            xp = xvar_points(meta, xvar, vcache)
-            if len(xp) < 6:
-                print(f"--xvar {xvar}: only {len(xp)} points have a state or a cached value; the x axis stays the head position")
-            else:
-                xtitle = apply_xvar(fig, xp, xvar)
-        except Exception as e:                      # noqa: BLE001
-            print(f"--xvar {xvar} failed ({e!r}); the x axis stays the head position")
+        xtitle = unmap_xvar(fig, xinfo, xvar)
     fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title=xtitle,
                       yaxis_title="surface temperature Tsurf (K)", height=820, margin=dict(b=200), legend=dict(title="point", x=1.02, xanchor="left", y=1, yanchor="top"), plot_bgcolor="#eef1f8")
     if swap:
