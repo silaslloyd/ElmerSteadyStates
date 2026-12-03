@@ -92,11 +92,15 @@ def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label=""):
     fig.add_hline(y=0.0, line=dict(color="black", width=1, dash="dot"))
     ttl = lambda w: f"lowest flowline mode: growth rate against spanwise {'wavelength' if w else 'wavenumber'} ({label})"
     xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
-    fig.update_layout(title=ttl(False), xaxis_title=xt[0], yaxis_title="growth rate sigma (/yr)", height=700, template="plotly_white",
-                      legend=dict(x=1.02, xanchor="left", y=1, yanchor="top"),
-                      updatemenus=[dict(type="buttons", direction="right", x=0.0, xanchor="left", y=1.12, yanchor="bottom", showactive=True, active=0,
-                                        buttons=[dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis.title.text": xt[0], "xaxis.autorange": True, "title.text": ttl(False)}]),
-                                                 dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis.title.text": xt[1], "xaxis.autorange": True, "title.text": ttl(True)}])])])
+    bar = dict(type="buttons", direction="right", xanchor="left", y=1.02, yanchor="bottom", showactive=True, active=0)
+    fig.update_layout(title=dict(text=ttl(False), x=0.01, y=0.97, yanchor="top"), xaxis_title=xt[0], yaxis_title="growth rate sigma (/yr)", height=720, template="plotly_white",
+                      margin=dict(t=140), legend=dict(x=1.02, xanchor="left", y=1, yanchor="top"),
+                      updatemenus=[dict(bar, x=0.0, buttons=[                                            # the x variable
+                                       dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis.title.text": xt[0], "xaxis.autorange": True, "title.text": ttl(False)}]),
+                                       dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis.title.text": xt[1], "xaxis.autorange": True, "title.text": ttl(True)}])]),
+                                   dict(bar, x=0.3, buttons=[                                            # the x scale
+                                       dict(label="linear x", method="relayout", args=[{"xaxis.type": "linear", "xaxis.autorange": True}]),
+                                       dict(label="log x", method="relayout", args=[{"xaxis.type": "log", "xaxis.autorange": True}])])])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
     return fit
