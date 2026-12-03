@@ -119,9 +119,11 @@ def main():
         nodes = node_numbers(z)
         if os.environ.get("TABLE"):
             with open(os.environ["TABLE"], "w") as fh:
-                fh.write("mode,n,wavelength_km,sigma,converged,nodes\n")
+                T_ = float(z["dt"]) * int(z["n_steps"])                                    # sigma = ln|mu| / T: an error of the Ritz value, residual / |mu|, is an error of sigma of residual / (|mu| T)
+                serr = np.asarray(z["residual"], float) / np.maximum(np.abs(np.asarray(z["mu"])), 1e-300) / T_
+                fh.write("mode,n,wavelength_km,sigma,converged,nodes,sigma_err\n")
                 for i in range(len(sig)):
-                    fh.write(f"{i},{int(nsp[i])},{lam[i]:.9g},{sig[i]:.9e},{int(conv[i])},{int(nodes[i])}\n")
+                    fh.write(f"{i},{int(nsp[i])},{lam[i]:.9g},{sig[i]:.9e},{int(conv[i])},{int(nodes[i])},{serr[i]:.6e}\n")
             print(f"wrote the table {os.environ['TABLE']} ({len(sig)} modes)")
         if os.environ.get("NOPLOT") == "1":
             return

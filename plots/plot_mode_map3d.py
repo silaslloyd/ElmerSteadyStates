@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""
+3D version of plots/plot_mode_map.py: x = nodes along the flow (log), y = spanwise wavenumber k (log), z = growth rate sigma (/yr); a point per Ritz mode (circle = converged,
+diamond = not converged), coloured by sigma, with a vertical error bar of its Arnoldi residual: sigma = ln|mu| / T, so a Ritz value off by residual / |mu| is a sigma off by
+sigma_err = residual / (|mu| T) (the `sigma_err` column of the table). A faint plane marks sigma = 0.
+
+    python3 plots/plot_mode_map3d.py /tmp/modes3d/Z0400n100s5h1g1_d01489.csv [OUT.html]
+    (`BRANCH=1 D3=1 MAP=3 MODES=32 bash plots/stability_modes.sh` builds the table, with sigma_err, from the current checkpoint on tethys and plots this)
+Env: ERRSCALE=1 multiplies the error bars (the residuals of converged modes are tiny next to sigma; try 100 to see them), SHOW=0.
+The residual is the usual estimate for the Ritz value of a non-normal operator: a guide to how converged a mode is, not a strict bound.
+"""
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+from plot_mode_3d import growth_colorscale  # noqa: E402
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    f = sys.argv[1]
+    out = sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(f)[0] + "_map3d.html"
+    T = np.genfromtxt(f, delimiter=",", names=True)
+    if "sigma_err" not in T.dtype.names:
+        raise SystemExit(f"{f} has no sigma_err column (an old table): make it again with BRANCH=1 D3=1 MAP=3 bash plots/stability_modes.sh")
+    ids, nsp, lam, sig, conv, nodes, err = (T["mode"].astype(int), T["n"], T["wavelength_km"], T["sigma"], T["converged"].astype(bool), T["nodes"], T["sigma_err"])
+    ok = np.isfinite(lam) & (lam > 0) & np.isfinite(sig)
+    ids, nsp, lam, sig, conv, nodes, err = ids[ok], nsp[ok], lam[ok], sig[ok], conv[ok], nodes[ok], err[ok]
+    es = float(os.environ.get("ERRSCALE", "1"))
+    kw = 2 * np.pi / lam
+    px, py = np.log10(np.maximum(nodes.astype(float), 0.5)), np.log10(kw)
+    zmax, zmin = float(sig.max()), float(sig.min())
+    zmin_c = max(zmin, -zmax) if zmax > 0 else zmin
+    csc = growth_colorscale(zmin_c, zmax)
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    fig.add_trace(go.Scatter3d(
+        x=px, y=py, z=sig, mode="markers+text", text=[str(i) for i in ids], textposition="top center", showlegend=False,
+        marker=dict(size=6, color=sig, colorscale=csc, cmin=zmin_c, cmax=zmax, symbol=["circle" if c else "diamond" for c in conv], line=dict(color="black", width=1),
+                    colorbar=dict(title="sigma (1/yr)", len=0.7)),
+        error_z=dict(type="data", array=err * es, visible=True, color="black", thickness=3, width=4),
+        customdata=np.column_stack([lam, nsp, nodes, kw, err, err / np.maximum(np.abs(sig), 1e-300)]),
+        hovertemplate=("mode %{text}<br>k = %{customdata[3]:.3g} rad/km (n = %{customdata[1]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[2]:.0f} nodes along the flow"
+                       "<br>sigma = %{z:+.4e} /yr<br>error (residual) = %{customdata[4]:.2e} /yr<extra></extra>")))
+    xs, ys = np.linspace(px.min(), px.max(), 2), np.linspace(py.min(), py.max(), 2)
+    fig.add_trace(go.Surface(x=xs, y=ys, z=np.zeros((2, 2)), showscale=False, opacity=0.15, colorscale=[[0, "grey"], [1, "grey"]], hoverinfo="skip"))
+    nx = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
+    ky = [m * 10.0 ** e for e in range(-4, 3) for m in (1, 2, 5) if py.min() - 0.05 <= np.log10(m * 10.0 ** e) <= py.max() + 0.05]
+    fig.update_layout(title=f"growth rate sigma (/yr) of {len(ids)} Ritz modes, error bars = Arnoldi residual / (|mu| T)" + (f" x {es:g}" if es != 1 else "") + " (circle converged, diamond not)",
+                      template="plotly_white", height=800,
+                      scene=dict(xaxis=dict(title="nodes along the flow (log)", tickmode="array", tickvals=[float(np.log10(v)) for v in nx], ticktext=[str(v) for v in nx]),
+                                 yaxis=dict(title="spanwise wavenumber k (rad/km, log)", tickmode="array", tickvals=[float(np.log10(v)) for v in ky], ticktext=[f"{v:g}" for v in ky]),
+                                 zaxis=dict(title="growth rate sigma (/yr)", exponentformat="e")))
+    fig.write_html(out, include_plotlyjs="cdn")
+    nc = int((~conv).sum())
+    print(f"wrote {out}: {len(ids)} modes ({nc} not converged); sigma {sig.min():+.3e} .. {sig.max():+.3e} /yr; error bars {err.min():.1e} .. {err.max():.1e} /yr"
+          + (f" (x {es:g})" if es != 1 else ""))
+    if os.environ.get("SHOW", "1") == "1":
+        import webbrowser
+        webbrowser.open("file://" + os.path.abspath(out))
+
+
+if __name__ == "__main__":
+    main()
