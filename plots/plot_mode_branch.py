@@ -4,7 +4,7 @@ The LOWEST FLOWLINE MODE of a 3D-strip Arnoldi (`ess stability --spanwise`): gro
 (rad/km), one point per mode of the flowline family with the fewest nodes along the flow, and a cubic fit through them. The other modes are drawn in grey.
 
     python3 plots/plot_mode_branch.py /tmp/modes3d/Z0400n100s5h1g1_d01489.npz [OUT.html]
-    TABLE=modes.csv NOPLOT=1 python3 plots/plot_mode_branch.py stability_all.npz     (on the cluster: only the small table: mode, n, wavelength, sigma, converged, nodes)
+    TABLE=modes.csv [TABLE2D=work/gl_ssa_gl549/stability/state_01489] NOPLOT=1 python3 plots/plot_mode_branch.py stability_all.npz     (on the cluster: only the small table: mode, n, wavelength, sigma, converged, nodes)
     python3 plots/plot_mode_branch.py modes.csv [OUT.html]                           (on the Mac: plot from the table, no eigenvectors needed)
     (that file is the stability_all.npz of plots/stability_all_modes.py --spanwise; `BRANCH=1 D3=1 MODES=30 bash plots/stability_modes.sh` fetches it and runs this)
 Flowline families = the number of nodes of each mode's along-flow profile, exactly as plots/plot_mode_3d.py counts them (surface perturbation, real part,
@@ -57,23 +57,62 @@ def node_numbers(z):
     return np.array(nodes)
 
 
-def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label=""):
+def node_numbers_2d(z):
+    """the nodes of every mode of a 2D flowline Arnoldi (stability_all.npz of plots/stability_all_modes.py, no --spanwise): as node_numbers(), on the surface perturbation Zs(x)"""
+    lay = StateLayout.from_npz(z)
+    V = z["vectors"]
+    gids = {b.name: b.gids for b in lay.blocks}
+    diag = records(z, "diag_")
+    zname = next(n for n in lay.names if n.lower() == "zs")
+    gs = gids[zname]
+    xs = look(diag, "coordinate 1", gs)
+    _, iu = np.unique(np.round(xs, 0), return_index=True)                      # one node per x, ordered along the flow
+    nodes = []
+    for i in range(V.shape[1]):
+        sr, si = lay.split(V[:, i].real), lay.split(V[:, i].imag)
+        a = (sr[zname] + 1j * si[zname])[iu]
+        nodes.append(count_nodes(a, NODE_FLOOR)[0] + NODE_PLUS)
+    return np.array(nodes)
+
+
+def rows_2d(folder):
+    """the kx = 0 modes: the Ritz pairs of the 2D flowline Arnoldi the 3D strip is based on. Returns sigma (/yr), converged, nodes, sigma_err and the state's Tsurf; a complex pair once"""
+    f = os.path.join(folder, "stability_all.npz")
+    if not os.path.exists(f):
+        raise SystemExit(f"no {f}: python3 plots/stability_all_modes.py {folder} --modes 20")
+    z = np.load(f, allow_pickle=False)
+    sg = np.asarray(z["sigma"])
+    keep = sg.imag >= -1e-9 * np.maximum(np.abs(sg), 1e-300)                     # a complex pair is listed with its conjugate: once
+    T = float(z["dt"]) * int(z["n_steps"])
+    err = np.asarray(z["residual"], float) / np.maximum(np.abs(np.asarray(z["mu"])), 1e-300) / T
+    nodes = node_numbers_2d(z)
+    return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"]))
+
+
+def mode_label(ids, i):
+    return f"2D mode {int(ids[i]) - 1000}" if ids is not None and ids[i] >= 1000 else f"mode {int(i) if ids is None else int(ids[i])}"
+
+
+def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label="", ids=None):
     """k (rad/km), sigma (/yr) of every mode; pick = the boolean mask of the plotted family; writes the page. Returns the fit (peak k, sigma) or None."""
     import plotly.graph_objects as go
     fig = go.Figure()
-    wl = lambda a: 2 * np.pi / np.asarray(a, float)          # k (rad/km) -> wavelength (km); the page has a toggle between the two x variables
+    def wl(a):                                                 # k (rad/km) -> wavelength (km), none for k = 0 (the 2D modes); the page has a toggle between the two x variables
+        a = np.asarray(a, float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(a > 0, 2 * np.pi / a, np.nan)
     xk, xw = [], []                                            # the x of every trace in k and in wavelength, for the toggle buttons
     other = ~pick & np.isfinite(k)
     fig.add_trace(go.Scatter(x=k[other], y=sig[other], mode="markers", name="other families",
                              marker=dict(color="lightgrey", size=7, symbol=["circle" if c else "circle-open" for c in conv[other]]),
-                             text=[f"mode {i}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
-    xk.append(k[other]); xw.append(lam[other])
+                             text=[f"{mode_label(ids, i)}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
+    xk.append(k[other]); xw.append(wl(k[other]))
     idx = np.where(pick & np.isfinite(k))[0]
     fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{label} (modes of this family)",
                              marker=dict(color="#1f5fbf", size=11, line=dict(width=1, color="white"), symbol=["circle" if c else "circle-open" for c in conv[idx]]),
-                             text=[f"mode {i}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
+                             text=[f"{mode_label(ids, i)}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
                                    + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
-    xk.append(k[idx]); xw.append(lam[idx])
+    xk.append(k[idx]); xw.append(wl(k[idx]))
     fit = None
     kk, ss = k[idx], sig[idx]
     if len(np.unique(np.round(kk, 9))) > deg:
@@ -84,7 +123,7 @@ def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label=""):
         fit = (float(xf[j]), float(yf[j]), c)
         fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"degree {deg} polynomial fit", line=dict(color="#d62728", width=2.5)))
         xk.append(xf); xw.append(wl(xf))
-        fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", name=f"fit maximum: k = {xf[j]:.4f} rad/km (wavelength {2 * np.pi / xf[j]:.3g} km), sigma = {yf[j]:+.3e} /yr",
+        fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", name=f"fit maximum: k = {xf[j]:.4f} rad/km (wavelength {(2 * np.pi / xf[j]) if xf[j] > 0 else float("inf"):.3g} km), sigma = {yf[j]:+.3e} /yr",
                                  marker=dict(color="#d62728", size=14, symbol="star")))
         xk.append([xf[j]]); xw.append([wl(xf[j])])
     else:
@@ -113,7 +152,7 @@ def main():
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(f)), "mode_branch.html")
     if f.endswith(".csv"):                                  # the small table written by TABLE= on the cluster (no eigenvectors needed)
         T = np.genfromtxt(f, delimiter=",", names=True)
-        sig, nsp, lam, conv, nodes = T["sigma"], T["n"], T["wavelength_km"], T["converged"].astype(bool), T["nodes"]
+        sig, nsp, lam, conv, nodes, ids = T["sigma"], T["n"], T["wavelength_km"], T["converged"].astype(bool), T["nodes"], T["mode"].astype(int)
     else:
         z = np.load(f, allow_pickle=False)
         sig = np.asarray(z["sigma"]).real
@@ -121,6 +160,7 @@ def main():
         nsp = np.asarray(z["spanwise_n"], float)
         lam = np.asarray(z["spanwise_wavelength"], float) / 1e3
         nodes = node_numbers(z)
+        ids = np.arange(len(sig))
         if os.environ.get("TABLE"):
             with open(os.environ["TABLE"], "w") as fh:
                 T_ = float(z["dt"]) * int(z["n_steps"])                                    # sigma = ln|mu| / T: an error of the Ritz value, residual / |mu|, is an error of sigma of residual / (|mu| T)
@@ -128,10 +168,18 @@ def main():
                 fh.write("mode,n,wavelength_km,sigma,converged,nodes,sigma_err\n")
                 for i in range(len(sig)):
                     fh.write(f"{i},{int(nsp[i])},{lam[i]:.9g},{sig[i]:.9e},{int(conv[i])},{int(nodes[i])},{serr[i]:.6e}\n")
-            print(f"wrote the table {os.environ['TABLE']} ({len(sig)} modes)")
+                n2 = 0
+                if os.environ.get("TABLE2D"):                                              # the kx = 0 modes of the 2D Arnoldi the strip is based on: n = 0, wavelength inf, ids 1000 + i
+                    s2, c2, nd2, e2, p2 = rows_2d(os.environ["TABLE2D"])
+                    p3 = float(np.asarray(z["p"])) if "p" in z.files else float("nan")
+                    print(f"2D Arnoldi {os.environ['TABLE2D']}: Tsurf {p2:.4f} K; the 3D state: {p3:.4f} K" + ("" if abs(p2 - p3) < 1e-3 else "   *** NOT THE SAME STATE: check D2 ***"))
+                    for i in range(len(s2)):
+                        fh.write(f"{1000 + i},0,inf,{s2[i]:.9e},{int(c2[i])},{int(nd2[i])},{e2[i]:.6e}\n")
+                    n2 = len(s2)
+            print(f"wrote the table {os.environ['TABLE']} ({len(sig)} modes" + (f" + {n2} 2D modes)" if n2 else ")"))
         if os.environ.get("NOPLOT") == "1":
             return
-    k = np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan)
+    k = np.where(nsp == 0, 0.0, np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan))      # n = 0: the 2D modes, k = 0
     allm = os.environ.get("ALLMODES") == "1"
     usable = np.isfinite(k) & (conv | allm)
     if not usable.any():
@@ -143,10 +191,10 @@ def main():
     print(f"the lowest flowline mode: {K} node{'' if K == 1 else 's'}, {int(pick.sum())} modes")
     print("  mode   n   wavelength km   k rad/km     sigma /yr   converged")
     for i in np.where(pick)[0]:
-        print(f"  {i:4d} {int(nsp[i]):3d} {lam[i]:12.4g} {k[i]:10.4f} {sig[i]:+12.4e}   {bool(conv[i])}")
-    fit = branch_page(k, sig, nodes, lam, nsp, conv, pick, out, label=f"{K} node{'' if K == 1 else 's'}")
+        print(f"  {mode_label(ids, i):>9s} {int(nsp[i]):3d} {lam[i]:12.4g} {k[i]:10.4f} {sig[i]:+12.4e}   {bool(conv[i])}")
+    fit = branch_page(k, sig, nodes, lam, nsp, conv, pick, out, label=f"{K} node{'' if K == 1 else 's'}", ids=ids)
     if fit:
-        print(f"cubic fit maximum: k = {fit[0]:.4f} rad/km, wavelength {2 * np.pi / fit[0]:.3g} km, sigma = {fit[1]:+.4e} /yr; coefficients {fit[2]}")
+        print(f"cubic fit maximum: k = {fit[0]:.4f} rad/km, wavelength {(2 * np.pi / fit[0]) if fit[0] > 0 else float('inf'):.3g} km (k = 0: the 2D flowline modes), sigma = {fit[1]:+.4e} /yr; coefficients {fit[2]}")
     if os.environ.get("SHOW", "1") == "1":
         import webbrowser
         webbrowser.open("file://" + os.path.abspath(out))

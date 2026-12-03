@@ -11,6 +11,7 @@
 #   D3=1 bash plots/stability_modes.sh    # the 3D strip's (jobs/flowline_stability_spanwise.cmd) Ritz modes, also while it runs: the temperature at the bed and the
 #       surface perturbation over x and y, the across-flow spectrum, growth rate against wavelength (plots/plot_mode_3d.py, plotted HERE). MODES=n pairs (default 6);
 #       BRANCH=1 MAP=1: instead a colour map of the growth rate only (nodes along the flow against k, the lower panel of the 3D viewer, from the eigenvalue table only; plots/plot_mode_map.py); MODES=n pairs (default 30)
+#       BRANCH=1: the 2D Arnoldi of the state the strip is based on (D2=state_01489, MODES2D=20 pairs) is added as the kx = 0 modes (n = 0; 2D0, 2D1 ... in the plots); D2= leaves them out
 #       BRANCH=1 MAP=3: the same as a 3D plot (x nodes, y k, z sigma) with an error bar on every mode from its Arnoldi residual (plots/plot_mode_map3d.py; ERRSCALE=n enlarges the bars)
 #       BRANCH=1: instead the lowest flowline mode only, growth rate against the spanwise wavenumber with a cubic fit (plots/plot_mode_branch.py; NODES=k another family, DEG=n)
 #       S3 (default Z0400n100s5h1g1_d01489) the run's label, STATE3 the state it linearised at.
@@ -23,9 +24,10 @@ if [ -n "$D3" ]; then
     ST3=${STATE3:-$W/stability_spanwise/${S3%_d*}/$S3.npz}
     mkdir -p /tmp/modes3d
     if [ -n "$BRANCH" ]; then
+        D2=${D2-state_01489}      # the 2D flowline Arnoldi (work/gl_ssa_gl549/stability/<D2>) the strip is based on: its modes are added as kx = 0 (n = 0); D2= (empty) leaves them out
         # BRANCH=1: the eigenvectors stay on tethys (30 modes x the whole 3D strip = GBs); only the table (mode, n, wavelength, sigma, nodes) comes over (a few kB)
         if [ "${REMOTE:-1}" = 1 ]; then
-            $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise --modes ${MODES:-30} --state $ST3 --spanwise && TABLE=$W/stability/${S3}_spanwise/modes_table.csv NOPLOT=1 python3 plots/plot_mode_branch.py $W/stability/${S3}_spanwise/stability_all.npz'" || exit 1
+            $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise --modes ${MODES:-30} --state $ST3 --spanwise ${D2:+&& [ -d $W/stability/$D2 ] && { [ -f $W/stability/$D2/stability_all.npz ] || python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-20}; }} && TABLE=$W/stability/${S3}_spanwise/modes_table.csv ${D2:+TABLE2D=$W/stability/$D2} NOPLOT=1 python3 plots/plot_mode_branch.py $W/stability/${S3}_spanwise/stability_all.npz'" || exit 1
             rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${S3}_spanwise/modes_table.csv" /tmp/modes3d/$S3.csv || exit 1
         fi
         python3 plots/plot_mode_$([ -n "$MAP" ] && echo map$([ "$MAP" = 3 ] && echo 3d) || echo branch).py /tmp/modes3d/$S3.csv

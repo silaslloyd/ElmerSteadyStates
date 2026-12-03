@@ -29,16 +29,18 @@ def main():
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(f)[0] + "_map.html"
     T = np.genfromtxt(f, delimiter=",", names=True)
     ids, nsp, lam, sigma, conv, nodes = (T["mode"].astype(int), T["n"], T["wavelength_km"], T["sigma"], T["converged"].astype(bool), T["nodes"])
-    ok = np.isfinite(lam) & (lam > 0) & np.isfinite(sigma)
+    ok = np.isfinite(sigma) & (((lam > 0) & np.isfinite(lam)) | (nsp == 0))          # n = 0: the 2D flowline modes (kx = 0), drawn on a row of their own below the smallest k
     ids, nsp, lam, sigma, conv, nodes = ids[ok], nsp[ok], lam[ok], sigma[ok], conv[ok], nodes[ok]
-    kw = 2 * np.pi / lam
+    with np.errstate(divide="ignore", invalid="ignore"):
+        kw = np.where(nsp > 0, 2 * np.pi / lam, 0.0)
+    ymin = float(np.log10(kw[nsp > 0].min())) - 0.3 if (nsp > 0).any() else 0.0             # where k = 0 is drawn on the log axis
     cells = {}                                                                     # the leading (largest sigma) mode of a cell (n, nodes), as the 3D viewer
     for i in range(len(ids)):
         c = (round(float(np.log10(max(nsp[i], 0.5))), 6), int(nodes[i]))
         if c not in cells or sigma[i] > sigma[cells[c]]:
             cells[c] = i
     lead = np.array(sorted(cells.values()))
-    px, py, pz = np.log10(np.maximum(nodes[lead].astype(float), 0.5)), np.log10(kw[lead]), sigma[lead]
+    px, py, pz = np.log10(np.maximum(nodes[lead].astype(float), 0.5)), np.where(kw[lead] > 0, np.log10(np.where(kw[lead] > 0, kw[lead], 1.0)), ymin), sigma[lead]
     zmax_, zmin_ = float(pz.max()), float(pz.min())
     zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_
     csc = growth_colorscale(zmin_, zmax_)
@@ -73,17 +75,19 @@ def main():
             Zi = np.tile(np.interp(gy, py[o], pz[o])[:, None], (1, len(gx)))
     if Zi is not None:
         fig.add_trace(go.Heatmap(x=gx, y=gy, z=Zi, colorscale=csc, zmin=zmin_, zmax=zmax_, hoverinfo="skip", zsmooth="best", colorbar=dict(title="sigma (1/yr)")))
-    fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[str(i) for i in ids[lead]], textposition="top center", showlegend=False,
+    fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[(f"2D{i - 1000}" if i >= 1000 else str(i)) for i in ids[lead]], textposition="top center", showlegend=False,
                              marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
                                          symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
                              customdata=np.column_stack([lam[lead], pz, nsp[lead], nodes[lead], kw[lead]]),
-                             hovertemplate="mode %{text}<br>k = %{customdata[4]:.3g} rad/km (n = %{customdata[2]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[3]:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"))
+                             hovertemplate="mode %{text}<br>k = %{customdata[4]:.3g} rad/km (0: the 2D flowline modes) (n = %{customdata[2]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[3]:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"))
     nx = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
     ky = [m * 10.0 ** e for e in range(-4, 3) for m in (1, 2, 5) if py.min() - 0.05 <= np.log10(m * 10.0 ** e) <= py.max() + 0.05]
     fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nx], ticktext=[str(v) for v in nx],
                      title_text="nodes along the flow of the surface profile (log scale; sign changes + 1: the decaying tail counts); points = modes (label = mode number, diamond = not converged)")
-    fig.update_yaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in ky], ticktext=[f"{v:g}" for v in ky],
-                     title_text="spanwise wavenumber k = 2 pi / wavelength (rad/km, log scale; hover for n and km)")
+    if (nsp == 0).any():
+        fig.add_hline(y=ymin + 0.15, line=dict(color="grey", width=1, dash="dot"))
+    fig.update_yaxes(tickmode="array", tickvals=([ymin] if (nsp == 0).any() else []) + [float(np.log10(v)) for v in ky], ticktext=(["0 (2D)"] if (nsp == 0).any() else []) + [f"{v:g}" for v in ky],
+                     title_text="spanwise wavenumber k = 2 pi / wavelength (rad/km, log scale; hover for n and km; 0 (2D) = the kx = 0 modes of the 2D Arnoldi)")
     fig.update_layout(title=f"growth rate sigma: nodes along the flow against the spanwise wavenumber ({len(ids)} modes; parula: growing, grey: decaying)", template="plotly_white", height=700)
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}; sigma from {pz.min():+.3e} to {pz.max():+.3e} /yr")

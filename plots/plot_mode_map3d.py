@@ -34,18 +34,20 @@ def main():
     if "sigma_err" not in T.dtype.names:
         raise SystemExit(f"{f} has no sigma_err column (an old table): make it again with BRANCH=1 D3=1 MAP=3 bash plots/stability_modes.sh")
     ids, nsp, lam, sig, conv, nodes, err = (T["mode"].astype(int), T["n"], T["wavelength_km"], T["sigma"], T["converged"].astype(bool), T["nodes"], T["sigma_err"])
-    ok = np.isfinite(lam) & (lam > 0) & np.isfinite(sig)
+    ok = np.isfinite(sig) & (((lam > 0) & np.isfinite(lam)) | (nsp == 0))          # n = 0: the 2D flowline modes (kx = 0), drawn on a row of their own below the smallest k
     ids, nsp, lam, sig, conv, nodes, err = ids[ok], nsp[ok], lam[ok], sig[ok], conv[ok], nodes[ok], err[ok]
     es = float(os.environ.get("ERRSCALE", "1"))
-    kw = 2 * np.pi / lam
-    px, py = np.log10(np.maximum(nodes.astype(float), 0.5)), np.log10(kw)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        kw = np.where(nsp > 0, 2 * np.pi / lam, 0.0)
+    ymin = float(np.log10(kw[nsp > 0].min())) - 0.3 if (nsp > 0).any() else 0.0
+    px, py = np.log10(np.maximum(nodes.astype(float), 0.5)), np.where(kw > 0, np.log10(np.where(kw > 0, kw, 1.0)), ymin)
     zmax, zmin = float(sig.max()), float(sig.min())
     zmin_c = max(zmin, -zmax) if zmax > 0 else zmin
     csc = growth_colorscale(zmin_c, zmax)
     import plotly.graph_objects as go
     fig = go.Figure()
     fig.add_trace(go.Scatter3d(
-        x=px, y=py, z=sig, mode="markers+text", text=[str(i) for i in ids], textposition="top center", showlegend=False,
+        x=px, y=py, z=sig, mode="markers+text", text=[(f"2D{i - 1000}" if i >= 1000 else str(i)) for i in ids], textposition="top center", showlegend=False,
         marker=dict(size=6, color=sig, colorscale=csc, cmin=zmin_c, cmax=zmax, symbol=["circle" if c else "diamond" for c in conv], line=dict(color="black", width=1),
                     colorbar=dict(title="sigma (1/yr)", len=0.7)),
         error_z=dict(type="data", array=err * es, visible=True, color="black", thickness=3, width=4),
@@ -83,7 +85,7 @@ def main():
     fig.update_layout(title=f"growth rate sigma (/yr) of {len(ids)} Ritz modes, error bars = Arnoldi residual / (|mu| T)" + (f" x {es:g}" if es != 1 else "") + " (circle converged, diamond not)",
                       template="plotly_white", height=800,
                       scene=dict(xaxis=dict(title="nodes along the flow (log)", tickmode="array", tickvals=[float(np.log10(v)) for v in nx], ticktext=[str(v) for v in nx]),
-                                 yaxis=dict(title="spanwise wavenumber k (rad/km, log)", tickmode="array", tickvals=[float(np.log10(v)) for v in ky], ticktext=[f"{v:g}" for v in ky]),
+                                 yaxis=dict(title="spanwise wavenumber k (rad/km, log; 0 (2D) = the kx = 0 modes)", tickmode="array", tickvals=([ymin] if (nsp == 0).any() else []) + [float(np.log10(v)) for v in ky], ticktext=(["0 (2D)"] if (nsp == 0).any() else []) + [f"{v:g}" for v in ky]),
                                  zaxis=dict(title="growth rate sigma (/yr)", exponentformat="e", range=[zmin - zp, zmax + zp])))
     fig.write_html(out, include_plotlyjs="cdn")
     nc = int((~conv).sum())
