@@ -123,7 +123,7 @@ def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label="", ids
         fit = (float(xf[j]), float(yf[j]), c)
         fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"degree {deg} polynomial fit", line=dict(color="#d62728", width=2.5)))
         xk.append(xf); xw.append(wl(xf))
-        fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", name=f"fit maximum: k = {xf[j]:.4f} rad/km (wavelength {(2 * np.pi / xf[j]) if xf[j] > 0 else float("inf"):.3g} km), sigma = {yf[j]:+.3e} /yr",
+        fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", name=f"fit maximum: k = {xf[j]:.4f} rad/km (wavelength {(2 * np.pi / xf[j]) if xf[j] > 0 else float('inf'):.3g} km), sigma = {yf[j]:+.3e} /yr",
                                  marker=dict(color="#d62728", size=14, symbol="star")))
         xk.append([xf[j]]); xw.append([wl(xf[j])])
     else:
