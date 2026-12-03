@@ -61,15 +61,19 @@ def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label=""):
     """k (rad/km), sigma (/yr) of every mode; pick = the boolean mask of the plotted family; writes the page. Returns the fit (peak k, sigma) or None."""
     import plotly.graph_objects as go
     fig = go.Figure()
+    wl = lambda a: 2 * np.pi / np.asarray(a, float)          # k (rad/km) -> wavelength (km); the page has a toggle between the two x variables
+    xk, xw = [], []                                            # the x of every trace in k and in wavelength, for the toggle buttons
     other = ~pick & np.isfinite(k)
     fig.add_trace(go.Scatter(x=k[other], y=sig[other], mode="markers", name="other families",
                              marker=dict(color="lightgrey", size=7, symbol=["circle" if c else "circle-open" for c in conv[other]]),
                              text=[f"mode {i}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
+    xk.append(k[other]); xw.append(lam[other])
     idx = np.where(pick & np.isfinite(k))[0]
     fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{label} (modes of this family)",
                              marker=dict(color="#1f5fbf", size=11, line=dict(width=1, color="white"), symbol=["circle" if c else "circle-open" for c in conv[idx]]),
                              text=[f"mode {i}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
                                    + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
+    xk.append(k[idx]); xw.append(lam[idx])
     fit = None
     kk, ss = k[idx], sig[idx]
     if len(np.unique(np.round(kk, 9))) > deg:
@@ -79,13 +83,20 @@ def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label=""):
         j = int(np.argmax(yf))
         fit = (float(xf[j]), float(yf[j]), c)
         fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"degree {deg} polynomial fit", line=dict(color="#d62728", width=2.5)))
+        xk.append(xf); xw.append(wl(xf))
         fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", name=f"fit maximum: k = {xf[j]:.4f} rad/km (wavelength {2 * np.pi / xf[j]:.3g} km), sigma = {yf[j]:+.3e} /yr",
                                  marker=dict(color="#d62728", size=14, symbol="star")))
+        xk.append([xf[j]]); xw.append([wl(xf[j])])
     else:
         print(f"only {len(np.unique(np.round(kk, 9)))} distinct k in the family: no degree {deg} fit")
     fig.add_hline(y=0.0, line=dict(color="black", width=1, dash="dot"))
-    fig.update_layout(title=f"lowest flowline mode: growth rate against spanwise wavenumber ({label})", xaxis_title="spanwise wavenumber k = 2 pi / wavelength (rad/km)",
-                      yaxis_title="growth rate sigma (/yr)", height=700, template="plotly_white", legend=dict(x=1.02, xanchor="left", y=1, yanchor="top"))
+    ttl = lambda w: f"lowest flowline mode: growth rate against spanwise {'wavelength' if w else 'wavenumber'} ({label})"
+    xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
+    fig.update_layout(title=ttl(False), xaxis_title=xt[0], yaxis_title="growth rate sigma (/yr)", height=700, template="plotly_white",
+                      legend=dict(x=1.02, xanchor="left", y=1, yanchor="top"),
+                      updatemenus=[dict(type="buttons", direction="right", x=0.0, xanchor="left", y=1.12, yanchor="bottom", showactive=True, active=0,
+                                        buttons=[dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis.title.text": xt[0], "xaxis.autorange": True, "title.text": ttl(False)}]),
+                                                 dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis.title.text": xt[1], "xaxis.autorange": True, "title.text": ttl(True)}])])])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
     return fit
