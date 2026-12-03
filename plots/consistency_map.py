@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit [--cache FILE]] [--grad-arrows] [--labels] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -26,6 +26,7 @@ FITINFO = {}
 MIN_DEG = 3          # the lowest degree the automatic choice tries (cubic); fewer rows than that allow: fewer
 POLY_DEG = None      # --deg N: force this polynomial degree for the edge fits (default: chosen by AIC)
 LOCAL_K = 5          # --local K: the continuation beyond an edge's coldest / warmest row is a LOCAL fit to its last K rows (0: the global polynomial continues)
+PHI_K = 1.0          # --phi-k K: --xvar phi, K of (Tb - Tm) at the warmest bed point that count as 1.0 of temperate fraction
 LOCAL_DEG = 2        # --local-deg N: the degree of that local fit (2: the end slope and a curvature; 1: a straight line)
 
 
@@ -388,7 +389,7 @@ def props(path):
     from plot_branch_states import extract
     o = extract(path)
     trap = getattr(np, "trapezoid", None) or np.trapz
-    res = {"area": None, "area_float": None, "tb": None, "theta": None, "deficit": None}
+    res = {"area": None, "area_float": None, "tb": None, "theta": None, "deficit": None, "dmax": None}
     if "xs" in o and "xzb" in o:
         xs, zs, xz, zb = o["xs"], o["zs"], o["xzb"], o["zb"]
         xa = max(xs.min(), xz.min())
@@ -412,6 +413,7 @@ def props(path):
             th = np.clip((tb[sel] - ts_) / den, 0.0, 1.0)
             res["theta"] = float(trap(th, xb[sel]) / L)
             res["deficit"] = float(trap(np.maximum(tm - tb[sel], 0.0), xb[sel]) / L)
+            res["dmax"] = float(np.max(tb[sel] - tm))        # the warmest bed point relative to melting (K): <= 0 for a subtemperate bed, > 0 for a cold-masked bed above melting
     return res
 
 
@@ -424,7 +426,7 @@ def xvar_values(groups, xvar, cache_f):
             cache = json.load(fh)
     except (OSError, ValueError):
         cache = {}
-    key = xvar
+    key = "dmax" if xvar == "phi" else xvar
     vals, pts, ncomp, nmiss = {}, [], 0, 0
     for g in groups:
         m = re.match(r"Tsurf_([0-9.]+)_K", g[0])
@@ -442,6 +444,12 @@ def xvar_values(groups, xvar, cache_f):
             d, xh = num(r.get("d_km")), num(r.get("x_head_km"))
             if d is None or xh is None:
                 continue
+            if xvar == "phi":
+                xglr = num(r.get("x_gl_km"), 548.93) or 548.93
+                if xh < xglr - 0.05:                 # a temperate patch: the temperate fraction itself, exactly as the fraction map (no state needed)
+                    vals[(f, d)] = 1.0 - xh / xglr
+                    pts.append((xh, ts, 1.0 - xh / xglr))
+                    continue
             pth = state_path(f, d)
             k = os.path.normpath(pth)
             if k in cache and not isinstance(cache[k], dict):
@@ -462,6 +470,8 @@ def xvar_values(groups, xvar, cache_f):
             if v is None:
                 nmiss += 1
                 continue
+            if xvar == "phi":
+                v = v / PHI_K                         # no patch: the warmest bed point relative to melting (K) in units of PHI_K
             vals[(f, d)] = v
             pts.append((xh, ts, v))
     with open(cache_f, "w") as fh:
@@ -534,7 +544,8 @@ def unmap_xvar(fig, info, xvar):
     return {"area": "ice area between the lower and upper surface, divide to grounding line (km^2, per m of width)",
             "tb": "mean basal temperature of the grounded bed, divide to grounding line (K)",
             "theta": "thermal index: mean over the grounded bed of (Tb - Tsurf) / (Tm - Tsurf)  (1 = all temperate; = temperate fraction + (1 - f) x normalised mean of the cold bed)",
-            "deficit": "mean basal undercooling Tm - Tb over the grounded bed (K; 0 = all temperate)"}[xvar]
+            "deficit": "mean basal undercooling Tm - Tb over the grounded bed (K; 0 = all temperate)",
+            "phi": f"temperate fraction where a patch exists; with none: warmest bed point minus melting (Tb - Tm)max / {PHI_K:g} K (< 0 subtemperate)"}[xvar]
 
 
 def swap_axes(fig):
@@ -576,9 +587,11 @@ def main():
     xvar, vcache = None, "work/gl_ssa_gl549/consistency_volume_cache.json"
     if "--xvar" in a:
         i = a.index("--xvar"); xvar = a[i + 1]; del a[i:i + 2]
-        if xvar not in ("area", "tb", "theta", "deficit"):
-            sys.exit("--xvar area | tb | theta | deficit")
+        if xvar not in ("area", "tb", "theta", "deficit", "phi"):
+            sys.exit("--xvar area | tb | theta | deficit | phi")
         frac = False
+    if "--phi-k" in a:
+        i = a.index("--phi-k"); globals()["PHI_K"] = float(a[i + 1]); del a[i:i + 2]
     if "--cache" in a:
         i = a.index("--cache"); vcache = a[i + 1]; del a[i:i + 2]
     labels = "--labels" in a                           # the two region labels "no thermal / hydrology state consistent with ..." (off by default)
