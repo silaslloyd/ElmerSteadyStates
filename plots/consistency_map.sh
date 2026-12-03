@@ -8,11 +8,14 @@
 #   TRACKERS=0 bash plots/consistency_map.sh     # without the arrows for the running margin trackers
 #   ORDER=2 bash plots/consistency_map.sh        # force the degree of the edge polynomial fits (default: by AIC; the file gets _o2)
 #   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open
+#   VOL=area bash plots/consistency_map.sh       # x = the ice cross-section (km^2, divide to grounding line) instead of the head position (plots/consistency_volume.py; consistency_area.html)
+#   VOL=tb   bash plots/consistency_map.sh       # x = the mean basal temperature of the grounded bed (K) (consistency_tb.html). The states are read once on tethys, then cached
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
 [ "${FRAC:-1}" = 0 ] && FRAC="" || FRAC=1                  # fraction space by default; FRAC=0 for the head position in km
 NAME=consistency_map${FRAC:+_frac}${ORDER:+_o$ORDER}
+[ -n "$VOL" ] && NAME=consistency_$VOL
 ONLY=${ONLY:-"base p m q n r t margin temperate tchain"}
 if [ "${REMOTE:-1}" = 1 ]; then
     S=""
@@ -31,7 +34,7 @@ if [ "${REMOTE:-1}" = 1 ]; then
             t) S="$S Tsurf_272.15_K $W/branch_gl549s100t/check.csv $W/sweep_gl549s100t/seg_*/sweep.csv $W/sweep_gl549s100t/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t/seg_*/bisect.csv $W/extrap_sweep_gl549s100t*_h*/newton/sweep.csv $W/sweep_gl549s100t_x/seg_*/sweep.csv $W/sweep_gl549s100t_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t_x/seg_*/bisect.csv $W/sweep_gl549s100tx/seg_*/sweep.csv $W/sweep_gl549s100tx/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100tx/seg_*/bisect.csv";;
         esac
     done
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} --out $W/$NAME.html'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; $([ -n "$VOL" ] && echo "python3 plots/consistency_volume.py $S --x $VOL --cache $W/consistency_volume_cache.json --table $W/$NAME.csv" || echo "python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER}") --out $W/$NAME.html'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/$NAME.html" ~/Downloads/ || exit 1
 open ~/Downloads/$NAME.html
