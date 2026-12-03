@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""
+The LOWEST FLOWLINE MODE of a 3D-strip Arnoldi (`ess stability --spanwise`): growth rate sigma (/yr) against the spanwise wavenumber k = 2 pi / wavelength
+(rad/km), one point per mode of the flowline family with the fewest nodes along the flow, and a cubic fit through them. The other modes are drawn in grey.
+
+    python3 plots/plot_mode_branch.py /tmp/modes3d/Z0400n100s5h1g1_d01489.npz [OUT.html]
+    (that file is the stability_all.npz of plots/stability_all_modes.py --spanwise; `BRANCH=1 D3=1 MODES=30 bash plots/stability_modes.sh` fetches it and runs this)
+Flowline families = the number of nodes of each mode's along-flow profile, exactly as plots/plot_mode_3d.py counts them (surface perturbation, real part,
+decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
+    NODES=k      the family with k nodes (default: the fewest nodes among the converged modes)
+    DEG=3        the degree of the polynomial fit (default cubic; needs more distinct k than DEG)
+    ALLMODES=1   include modes that are not converged (default: converged only)
+"""
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+from ess.statefile import StateLayout  # noqa: E402
+from plot_mode_3d import NODE_FIELD, NODE_FLOOR, NODE_PLUS, count_nodes, grid, look, records  # noqa: E402
+
+DEG = int(os.environ.get("DEG", "3"))
+
+
+def node_numbers(z):
+    """the number of nodes of every mode's along-flow profile (as the 3D viewer: the sign changes of the real part of the profile projected on its own
+    across-flow wavelength, + NODE_PLUS for the decaying tail)"""
+    lay = StateLayout.from_npz(z)
+    V = z["vectors"]
+    gids = {b.name: b.gids for b in lay.blocks}
+    diag, frozen = records(z, "diag_"), records(z, "frozen_")
+    tname = next(n for n in lay.names if n.lower() == "temperature")
+    zname = next(n for n in lay.names if n.lower() == "zs")
+    gb = frozen[next(k for k in frozen if k.lower() == "coldtempmask")][0]
+    xb, yb = look(diag, "coordinate 1", gb), look(diag, "coordinate 2", gb)
+    gs = gids[zname]
+    xs, ys = look(diag, "coordinate 1", gs), look(diag, "coordinate 2", gs)
+    ibT = np.searchsorted(gids[tname], gb)
+    use_bed = NODE_FIELD == "bed"
+    nodes = []
+    for i in range(V.shape[1]):
+        sr, si = lay.split(V[:, i].real), lay.split(V[:, i].imag)
+        lam_i = float(z["spanwise_wavelength"][i])
+        xx, yy, nme, ind = (xb, yb, tname, ibT) if use_bed else (xs, ys, zname, None)
+        fr = sr[nme] if ind is None else sr[nme][ind]
+        fi = si[nme] if ind is None else si[nme][ind]
+        _, uy_, Gr = grid(xx, yy, fr)
+        _, _, Gi = grid(xx, yy, fi)
+        ker = np.exp(-2j * np.pi * uy_ / lam_i) if np.isfinite(lam_i) and lam_i > 0 else np.ones(len(uy_))
+        a_ = np.nansum(np.nan_to_num(Gr + 1j * Gi) * ker[:, None], axis=0)
+        nodes.append(count_nodes(a_, NODE_FLOOR)[0] + NODE_PLUS)
+    return np.array(nodes)
+
+
+def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label=""):
+    """k (rad/km), sigma (/yr) of every mode; pick = the boolean mask of the plotted family; writes the page. Returns the fit (peak k, sigma) or None."""
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    other = ~pick & np.isfinite(k)
+    fig.add_trace(go.Scatter(x=k[other], y=sig[other], mode="markers", name="other families",
+                             marker=dict(color="lightgrey", size=7, symbol=["circle" if c else "circle-open" for c in conv[other]]),
+                             text=[f"mode {i}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
+    idx = np.where(pick & np.isfinite(k))[0]
+    fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{label} (modes of this family)",
+                             marker=dict(color="#1f5fbf", size=11, line=dict(width=1, color="white"), symbol=["circle" if c else "circle-open" for c in conv[idx]]),
+                             text=[f"mode {i}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
+                                   + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
+    fit = None
+    kk, ss = k[idx], sig[idx]
+    if len(np.unique(np.round(kk, 9))) > deg:
+        c = np.polyfit(kk, ss, deg)
+        xf = np.linspace(kk.min(), kk.max(), 400)
+        yf = np.polyval(c, xf)
+        j = int(np.argmax(yf))
+        fit = (float(xf[j]), float(yf[j]), c)
+        fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"degree {deg} polynomial fit", line=dict(color="#d62728", width=2.5)))
+        fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", name=f"fit maximum: k = {xf[j]:.4f} rad/km (wavelength {2 * np.pi / xf[j]:.3g} km), sigma = {yf[j]:+.3e} /yr",
+                                 marker=dict(color="#d62728", size=14, symbol="star")))
+    else:
+        print(f"only {len(np.unique(np.round(kk, 9)))} distinct k in the family: no degree {deg} fit")
+    fig.add_hline(y=0.0, line=dict(color="black", width=1, dash="dot"))
+    fig.update_layout(title=f"lowest flowline mode: growth rate against spanwise wavenumber ({label})", xaxis_title="spanwise wavenumber k = 2 pi / wavelength (rad/km)",
+                      yaxis_title="growth rate sigma (/yr)", height=700, template="plotly_white", legend=dict(x=1.02, xanchor="left", y=1, yanchor="top"))
+    fig.write_html(out, include_plotlyjs="cdn")
+    print(f"wrote {out}")
+    return fit
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    f = sys.argv[1]
+    z = np.load(f, allow_pickle=False)
+    out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(f)), "mode_branch.html")
+    sig = np.asarray(z["sigma"]).real
+    conv = np.asarray(z["converged"], bool)
+    nsp = np.asarray(z["spanwise_n"], float)
+    lam = np.asarray(z["spanwise_wavelength"], float) / 1e3
+    nodes = node_numbers(z)
+    k = np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan)
+    allm = os.environ.get("ALLMODES") == "1"
+    usable = np.isfinite(k) & (conv | allm)
+    if not usable.any():
+        raise SystemExit("no usable mode (none converged with a finite wavelength)")
+    K = int(os.environ["NODES"]) if "NODES" in os.environ else int(nodes[usable].min())
+    pick = usable & (nodes == K)
+    print(f"{len(sig)} modes, {int(conv.sum())} converged; families (nodes: modes): " +
+          ", ".join(f"{int(v)}: {int(((nodes == v) & usable).sum())}" for v in sorted(set(nodes[usable]))))
+    print(f"the lowest flowline mode: {K} node{'' if K == 1 else 's'}, {int(pick.sum())} modes")
+    print("  mode   n   wavelength km   k rad/km     sigma /yr   converged")
+    for i in np.where(pick)[0]:
+        print(f"  {i:4d} {int(nsp[i]):3d} {lam[i]:12.4g} {k[i]:10.4f} {sig[i]:+12.4e}   {bool(conv[i])}")
+    fit = branch_page(k, sig, nodes, lam, nsp, conv, pick, out, label=f"{K} node{'' if K == 1 else 's'}")
+    if fit:
+        print(f"cubic fit maximum: k = {fit[0]:.4f} rad/km, wavelength {2 * np.pi / fit[0]:.3g} km, sigma = {fit[1]:+.4e} /yr; coefficients {fit[2]}")
+    if os.environ.get("SHOW", "1") == "1":
+        import webbrowser
+        webbrowser.open("file://" + os.path.abspath(out))
+
+
+if __name__ == "__main__":
+    main()
