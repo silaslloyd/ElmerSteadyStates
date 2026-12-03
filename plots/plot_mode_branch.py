@@ -4,6 +4,8 @@ The LOWEST FLOWLINE MODE of a 3D-strip Arnoldi (`ess stability --spanwise`): gro
 (rad/km), one point per mode of the flowline family with the fewest nodes along the flow, and a cubic fit through them. The other modes are drawn in grey.
 
     python3 plots/plot_mode_branch.py /tmp/modes3d/Z0400n100s5h1g1_d01489.npz [OUT.html]
+    TABLE=modes.csv NOPLOT=1 python3 plots/plot_mode_branch.py stability_all.npz     (on the cluster: only the small table: mode, n, wavelength, sigma, converged, nodes)
+    python3 plots/plot_mode_branch.py modes.csv [OUT.html]                           (on the Mac: plot from the table, no eigenvectors needed)
     (that file is the stability_all.npz of plots/stability_all_modes.py --spanwise; `BRANCH=1 D3=1 MODES=30 bash plots/stability_modes.sh` fetches it and runs this)
 Flowline families = the number of nodes of each mode's along-flow profile, exactly as plots/plot_mode_3d.py counts them (surface perturbation, real part,
 decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
@@ -93,13 +95,25 @@ def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
     f = sys.argv[1]
-    z = np.load(f, allow_pickle=False)
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(f)), "mode_branch.html")
-    sig = np.asarray(z["sigma"]).real
-    conv = np.asarray(z["converged"], bool)
-    nsp = np.asarray(z["spanwise_n"], float)
-    lam = np.asarray(z["spanwise_wavelength"], float) / 1e3
-    nodes = node_numbers(z)
+    if f.endswith(".csv"):                                  # the small table written by TABLE= on the cluster (no eigenvectors needed)
+        T = np.genfromtxt(f, delimiter=",", names=True)
+        sig, nsp, lam, conv, nodes = T["sigma"], T["n"], T["wavelength_km"], T["converged"].astype(bool), T["nodes"]
+    else:
+        z = np.load(f, allow_pickle=False)
+        sig = np.asarray(z["sigma"]).real
+        conv = np.asarray(z["converged"], bool)
+        nsp = np.asarray(z["spanwise_n"], float)
+        lam = np.asarray(z["spanwise_wavelength"], float) / 1e3
+        nodes = node_numbers(z)
+        if os.environ.get("TABLE"):
+            with open(os.environ["TABLE"], "w") as fh:
+                fh.write("mode,n,wavelength_km,sigma,converged,nodes\n")
+                for i in range(len(sig)):
+                    fh.write(f"{i},{int(nsp[i])},{lam[i]:.9g},{sig[i]:.9e},{int(conv[i])},{int(nodes[i])}\n")
+            print(f"wrote the table {os.environ['TABLE']} ({len(sig)} modes)")
+        if os.environ.get("NOPLOT") == "1":
+            return
     k = np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan)
     allm = os.environ.get("ALLMODES") == "1"
     usable = np.isfinite(k) & (conv | allm)

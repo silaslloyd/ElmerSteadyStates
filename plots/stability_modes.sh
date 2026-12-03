@@ -20,11 +20,20 @@ if [ -n "$D3" ]; then
     S3=${S3:-Z0400n100s5h1g1_d01489}
     ST3=${STATE3:-$W/stability_spanwise/${S3%_d*}/$S3.npz}
     mkdir -p /tmp/modes3d
+    if [ -n "$BRANCH" ]; then
+        # BRANCH=1: the eigenvectors stay on tethys (30 modes x the whole 3D strip = GBs); only the table (mode, n, wavelength, sigma, nodes) comes over (a few kB)
+        if [ "${REMOTE:-1}" = 1 ]; then
+            $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise --modes ${MODES:-30} --state $ST3 --spanwise && TABLE=$W/stability/${S3}_spanwise/modes_table.csv NOPLOT=1 python3 plots/plot_mode_branch.py $W/stability/${S3}_spanwise/stability_all.npz'" || exit 1
+            rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${S3}_spanwise/modes_table.csv" /tmp/modes3d/$S3.csv || exit 1
+        fi
+        python3 plots/plot_mode_branch.py /tmp/modes3d/$S3.csv
+        exit
+    fi
     if [ "${REMOTE:-1}" = 1 ]; then
         $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise --modes ${MODES:-6} --state $ST3 --spanwise'" || exit 1
         rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${S3}_spanwise/stability_all.npz" /tmp/modes3d/$S3.npz || exit 1
     fi
-    if [ -n "$BRANCH" ]; then python3 plots/plot_mode_branch.py /tmp/modes3d/$S3.npz; else python3 plots/plot_mode_3d.py /tmp/modes3d/$S3.npz ${MODE:-0}; fi
+    python3 plots/plot_mode_3d.py /tmp/modes3d/$S3.npz ${MODE:-0}
     exit
 fi
 if [ -n "$ALL" ]; then
