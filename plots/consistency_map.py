@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb [--cache FILE]] [--grad-arrows] [--noflip] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb [--cache FILE]] [--grad-arrows] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--out FILE.html]\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -494,6 +494,27 @@ def apply_xvar(fig, pts, xvar):
             else "mean basal temperature of the grounded bed, divide to grounding line (K)")
 
 
+def swap_axes(fig):
+    """transpose the finished figure: every trace's x and y, the heatmaps' / contours' grids, the annotations (and arrows) in data coordinates, the axis titles and ranges"""
+    for tr in fig.data:
+        if tr.x is None or tr.y is None:
+            continue
+        if tr.type in ("heatmap", "contour"):
+            tr.x, tr.y, tr.z = tr.y, tr.x, np.asarray(tr.z).T
+        else:
+            tr.x, tr.y = tr.y, tr.x
+    for an in fig.layout.annotations:
+        if an.xref == "x" and an.yref == "y":
+            an.x, an.y = an.y, an.x
+            if an.axref == "x" and an.ayref == "y":
+                an.ax, an.ay = an.ay, an.ax
+    xa, ya = fig.layout.xaxis, fig.layout.yaxis
+    xt, yt = xa.title.text, ya.title.text
+    xr, yr = xa.range, ya.range
+    fig.update_xaxes(title_text=yt, range=list(yr) if yr is not None else None, autorange=None if yr is not None else True)
+    fig.update_yaxes(title_text=xt, range=list(xr) if xr is not None else None, autorange=None if xr is not None else True)
+
+
 def main():
     a = sys.argv[1:]
     out = "consistency_map.html"
@@ -520,9 +541,12 @@ def main():
     grad_arrows = "--grad-arrows" in a                   # the black arrows along the gradient of ln|mu| in the timescale shading (off by default)
     if grad_arrows:
         a.remove("--grad-arrows")
-    flip = "--noflip" not in a                          # the x axis runs backwards (largest value on the left); --noflip for the old direction
-    if "--noflip" in a:
-        a.remove("--noflip")
+    flip = "--flip" in a                                # the x axis runs backwards (largest value on the left)
+    if flip:
+        a.remove("--flip")
+    swap = "--noswap" not in a                          # x and y swapped: Tsurf on x, the head position / fraction / area / bed T on y; --noswap for the old layout
+    if "--noswap" in a:
+        a.remove("--noswap")
     if "--local" in a:
         i = a.index("--local"); LOCAL_K = int(a[i + 1]); del a[i:i + 2]
     if "--local-deg" in a:
@@ -847,6 +871,8 @@ def main():
             print(f"--xvar {xvar} failed ({e!r}); the x axis stays the head position")
     fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title=xtitle,
                       yaxis_title="surface temperature Tsurf (K)", height=820, margin=dict(b=200), legend=dict(title="point", x=1.02, xanchor="left", y=1, yanchor="top"), plot_bgcolor="#eef1f8")
+    if swap:
+        swap_axes(fig)
     if flip:
         rg = fig.layout.xaxis.range
         if rg is not None and len(rg) == 2:
