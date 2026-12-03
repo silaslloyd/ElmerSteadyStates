@@ -72,7 +72,7 @@ def build(folder, nmodes=20, tol=1e-3, state=None, dt=50.0, n_steps=100, spanwis
         coords = sv.diag if zb is None else records(d, "diag_")
         span = Spanwise(lay, coords, periodic=not walls)
         spec_n = np.array([span.spectrum(X[:, i]) for i in range(X.shape[1])])
-        n_dom = spec_n[:, 1:].argmax(axis=1) + 1
+        n_dom = spec_n.argmax(axis=1)                  # n = 0 (the across-flow mean: the flowline modes) included, as an Arnoldi without the projection finds them; with the projection its energy is 0
         k_, lam = span.wavenumber(n_dom)
         d.update(spanwise_spectrum=spec_n, spanwise_n=n_dom, spanwise_k=k_, spanwise_wavelength=lam, spanwise_width=span.W)
         for i in range(n):

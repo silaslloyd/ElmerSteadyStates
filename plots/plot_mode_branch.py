@@ -85,7 +85,11 @@ def rows_2d(folder):
     keep = sg.imag >= -1e-9 * np.maximum(np.abs(sg), 1e-300)                     # a complex pair is listed with its conjugate: once
     T = float(z["dt"]) * int(z["n_steps"])
     err = np.asarray(z["residual"], float) / np.maximum(np.abs(np.asarray(z["mu"])), 1e-300) / T
-    nodes = node_numbers_2d(z)
+    if "spanwise_n" in z.files:                                                   # a 3D strip's Arnoldi (without the across-flow projection): its modes whose dominant n is 0 = the flowline modes
+        keep &= np.asarray(z["spanwise_n"]) == 0
+        nodes = node_numbers(z) if keep.any() else np.zeros(len(sg), int)
+    else:                                                                          # a 2D flowline Arnoldi
+        nodes = node_numbers_2d(z)
     return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"]))
 
 
@@ -171,6 +175,8 @@ def main():
                 n2 = 0
                 if os.environ.get("TABLE2D"):                                              # the kx = 0 modes of the 2D Arnoldi the strip is based on: n = 0, wavelength inf, ids 1000 + i
                     s2, c2, nd2, e2, p2 = rows_2d(os.environ["TABLE2D"])
+                    if len(s2) == 0:
+                        print(f"*** {os.environ['TABLE2D']}: no mode with n = 0 among its Ritz pairs: no kx = 0 modes added")
                     p3 = float(np.asarray(z["p"])) if "p" in z.files else float("nan")
                     print(f"2D Arnoldi {os.environ['TABLE2D']}: Tsurf {p2:.4f} K; the 3D state: {p3:.4f} K" + ("" if abs(p2 - p3) < 1e-3 else "   *** NOT THE SAME STATE: check D2 ***"))
                     for i in range(len(s2)):
