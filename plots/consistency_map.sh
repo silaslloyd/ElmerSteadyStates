@@ -10,6 +10,7 @@
 #   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open
 #   VOL=area bash plots/consistency_map.sh       # x = the ice cross-section (km^2, divide to grounding line) instead of the head position (the whole map, every layer, converted: consistency_map_area.html)
 #   VOL=tb   bash plots/consistency_map.sh       # x = the mean basal temperature of the grounded bed (K) (consistency_map_tb.html). The states are read once on tethys, then cached
+#   VOL=theta bash plots/consistency_map.sh      # x = the thermal index: mean of (Tb - Tsurf) / (Tm - Tsurf) over the grounded bed (1 = all temperate); VOL=deficit: the mean undercooling Tm - Tb (K)
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
