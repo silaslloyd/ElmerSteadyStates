@@ -23,40 +23,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
-from consistency_map import num, rows_of, tsurf_of  # noqa: E402
-
-
-def state_path(csvfile, d_km):
-    """the state file of a sweep row: <csv folder>/points/state_<d in 100 m>.npz (5 digits; 4 in the older sweeps)"""
-    base = os.path.join(os.path.dirname(csvfile), "points")
-    k = int(round(d_km * 10))
-    for fmt in (f"state_{k:05d}.npz", f"state_{k:04d}.npz"):
-        p = os.path.join(base, fmt)
-        if os.path.exists(p):
-            return p
-    return os.path.join(base, f"state_{k:05d}.npz")
-
-
-def props(path):
-    """what the plots need from one state: the ice area to the grounding line and to the shelf end (km^2) and the mean basal temperature of the grounded bed (K,
-    length-weighted, divide to grounding line); None for what the state lacks"""
-    from plot_branch_states import extract
-    o = extract(path)
-    trap = getattr(np, "trapezoid", None) or np.trapz
-    res = {"area": None, "area_float": None, "tb": None}
-    if "xs" in o and "xzb" in o:
-        xs, zs, xz, zb = o["xs"], o["zs"], o["xzb"], o["zb"]
-        xa = max(xs.min(), xz.min())
-        for key, xe in (("area", o.get("x_gl") or xs.max()), ("area_float", max(xs.max(), xz.max()))):
-            xg = np.linspace(xa, min(xe, xs.max(), xz.max()), 4000)
-            h = np.interp(xg, xs, zs) - np.interp(xg, xz, zb)
-            res[key] = float(trap(np.maximum(h, 0.0), xg) / 1e6)
-    xb, tb = o["xb"], o["Tb"]
-    xe = o.get("x_gl") or xb.max()
-    sel = xb <= xe
-    if sel.sum() > 1:
-        res["tb"] = float(trap(tb[sel], xb[sel]) / (xb[sel].max() - xb[sel].min()))
-    return res
+from consistency_map import num, props, rows_of, state_path, tsurf_of  # noqa: E402
 
 
 def main():
