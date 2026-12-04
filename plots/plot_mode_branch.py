@@ -13,7 +13,7 @@ decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
     DEG=3        the degree of the polynomial fit (default cubic; needs more distinct k than DEG)
     ERRSCALE=1   multiplies the error bars (sigma_err = Arnoldi residual / (|mu| T); they are tiny for converged modes: try 10)
     NODE_PLUS_3D=n  added to the 3D modes' sign changes (default NODE_PLUS - 1 = 0: the lowest family has 1 node, like the 2D modes; 1 = the old count, one more)
-    FITW=0       an unweighted fit (default: weighted by 1/sigma_err, so the modes with small errors count most; errors below FITFLOOR=0.02 x the family's sigma range count as that)
+    FITW=0       an unweighted fit (default: weighted by 1/sigma_err, so the modes with small errors count most; errors below FITFLOOR=0.0005 x the family's sigma range count as that)
     CONVONLY=1   leave out the modes that are not converged (default: all modes, unconverged as open symbols)
 """
 import os
@@ -99,7 +99,7 @@ def rows_2d(folder):
 
 FIT = os.environ.get("FIT", "spline")                                  # spline: a cubic spline THROUGH the converged points (default); poly: the least-squares polynomial of degree DEG
 FITW = os.environ.get("FITW", "1") != "0"
-FITFLOOR = float(os.environ.get("FITFLOOR", "0.02"))
+FITFLOOR = float(os.environ.get("FITFLOOR", "0.0005"))
 ERRSCALE = float(os.environ.get("ERRSCALE", "1"))
 
 
@@ -146,22 +146,22 @@ def branch_page(datasets, out, deg=DEG, label=""):
                                        + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
         xk.append(k[idx]); xw.append(wl(k[idx]))
         kk, ss = k[idx], sig[idx]
-        fitsel = np.where(conv[idx])[0] if conv[idx].sum() >= 4 else np.arange(len(idx))        # through the converged modes (all of them if fewer than 4 have converged)
-        kf, sf = kk[fitsel], ss[fitsel]
+        kf, sf = kk, ss
+        ee = np.asarray(err[idx], float) / ERRSCALE
+        rng_ = max(float(np.ptp(ss)), 1e-12)
+        floor_ = FITFLOOR * rng_                                       # a converged mode: its error is this small, so the curve goes through it
+        ee = np.where(conv[idx], floor_, np.where(np.isfinite(ee), np.maximum(ee, floor_), 0.1 * rng_))      # an unconverged one: its own error (0.1 x the range if unknown): the curve only passes within it
         if FIT == "poly" and len(np.unique(np.round(kf, 9))) > deg:
-            c = np.polyfit(kf, sf, deg)
+            c = np.polyfit(kf, sf, deg, w=1.0 / ee)
             fx = lambda t, c=c: np.polyval(c, t)                       # noqa: E731
             fname = f"degree {deg} fit"
         elif FIT != "poly" and len(kf) >= 3:
-            if len(kf) >= 4:
-                from scipy.interpolate import CubicSpline
-                cs = CubicSpline(kf, sf, bc_type="not-a-knot")          # smooth and through every point
-                fx = cs
-                c = cs.c
-            else:
-                c = np.polyfit(kf, sf, len(kf) - 1)
-                fx = lambda t, c=c: np.polyval(c, t)                   # noqa: E731
-            fname = f"cubic spline through {len(kf)} modes" if len(kf) >= 4 else "parabola through 3 modes"
+            from scipy.interpolate import UnivariateSpline
+            sp = UnivariateSpline(kf, sf, w=1.0 / ee, k=min(3, len(kf) - 1), s=float(len(kf)))      # smoothing spline, weights 1/error: through the converged points, within the errors of the others
+            fx = sp
+            c = None
+            nc = int(conv[idx].sum())
+            fname = f"spline: through the {nc} converged mode{'s' if nc != 1 else ''}, within the error of the others"
         else:
             fx = None
         if fx is not None:
