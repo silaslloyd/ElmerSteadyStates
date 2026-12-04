@@ -13,6 +13,7 @@ decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
     DEG=3        the degree of the polynomial fit (default cubic; needs more distinct k than DEG)
     ERRSCALE=1   multiplies the error bars (sigma_err = Arnoldi residual / (|mu| T); they are tiny for converged modes: try 10)
     NODE_PLUS_3D=n  added to the 3D modes' sign changes (default NODE_PLUS - 1 = 0: the lowest family has 1 node, like the 2D modes; 1 = the old count, one more)
+    FITW=0       an unweighted fit (default: weighted by 1/sigma_err, so the modes with small errors count most; errors below FITFLOOR=0.02 x the family's sigma range count as that)
     CONVONLY=1   leave out the modes that are not converged (default: all modes, unconverged as open symbols)
 """
 import os
@@ -96,6 +97,8 @@ def rows_2d(folder):
     return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"]))
 
 
+FITW = os.environ.get("FITW", "1") != "0"
+FITFLOOR = float(os.environ.get("FITFLOOR", "0.02"))
 ERRSCALE = float(os.environ.get("ERRSCALE", "1"))
 
 
@@ -135,7 +138,14 @@ def branch_page(datasets, out, deg=DEG, label=""):
         xk.append(k[idx]); xw.append(wl(k[idx]))
         kk, ss = k[idx], sig[idx]
         if len(np.unique(np.round(kk, 9))) > deg:
-            c = np.polyfit(kk, ss, deg)
+            ee = err[idx] / ERRSCALE                           # weights 1/error: the modes with small errors count most. An error below FITFLOOR x (the family's sigma range) counts as that (the residual of a
+            fl = FITFLOOR * max(float(np.ptp(ss)), 1e-12)      # converged mode is tiny, and a weight of 1e60 would make the others irrelevant); no error known: the largest one
+            if FITW and np.isfinite(ee).any():
+                ee = np.where(np.isfinite(ee), ee, np.nanmax(ee))
+                c = np.polyfit(kk, ss, deg, w=1.0 / np.maximum(ee, fl))
+                print(f"{nm}: the degree {deg} fit is weighted by 1/error (errors {np.nanmin(ee):.1e} .. {np.nanmax(ee):.1e} /yr, floor {fl:.1e}); FITW=0 for an unweighted fit")
+            else:
+                c = np.polyfit(kk, ss, deg)
             xf = np.linspace(kk.min(), kk.max(), 400)
             yf = np.polyval(c, xf)
             j = int(np.argmax(yf))
