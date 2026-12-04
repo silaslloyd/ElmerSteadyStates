@@ -75,6 +75,7 @@ def cluster_profiles(P, order, tol):
 
 
 NODE_FLOOR = float(os.environ.get("NODE_FLOOR", "1e-3"))   # env NODE_FLOOR: a node is counted where the profile is above this fraction of its maximum (the decaying tail up to there is included)
+NODE_LOBE = float(os.environ.get("NODE_LOBE", "0.03"))   # env NODE_LOBE: a lobe (run of one sign) must peak above this fraction of the profile maximum to count: wiggles of noise around zero are ignored (0: every sign change counts)
 NODE_PLUS = int(os.environ.get("NODE_PLUS", "1"))          # env NODE_PLUS: added to the sign changes: the decay of the tail to zero counts as a node (0 to count only the sign changes)
 NODE_FIELD = os.environ.get("NODE_FIELD", "surface")      # env NODE_FIELD=bed: the nodes counted on the bed temperature profile instead of the surface perturbation
 INTERP = os.environ.get("INTERP", "cubic")                 # env INTERP=linear: the colour surface between the modes (cubic: Clough-Tocher, smooth; clipped to the range of the modes' sigma)
@@ -102,6 +103,20 @@ def growth_colorscale(zmin, zmax):
     return sc
 
 
+def sign_changes(p, lobe):
+    """the sign changes of a profile that are robust to noise: a run of one sign counts only if its peak |p| reaches `lobe`; the weaker runs (wiggles around zero) are dropped
+    and the runs of the same sign on either side of them merge, so a noisy zero crossing is one node, not three"""
+    p = np.asarray(p, float)
+    p = p[p != 0]
+    if len(p) < 2:
+        return 0
+    s = np.sign(p)
+    cut = np.flatnonzero(s[1:] != s[:-1]) + 1
+    runs = np.split(np.arange(len(p)), cut)
+    sg = [int(s[r[0]]) for r in runs if np.abs(p[r]).max() >= lobe]
+    return int(sum(1 for a, b in zip(sg[:-1], sg[1:]) if a != b))
+
+
 def count_nodes(a, floor):
     """The nodes (sign changes) of a complex along-flow profile a(x): the global complex phase is rotated away so that the real part is the
     dominant one, then the sign changes of the real part between the points where |a| >= floor x max|a| (so the decaying tail counts as far
@@ -117,9 +132,7 @@ def count_nodes(a, floor):
         if k_ == 1 and np.linalg.norm(r.imag) < 1e-3 * np.linalg.norm(r.real):
             out.append(0)                                                    # a real mode: its imaginary part is only noise
             continue
-        s = np.sign(part[keep])
-        s = s[s != 0]
-        out.append(int(np.sum(s[1:] != s[:-1])))
+        out.append(sign_changes(part[keep], NODE_LOBE * np.abs(part).max()))
     return out[0], out[1]
 
 
