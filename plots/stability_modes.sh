@@ -12,6 +12,7 @@
 #       surface perturbation over x and y, the across-flow spectrum, growth rate against wavelength (plots/plot_mode_3d.py, plotted HERE). MODES=n pairs (default 6);
 #       BRANCH=1 MAP=1: instead a colour map of the growth rate only (nodes along the flow against k, the lower panel of the 3D viewer, from the eigenvalue table only; plots/plot_mode_map.py); MODES=n pairs (default 30)
 #       BRANCH=1: the modes of the 2D flowline Arnoldi the strip is based on (D2=state_01489, work/gl_ssa_gl549/stability/state_01489, MODES2D pairs) are added as the kx = 0 modes (2D0, 2D1 ... in the plots); D2= leaves them out
+#       BRANCH=1 (no MAP): the line plot also takes the 300 km strip (S3B=Z0400w300n100s5h1g1_d01489; S3B= leaves it out), each run with its own fit and maximum
 #       BRANCH=1 MAP=3: the same as a 3D plot (x nodes, y k, z sigma) with an error bar on every mode from its Arnoldi residual (plots/plot_mode_map3d.py; ERRSCALE=n enlarges the bars)
 #       BRANCH=1: instead the lowest flowline mode only, growth rate against the spanwise wavenumber with a cubic fit (plots/plot_mode_branch.py; NODES=k another family, DEG=n)
 #       S3 (default Z0400n100s5h1g1_d01489) the run's label, STATE3 the state it linearised at.
@@ -26,11 +27,18 @@ if [ -n "$D3" ]; then
     if [ -n "$BRANCH" ]; then
         D2=${D2-state_01489}      # the 2D flowline Arnoldi the strip is based on (work/gl_ssa_gl549/stability/<D2>, jobs/flowline_stability.cmd on the strip's FROM_STATE): its modes are added as kx = 0; D2=<strip label> its own unprojected Arnoldi instead (n = 0 modes); D2= (empty) leaves them out
         # BRANCH=1: the eigenvectors stay on tethys (30 modes x the whole 3D strip = GBs); only the table (mode, n, wavelength, sigma, nodes) comes over (a few kB)
-        if [ "${REMOTE:-1}" = 1 ]; then
-            $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise --modes ${MODES:-30} --state $ST3 --spanwise && T2D= ${D2:+&& if [ -d $W/stability/$D2 ]; then if ( case $D2 in state_*) [ -f $W/stability/$D2/stability.npz ] && [ -f $W/stability/$D2/stability_all.npz ] || python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state ${STATE2D:-work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/$D2.npz};; *) python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state $ST3 --spanwise;; esac ); then T2D=$W/stability/$D2; else echo COULD NOT make the kx = 0 modes from $W/stability/$D2: left out; fi; else echo NO folder $W/stability/$D2: no kx = 0 modes, set D2=its folder name; fi} && TABLE=$W/stability/${S3}_spanwise/modes_table.csv TABLE2D=\$T2D NOPLOT=1 python3 plots/plot_mode_branch.py $W/stability/${S3}_spanwise/stability_all.npz'" || { echo "the tethys step failed (see above)"; exit 1; }
-            rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${S3}_spanwise/modes_table.csv" /tmp/modes3d/$S3.csv || exit 1
-        fi
-        python3 plots/plot_mode_$([ -n "$MAP" ] && echo map$([ "$MAP" = 3 ] && echo 3d) || echo branch).py /tmp/modes3d/$S3.csv
+        # the runs on the line plot: S3 and, unless MAP is set (the colour maps are of one run), the 300 km strip S3B (S3B= leaves it out); each fit on its own
+        S3B=${S3B-Z0400w300n100s5h1g1_d01489}; [ -n "$MAP" ] && S3B=""
+        CSVS=""
+        for R in $S3 $S3B; do
+            ST=$W/stability_spanwise/${R%_d*}/$R.npz; [ "$R" = "$S3" ] && ST=$ST3
+            CSVS="$CSVS /tmp/modes3d/$R.csv"
+            if [ "${REMOTE:-1}" = 1 ]; then
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${R}_spanwise --modes ${MODES:-30} --state $ST --spanwise && T2D= ${D2:+&& if [ -d $W/stability/$D2 ]; then if ( case $D2 in state_*) [ -f $W/stability/$D2/stability.npz ] && [ -f $W/stability/$D2/stability_all.npz ] || python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state ${STATE2D:-work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/$D2.npz};; *) python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state $ST --spanwise;; esac ); then T2D=$W/stability/$D2; else echo COULD NOT make the kx = 0 modes from $W/stability/$D2: left out; fi; else echo NO folder $W/stability/$D2: no kx = 0 modes, set D2=its folder name; fi} && TABLE=$W/stability/${R}_spanwise/modes_table.csv TABLE2D=\$T2D NOPLOT=1 python3 plots/plot_mode_branch.py $W/stability/${R}_spanwise/stability_all.npz'" || { echo "the tethys step failed (see above)"; exit 1; }
+    rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${R}_spanwise/modes_table.csv" /tmp/modes3d/$R.csv || exit 1
+            fi
+        done
+        python3 plots/plot_mode_$([ -n "$MAP" ] && echo map$([ "$MAP" = 3 ] && echo 3d) || echo branch).py $CSVS
         exit
     fi
     if [ "${REMOTE:-1}" = 1 ]; then

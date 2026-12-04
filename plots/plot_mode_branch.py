@@ -5,7 +5,7 @@ The LOWEST FLOWLINE MODE of a 3D-strip Arnoldi (`ess stability --spanwise`): gro
 
     python3 plots/plot_mode_branch.py /tmp/modes3d/Z0400n100s5h1g1_d01489.npz [OUT.html]
     TABLE=modes.csv [TABLE2D=work/gl_ssa_gl549/stability/state_01489] NOPLOT=1 python3 plots/plot_mode_branch.py stability_all.npz     (on the cluster: only the small table: mode, n, wavelength, sigma, converged, nodes)
-    python3 plots/plot_mode_branch.py modes.csv [OUT.html]                           (on the Mac: plot from the table, no eigenvectors needed)
+    python3 plots/plot_mode_branch.py modes.csv [more.csv ...] [OUT.html]            (on the Mac: plot from the table(s), no eigenvectors needed; several runs on one page, each with its own fit; w300 in a file name: the 300 km strip)
     (that file is the stability_all.npz of plots/stability_all_modes.py --spanwise; `BRANCH=1 D3=1 MODES=30 bash plots/stability_modes.sh` fetches it and runs this)
 Flowline families = the number of nodes of each mode's along-flow profile, exactly as plots/plot_mode_3d.py counts them (surface perturbation, real part,
 decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
@@ -97,41 +97,49 @@ def mode_label(ids, i):
     return f"2D mode {int(ids[i]) - 1000}" if ids is not None and ids[i] >= 1000 else f"mode {int(i) if ids is None else int(ids[i])}"
 
 
-def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label="", ids=None):
-    """k (rad/km), sigma (/yr) of every mode; pick = the boolean mask of the plotted family; writes the page. Returns the fit (peak k, sigma) or None."""
+def branch_page(datasets, out, deg=DEG, label=""):
+    """datasets: list of dicts (name, k [rad/km], sig [/yr], nodes, lam, nsp, conv, pick, ids), one per Arnoldi run (the 100 km and the 300 km strip ...): the family of each as points
+    (circle = converged, open = not), its own polynomial fit and maximum, the other families in grey. Writes the page. Returns {name: (peak k, peak sigma, coefficients)}"""
     import plotly.graph_objects as go
     fig = go.Figure()
+
     def wl(a):                                                 # k (rad/km) -> wavelength (km), none for k = 0 (the 2D modes); the page has a toggle between the two x variables
         a = np.asarray(a, float)
         with np.errstate(divide="ignore", invalid="ignore"):
             return np.where(a > 0, 2 * np.pi / a, np.nan)
+
+    COL = [("#1f5fbf", "#d62728", "circle"), ("#e07b00", "#6a1b9a", "square"), ("#2e8b57", "#8b4513", "diamond")]
     xk, xw = [], []                                            # the x of every trace in k and in wavelength, for the toggle buttons
-    other = ~pick & np.isfinite(k)
-    fig.add_trace(go.Scatter(x=k[other], y=sig[other], mode="markers", name="other families",
-                             marker=dict(color="lightgrey", size=7, symbol=["circle" if c else "circle-open" for c in conv[other]]),
-                             text=[f"{mode_label(ids, i)}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
-    xk.append(k[other]); xw.append(wl(k[other]))
-    idx = np.where(pick & np.isfinite(k))[0]
-    fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{label} (modes of this family)",
-                             marker=dict(color="#1f5fbf", size=11, line=dict(width=1, color="white"), symbol=["circle" if c else "circle-open" for c in conv[idx]]),
-                             text=[f"{mode_label(ids, i)}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
-                                   + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
-    xk.append(k[idx]); xw.append(wl(k[idx]))
-    fit = None
-    kk, ss = k[idx], sig[idx]
-    if len(np.unique(np.round(kk, 9))) > deg:
-        c = np.polyfit(kk, ss, deg)
-        xf = np.linspace(kk.min(), kk.max(), 400)
-        yf = np.polyval(c, xf)
-        j = int(np.argmax(yf))
-        fit = (float(xf[j]), float(yf[j]), c)
-        fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"degree {deg} polynomial fit", line=dict(color="#d62728", width=2.5)))
-        xk.append(xf); xw.append(wl(xf))
-        fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", name=f"fit maximum: k = {xf[j]:.4f} rad/km (wavelength {(2 * np.pi / xf[j]) if xf[j] > 0 else float('inf'):.3g} km), sigma = {yf[j]:+.3e} /yr",
-                                 marker=dict(color="#d62728", size=14, symbol="star")))
-        xk.append([xf[j]]); xw.append([wl(xf[j])])
-    else:
-        print(f"only {len(np.unique(np.round(kk, 9)))} distinct k in the family: no degree {deg} fit")
+    fits = {}
+    for di, d in enumerate(datasets):
+        col, fcol, sym = COL[di % len(COL)]
+        k, sig, nodes, lam, nsp, conv, pick, ids, nm = d["k"], d["sig"], d["nodes"], d["lam"], d["nsp"], d["conv"], d["pick"], d["ids"], d["name"]
+        other = ~pick & np.isfinite(k)
+        fig.add_trace(go.Scatter(x=k[other], y=sig[other], mode="markers", name=f"{nm}: other families", legendgroup=nm,
+                                 marker=dict(color="lightgrey", size=7, symbol=[(("triangle-up" if nsp[i] == 0 else sym) + ("" if conv[i] else "-open")) for i in np.where(other)[0]]),
+                                 text=[f"{nm}, {mode_label(ids, i)}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
+        xk.append(k[other]); xw.append(wl(k[other]))
+        idx = np.where(pick & np.isfinite(k))[0]
+        fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{nm}: {label}", legendgroup=nm,
+                                 marker=dict(color=col, size=11, line=dict(width=1, color="white"), symbol=[(("triangle-up" if nsp[i] == 0 else sym) + ("" if conv[i] else "-open")) for i in idx]),
+                                 text=[f"{nm}, {mode_label(ids, i)}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
+                                       + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
+        xk.append(k[idx]); xw.append(wl(k[idx]))
+        kk, ss = k[idx], sig[idx]
+        if len(np.unique(np.round(kk, 9))) > deg:
+            c = np.polyfit(kk, ss, deg)
+            xf = np.linspace(kk.min(), kk.max(), 400)
+            yf = np.polyval(c, xf)
+            j = int(np.argmax(yf))
+            fits[nm] = (float(xf[j]), float(yf[j]), c)
+            fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"{nm}: degree {deg} fit", legendgroup=nm, line=dict(color=fcol, width=2.5)))
+            xk.append(xf); xw.append(wl(xf))
+            fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", legendgroup=nm,
+                                     name=f"{nm}: fit maximum k = {xf[j]:.4f} rad/km (wavelength {(2 * np.pi / xf[j]) if xf[j] > 0 else float('inf'):.3g} km), sigma = {yf[j]:+.3e} /yr",
+                                     marker=dict(color=fcol, size=14, symbol="star")))
+            xk.append([xf[j]]); xw.append([wl(xf[j])])
+        else:
+            print(f"{nm}: only {len(np.unique(np.round(kk, 9)))} distinct k in the family: no degree {deg} fit")
     fig.add_hline(y=0.0, line=dict(color="black", width=1, dash="dot"))
     ttl = lambda w: f"lowest flowline mode: growth rate against spanwise {'wavelength' if w else 'wavenumber'} ({label})"
     xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
@@ -146,12 +154,51 @@ def branch_page(k, sig, nodes, lam, nsp, conv, pick, out, deg=DEG, label="", ids
                                        dict(label="log x", method="relayout", args=[{"xaxis.type": "log", "xaxis.autorange": True}])])])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
-    return fit
+    return fits
+
+
+def load_table(f):
+    """one run's table: the arrays of branch_page (k with k = 0 for the n = 0 modes), a name from the file name (w300 in it: the 300 km strip)"""
+    import re
+    T = np.genfromtxt(f, delimiter=",", names=True)
+    sig, nsp, lam, conv, nodes, ids = T["sigma"], T["n"], T["wavelength_km"], T["converged"].astype(bool), T["nodes"], T["mode"].astype(int)
+    k = np.where(nsp == 0, 0.0, np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan))      # n = 0: the 2D modes, k = 0
+    m = re.search(r"w(\d+)", os.path.basename(f))
+    return dict(name=f"{m.group(1)} km strip" if m else "100 km strip", k=k, sig=sig, nodes=nodes, lam=lam, nsp=nsp, conv=conv, ids=ids)
+
+
+def plot_tables(files, out):
+    """the lowest flowline family of one or several runs' tables (plots/plot_mode_branch.py A.csv [B.csv ...] [OUT.html])"""
+    allm = os.environ.get("ALLMODES") == "1"
+    D = [load_table(f) for f in files]
+    for d in D:
+        d["usable"] = np.isfinite(d["k"]) & (d["conv"] | allm)
+        if not d["usable"].any():
+            raise SystemExit(f"{d['name']}: no usable mode (none converged with a finite wavelength)")
+    K = int(os.environ["NODES"]) if "NODES" in os.environ else min(int(d["nodes"][d["usable"]].min()) for d in D)
+    for d in D:
+        d["pick"] = d["usable"] & (d["nodes"] == K)
+        print(f"{d['name']}: {len(d['sig'])} modes, {int(d['conv'].sum())} converged; families (nodes: modes): " +
+              ", ".join(f"{int(v)}: {int(((d['nodes'] == v) & d['usable']).sum())}" for v in sorted(set(d['nodes'][d['usable']]))))
+        print(f"  the family with {K} node{'' if K == 1 else 's'}: {int(d['pick'].sum())} modes")
+        print("    mode        n   wavelength km   k rad/km     sigma /yr   converged")
+        for i in np.where(d["pick"])[0]:
+            print(f"    {mode_label(d['ids'], i):>9s} {int(d['nsp'][i]):3d} {d['lam'][i]:12.4g} {d['k'][i]:10.4f} {d['sig'][i]:+12.4e}   {bool(d['conv'][i])}")
+    fits = branch_page(D, out, label=f"{K} node{'' if K == 1 else 's'}")
+    for nm, fit in fits.items():
+        print(f"{nm}: cubic fit maximum k = {fit[0]:.4f} rad/km, wavelength {(2 * np.pi / fit[0]) if fit[0] > 0 else float('inf'):.3g} km, sigma = {fit[1]:+.4e} /yr")
+    if os.environ.get("SHOW", "1") == "1":
+        import webbrowser
+        webbrowser.open("file://" + os.path.abspath(out))
 
 
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
+    csvs = [a for a in sys.argv[1:] if a.endswith(".csv")]
+    if csvs and not os.environ.get("TABLE"):
+        outs = [a for a in sys.argv[1:] if a.endswith(".html")]
+        return plot_tables(csvs, outs[0] if outs else os.path.join(os.path.dirname(os.path.abspath(csvs[0])), "mode_branch.html"))
     f = sys.argv[1]
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(f)), "mode_branch.html")
     if f.endswith(".csv"):                                  # the small table written by TABLE= on the cluster (no eigenvectors needed)
@@ -185,25 +232,7 @@ def main():
             print(f"wrote the table {os.environ['TABLE']} ({len(sig)} modes" + (f" + {n2} 2D modes)" if n2 else ")"))
         if os.environ.get("NOPLOT") == "1":
             return
-    k = np.where(nsp == 0, 0.0, np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan))      # n = 0: the 2D modes, k = 0
-    allm = os.environ.get("ALLMODES") == "1"
-    usable = np.isfinite(k) & (conv | allm)
-    if not usable.any():
-        raise SystemExit("no usable mode (none converged with a finite wavelength)")
-    K = int(os.environ["NODES"]) if "NODES" in os.environ else int(nodes[usable].min())
-    pick = usable & (nodes == K)
-    print(f"{len(sig)} modes, {int(conv.sum())} converged; families (nodes: modes): " +
-          ", ".join(f"{int(v)}: {int(((nodes == v) & usable).sum())}" for v in sorted(set(nodes[usable]))))
-    print(f"the lowest flowline mode: {K} node{'' if K == 1 else 's'}, {int(pick.sum())} modes")
-    print("  mode   n   wavelength km   k rad/km     sigma /yr   converged")
-    for i in np.where(pick)[0]:
-        print(f"  {mode_label(ids, i):>9s} {int(nsp[i]):3d} {lam[i]:12.4g} {k[i]:10.4f} {sig[i]:+12.4e}   {bool(conv[i])}")
-    fit = branch_page(k, sig, nodes, lam, nsp, conv, pick, out, label=f"{K} node{'' if K == 1 else 's'}", ids=ids)
-    if fit:
-        print(f"cubic fit maximum: k = {fit[0]:.4f} rad/km, wavelength {(2 * np.pi / fit[0]) if fit[0] > 0 else float('inf'):.3g} km (k = 0: the 2D flowline modes), sigma = {fit[1]:+.4e} /yr; coefficients {fit[2]}")
-    if os.environ.get("SHOW", "1") == "1":
-        import webbrowser
-        webbrowser.open("file://" + os.path.abspath(out))
+    raise SystemExit("plot from the table: python3 plots/plot_mode_branch.py modes.csv (write it with TABLE=modes.csv NOPLOT=1 first)")
 
 
 if __name__ == "__main__":
