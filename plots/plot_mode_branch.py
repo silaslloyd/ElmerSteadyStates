@@ -97,6 +97,7 @@ def rows_2d(folder):
     return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"]))
 
 
+FIT = os.environ.get("FIT", "spline")                                  # spline: a cubic spline THROUGH the converged points (default); poly: the least-squares polynomial of degree DEG
 FITW = os.environ.get("FITW", "1") != "0"
 FITFLOOR = float(os.environ.get("FITFLOOR", "0.02"))
 ERRSCALE = float(os.environ.get("ERRSCALE", "1"))
@@ -131,33 +132,51 @@ def branch_page(datasets, out, deg=DEG, label=""):
                                  text=[f"{nm}, {mode_label(ids, i)}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
         xk.append(k[other]); xw.append(wl(k[other]))
         idx = np.where(pick & np.isfinite(k))[0]
+        best = {}                                              # only the highest point of each wavelength (k) is plotted and fitted
+        for i in idx:
+            q = round(float(k[i]), 7)
+            if q not in best or sig[i] > sig[best[q]]:
+                best[q] = i
+        if len(best) < len(idx):
+            print(f"{nm}: {len(idx) - len(best)} lower point(s) at a wavelength that has a higher one are left out")
+        idx = np.array(sorted(best.values(), key=lambda i: k[i]), int)
         fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{nm}: {label}", legendgroup=nm, error_y=eb(idx, col),
                                  marker=dict(color=col, size=11, line=dict(width=1, color="white"), symbol=[(("triangle-up" if nsp[i] == 0 else sym) + ("" if conv[i] else "-open")) for i in idx]),
                                  text=[f"{nm}, {mode_label(ids, i)}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
                                        + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
         xk.append(k[idx]); xw.append(wl(k[idx]))
         kk, ss = k[idx], sig[idx]
-        if len(np.unique(np.round(kk, 9))) > deg:
-            ee = err[idx] / ERRSCALE                           # weights 1/error: the modes with small errors count most. An error below FITFLOOR x (the family's sigma range) counts as that (the residual of a
-            fl = FITFLOOR * max(float(np.ptp(ss)), 1e-12)      # converged mode is tiny, and a weight of 1e60 would make the others irrelevant); no error known: the largest one
-            if FITW and np.isfinite(ee).any():
-                ee = np.where(np.isfinite(ee), ee, np.nanmax(ee))
-                c = np.polyfit(kk, ss, deg, w=1.0 / np.maximum(ee, fl))
-                print(f"{nm}: the degree {deg} fit is weighted by 1/error (errors {np.nanmin(ee):.1e} .. {np.nanmax(ee):.1e} /yr, floor {fl:.1e}); FITW=0 for an unweighted fit")
+        fitsel = np.where(conv[idx])[0] if conv[idx].sum() >= 4 else np.arange(len(idx))        # through the converged modes (all of them if fewer than 4 have converged)
+        kf, sf = kk[fitsel], ss[fitsel]
+        if FIT == "poly" and len(np.unique(np.round(kf, 9))) > deg:
+            c = np.polyfit(kf, sf, deg)
+            fx = lambda t, c=c: np.polyval(c, t)                       # noqa: E731
+            fname = f"degree {deg} fit"
+        elif FIT != "poly" and len(kf) >= 3:
+            if len(kf) >= 4:
+                from scipy.interpolate import CubicSpline
+                cs = CubicSpline(kf, sf, bc_type="not-a-knot")          # smooth and through every point
+                fx = cs
+                c = cs.c
             else:
-                c = np.polyfit(kk, ss, deg)
-            xf = np.linspace(kk.min(), kk.max(), 400)
-            yf = np.polyval(c, xf)
+                c = np.polyfit(kf, sf, len(kf) - 1)
+                fx = lambda t, c=c: np.polyval(c, t)                   # noqa: E731
+            fname = f"cubic spline through {len(kf)} modes" if len(kf) >= 4 else "parabola through 3 modes"
+        else:
+            fx = None
+        if fx is not None:
+            xf = np.linspace(kf.min(), kf.max(), 600)
+            yf = fx(xf)
             j = int(np.argmax(yf))
             fits[nm] = (float(xf[j]), float(yf[j]), c)
-            fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"{nm}: degree {deg} fit", legendgroup=nm, line=dict(color=fcol, width=2.5)))
+            fig.add_trace(go.Scatter(x=xf, y=yf, mode="lines", name=f"{nm}: {fname}", legendgroup=nm, line=dict(color=fcol, width=2.5)))
             xk.append(xf); xw.append(wl(xf))
             fig.add_trace(go.Scatter(x=[xf[j]], y=[yf[j]], mode="markers", legendgroup=nm,
                                      name=f"{nm}: fit maximum k = {xf[j]:.4f} rad/km (wavelength {(2 * np.pi / xf[j]) if xf[j] > 0 else float('inf'):.3g} km), sigma = {yf[j]:+.3e} /yr",
                                      marker=dict(color=fcol, size=14, symbol="star")))
             xk.append([xf[j]]); xw.append([wl(xf[j])])
         else:
-            print(f"{nm}: only {len(np.unique(np.round(kk, 9)))} distinct k in the family: no degree {deg} fit")
+            print(f"{nm}: only {len(kf)} point(s) to fit: no curve")
     fig.add_trace(go.Scatter(x=[0.0], y=[0.0], mode="markers", name="origin (k = 0, sigma = 0)", marker=dict(color="black", size=10, symbol="cross"),
                              hovertext=["k = 0, sigma = 0 (wavelength infinite: not drawn on the wavelength axis, nor on a log x axis)"], hoverinfo="text"))
     xk.append([0.0]); xw.append([np.nan])
@@ -208,7 +227,7 @@ def plot_tables(files, out):
             print(f"    {mode_label(d['ids'], i):>9s} {int(d['nsp'][i]):3d} {d['lam'][i]:12.4g} {d['k'][i]:10.4f} {d['sig'][i]:+12.4e}   {bool(d['conv'][i])}")
     fits = branch_page(D, out, label=f"{K} node{'' if K == 1 else 's'}")
     for nm, fit in fits.items():
-        print(f"{nm}: cubic fit maximum k = {fit[0]:.4f} rad/km, wavelength {(2 * np.pi / fit[0]) if fit[0] > 0 else float('inf'):.3g} km, sigma = {fit[1]:+.4e} /yr")
+        print(f"{nm}: fit maximum k = {fit[0]:.4f} rad/km, wavelength {(2 * np.pi / fit[0]) if fit[0] > 0 else float('inf'):.3g} km, sigma = {fit[1]:+.4e} /yr")
     if os.environ.get("SHOW", "1") == "1":
         import webbrowser
         webbrowser.open("file://" + os.path.abspath(out))
