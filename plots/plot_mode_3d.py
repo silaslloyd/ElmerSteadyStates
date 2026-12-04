@@ -229,54 +229,69 @@ def main():
         lead = np.array(sorted(cells.values()))
         kw = 2 * np.pi / lam                                                       # the spanwise wavenumber 2 pi / wavelength (rad/km)
         px, py, pz = np.log10(np.maximum(nb[lead].astype(float), 0.5)), np.log10(kw[lead]), sigma.real[lead]     # x: nodes along the flow, y: the spanwise wavenumber k (both log10)
-        zmax_, zmin_ = float(pz.max()), float(pz.min())
-        zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_                     # symmetric about 0 when there are growing modes: the greys saturate at -max
-        csc = growth_colorscale(zmin_, zmax_)
-        gx = np.linspace(px.min(), px.max(), 300)
-        y0, y1 = (py.min(), py.max()) if np.ptp(py) > 0 else (py.min() - 0.5, py.max() + 0.5)
-        gy = np.linspace(y0, y1, 120)
-        Zi = None
-        try:                                                                       # linear interpolation between the points (Delaunay), on axes scaled to 0..1
-            from scipy.interpolate import griddata
-            sx_, sy_ = (np.ptp(px) or 1.0), (np.ptp(py) or 1.0)
-            GX, GY = np.meshgrid(gx, gy)
-            if np.ptp(px) > 0 and np.ptp(py) > 0:
-                src_, dst_ = ((px - px.min()) / sx_, (py - py.min()) / sy_), ((GX - px.min()) / sx_, (GY - py.min()) / sy_)
-                try:
-                    Zi = griddata(src_, pz, dst_, method=INTERP)
-                except Exception as e2_:                                           # noqa: BLE001  (cubic needs at least 3 points that are not on a line)
-                    print(f"colour surface: {INTERP} failed ({e2_!r}); linear")
-                    Zi = griddata(src_, pz, dst_, method="linear")
-                if INTERP == "cubic":
-                    Zi = np.clip(Zi, pz.min(), pz.max())                            # a cubic can overshoot: no stronger extreme than the modes'
+        LINE = os.environ.get("LINE") == "1" or len(set(int(v) for v in nb[lead])) == 1                  # one node row (the projected Arnoldi: one family): a line plot sigma against k, not a colour map
+        if LINE:
+            kk_ = kw[lead]
+            for nd_ in sorted(set(int(v) for v in nb[lead])):
+                m_ = [j for j in range(len(lead)) if int(nb[lead][j]) == nd_]
+                m_.sort(key=lambda j: kk_[j])
+                fig.add_trace(go.Scatter(x=[kk_[j] for j in m_], y=[pz[j] for j in m_], mode="lines+markers+text", text=[str(lead[j]) for j in m_], textposition="top center",
+                                         name=f"{nd_} node" + ("" if nd_ == 1 else "s"), line=dict(width=1.5),
+                                         marker=dict(size=10, symbol=["circle" if conv[lead[j]] else "diamond" for j in m_], line=dict(color="black", width=1)),
+                                         customdata=np.column_stack([lam[lead][m_], nsp[lead][m_], nb[lead][m_]]),
+                                         hovertemplate="mode %{text}<br>k = %{x:.3g} rad/km (n = %{customdata[1]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[2]:.0f} nodes along the flow<br>sigma %{y:+.3e} /yr<extra></extra>"), r_sp + 1, 1)
+            fig.add_hline(y=0, line=dict(color="grey", width=1, dash="dot"), row=r_sp + 1, col=1)
+            fig.update_xaxes(type="log", title_text="spanwise wavenumber k = 2 pi / wavelength (rad/km, log scale); label = mode number, diamond = not converged", row=r_sp + 1, col=1)
+            fig.update_yaxes(title_text="growth rate sigma (1/yr)", row=r_sp + 1, col=1)
+        else:
+            zmax_, zmin_ = float(pz.max()), float(pz.min())
+            zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_                     # symmetric about 0 when there are growing modes: the greys saturate at -max
+            csc = growth_colorscale(zmin_, zmax_)
+            gx = np.linspace(px.min(), px.max(), 300)
+            y0, y1 = (py.min(), py.max()) if np.ptp(py) > 0 else (py.min() - 0.5, py.max() + 0.5)
+            gy = np.linspace(y0, y1, 120)
+            Zi = None
+            try:                                                                       # linear interpolation between the points (Delaunay), on axes scaled to 0..1
+                from scipy.interpolate import griddata
+                sx_, sy_ = (np.ptp(px) or 1.0), (np.ptp(py) or 1.0)
+                GX, GY = np.meshgrid(gx, gy)
+                if np.ptp(px) > 0 and np.ptp(py) > 0:
+                    src_, dst_ = ((px - px.min()) / sx_, (py - py.min()) / sy_), ((GX - px.min()) / sx_, (GY - py.min()) / sy_)
+                    try:
+                        Zi = griddata(src_, pz, dst_, method=INTERP)
+                    except Exception as e2_:                                           # noqa: BLE001  (cubic needs at least 3 points that are not on a line)
+                        print(f"colour surface: {INTERP} failed ({e2_!r}); linear")
+                        Zi = griddata(src_, pz, dst_, method="linear")
+                    if INTERP == "cubic":
+                        Zi = np.clip(Zi, pz.min(), pz.max())                            # a cubic can overshoot: no stronger extreme than the modes'
 
-        except Exception as e_:                                                    # noqa: BLE001  (no scipy, or the points are collinear)
-            print(f"colour surface: {e_!r}")
-        if Zi is None or not np.isfinite(Zi).any():
-            if np.ptp(py) == 0 and len(px) > 1:                                    # one node row: interpolate along it, over a band around the row
-                o_ = np.argsort(px)
-                Zi = np.tile(np.interp(gx, px[o_], pz[o_]), (len(gy), 1))
-            elif np.ptp(px) == 0 and len(py) > 1:                                  # one wavelength: along the nodes
-                o_ = np.argsort(py)
-                Zi = np.tile(np.interp(gy, py[o_], pz[o_])[:, None], (1, len(gx)))
-            else:
-                Zi = None
-                print("colour surface: not interpolated (needs scipy and points that are not on a line)")
-        if Zi is not None:
-            fig.add_trace(go.Heatmap(x=gx, y=gy, z=Zi, colorscale=csc, zmin=zmin_, zmax=zmax_, hoverinfo="skip", zsmooth="best",
-                                     colorbar=dict(len=0.12, y=1 - (r_sp + 0.5) / rows, title="sigma (1/yr)")), r_sp + 1, 1)
-        fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[str(i) for i in lead], textposition="top center",
-                                 marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
-                                             symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
-                                 customdata=np.column_stack([lam[lead], pz, nsp[lead], nb[lead], kw[lead]]),
-                                 hovertemplate="mode %{text}<br>k = %{customdata[4]:.3g} rad/km (n = %{customdata[2]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[3]:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"),
-                      r_sp + 1, 1)
-        nx_ = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
-        fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nx_], ticktext=[str(v) for v in nx_], row=r_sp + 1, col=1)
-        ky_ = [m_ * 10.0 ** e_ for e_ in range(-4, 3) for m_ in (1, 2, 5) if py.min() - 0.05 <= np.log10(m_ * 10.0 ** e_) <= py.max() + 0.05]
-        fig.update_yaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in ky_], ticktext=[f"{v:g}" for v in ky_], row=r_sp + 1, col=1)
-        fig.update_xaxes(title_text=f"nodes along the flow of the {NODE_FIELD} profile (log scale; sign changes + 1: the decaying tail counts); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
-        fig.update_yaxes(title_text="spanwise wavenumber k = 2 pi / wavelength (rad/km, log scale; hover for n and km)", row=r_sp + 1, col=1)
+            except Exception as e_:                                                    # noqa: BLE001  (no scipy, or the points are collinear)
+                print(f"colour surface: {e_!r}")
+            if Zi is None or not np.isfinite(Zi).any():
+                if np.ptp(py) == 0 and len(px) > 1:                                    # one node row: interpolate along it, over a band around the row
+                    o_ = np.argsort(px)
+                    Zi = np.tile(np.interp(gx, px[o_], pz[o_]), (len(gy), 1))
+                elif np.ptp(px) == 0 and len(py) > 1:                                  # one wavelength: along the nodes
+                    o_ = np.argsort(py)
+                    Zi = np.tile(np.interp(gy, py[o_], pz[o_])[:, None], (1, len(gx)))
+                else:
+                    Zi = None
+                    print("colour surface: not interpolated (needs scipy and points that are not on a line)")
+            if Zi is not None:
+                fig.add_trace(go.Heatmap(x=gx, y=gy, z=Zi, colorscale=csc, zmin=zmin_, zmax=zmax_, hoverinfo="skip", zsmooth="best",
+                                         colorbar=dict(len=0.12, y=1 - (r_sp + 0.5) / rows, title="sigma (1/yr)")), r_sp + 1, 1)
+            fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[str(i) for i in lead], textposition="top center",
+                                     marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
+                                                 symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
+                                     customdata=np.column_stack([lam[lead], pz, nsp[lead], nb[lead], kw[lead]]),
+                                     hovertemplate="mode %{text}<br>k = %{customdata[4]:.3g} rad/km (n = %{customdata[2]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[3]:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"),
+                          r_sp + 1, 1)
+            nx_ = [v for v in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100) if px.min() - 0.02 <= np.log10(v) <= px.max() + 0.02]
+            fig.update_xaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in nx_], ticktext=[str(v) for v in nx_], row=r_sp + 1, col=1)
+            ky_ = [m_ * 10.0 ** e_ for e_ in range(-4, 3) for m_ in (1, 2, 5) if py.min() - 0.05 <= np.log10(m_ * 10.0 ** e_) <= py.max() + 0.05]
+            fig.update_yaxes(tickmode="array", tickvals=[float(np.log10(v)) for v in ky_], ticktext=[f"{v:g}" for v in ky_], row=r_sp + 1, col=1)
+            fig.update_xaxes(title_text=f"nodes along the flow of the {NODE_FIELD} profile (log scale; sign changes + 1: the decaying tail counts); points = modes (label = mode number, diamond = not converged), colours interpolated between them", row=r_sp + 1, col=1)
+            fig.update_yaxes(title_text="spanwise wavenumber k = 2 pi / wavelength (rad/km, log scale; hover for n and km)", row=r_sp + 1, col=1)
     nstat = len(fig.data)
     combos = [(i, part) for i in range(nm) for part in ("real", "imag")]
     NT = 6                                                                        # traces per (mode, part)
