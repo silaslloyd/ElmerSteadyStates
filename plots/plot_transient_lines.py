@@ -4,8 +4,9 @@ Line plots only of transient runs: basal temperature T_b(x) and surface Zs(x) of
 state (and the last), coloured by model time, one column per run. Writes ONE small html (a few hundred kB, no states in it):
 run it on the cluster and rsync only the html.
 
-    python3 plots/plot_transient_lines.py work/gl_ssa_gl549/transient_R0352dt1 work/gl_ssa_gl549/transient_R0450dt1 [OUT.html]
-Env: EVERY (default 5), MELT=1 adds a row with the basal melt rate (mm/yr -> m/yr as stored), X_MIN / X_MAX (km) to zoom.
+    python3 plots/plot_transient_lines.py work/gl_ssa_gl549/transient_R0352dt1 work/gl_ssa_gl549/transient_R0450dt1+work/gl_ssa_gl549/transient_R0450dt5 [OUT.html]
+A column of runs joined by + is one column: the later runs continue the first (a resumed run whose times start again near 0 is shifted to follow the last time of the run before it; T_OFFSET=yr sets that shift by hand).
+Env: EVERY (default 5; EVERY_LATE for the later runs of a column, default 1: their chunks are longer), T_OFFSET, MELT=1 adds a row with the basal melt rate (mm/yr -> m/yr as stored), X_MIN / X_MAX (km) to zoom.
 """
 import glob
 import os
@@ -19,15 +20,16 @@ sys.path.insert(0, os.path.dirname(HERE))
 from plot_branch_states import extract  # noqa: E402
 
 EVERY = int(os.environ.get("EVERY", "5"))
+EVERY_LATE = int(os.environ.get("EVERY_LATE", "1"))
 MELT = os.environ.get("MELT", "0") == "1"
 XMIN = float(os.environ["X_MIN"]) if "X_MIN" in os.environ else None
 XMAX = float(os.environ["X_MAX"]) if "X_MAX" in os.environ else None
 
 
-def run_files(run):
+def run_files(run, every=None):
     start = os.path.join(run, "start.npz")
     pts = sorted(glob.glob(os.path.join(run, "transient_chunks", "points", "state_[0-9][0-9][0-9][0-9].npz")))
-    pick = pts[::EVERY]
+    pick = pts[::(every or EVERY)]
     if pts and pts[-1] not in pick:
         pick.append(pts[-1])
     return ([start] if os.path.exists(start) else []) + pick
@@ -54,21 +56,33 @@ def main():
     nr = 3 if MELT else 2
     titles = []
     for run in args:
-        titles.append(os.path.basename(run.rstrip("/")))
+        titles.append("+".join(os.path.basename(r.rstrip("/")) for r in run.split("+")))
     fig = make_subplots(rows=nr, cols=len(args), shared_xaxes=True, vertical_spacing=0.05, horizontal_spacing=0.07,
                         subplot_titles=titles)
     for c, run in enumerate(args, 1):
-        files = run_files(run)
-        if not files:
-            print(f"{run}: no states found")
+        S, ts = [], []
+        for ri, r1 in enumerate(run.split("+")):
+            files = run_files(r1, EVERY_LATE if ri else None)
+            if not files:
+                print(f"{r1}: no states found")
+                continue
+            Sr = []
+            for f in files:
+                try:
+                    Sr.append(extract(f))
+                except Exception as e:                    # a half-written file
+                    print(f"skipped {f}: {e}")
+            tr = [s_.get("t", 0.0) for s_ in Sr]
+            if ri and ts and tr:
+                off = float(os.environ["T_OFFSET"]) if "T_OFFSET" in os.environ else (max(ts) if min(tr) < max(ts) else 0.0)
+                print(f"{r1}: the times in its states run {min(tr):g} .. {max(tr):g} yr; shifted by {off:g} yr to follow the run before it")
+                tr = [t_ + off for t_ in tr]
+                for s_, t_ in zip(Sr, tr):
+                    s_["t"] = t_
+            S += Sr
+            ts += tr
+        if not S:
             continue
-        S = []
-        for f in files:
-            try:
-                S.append(extract(f))
-            except Exception as e:                    # a half-written file
-                print(f"skipped {f}: {e}")
-        ts = [s.get("t", 0.0) for s in S]
         t0, t1 = min(ts), max(ts)
         print(f"{run}: {len(S)} states, t = {t0:g} .. {t1:g} yr")
         for s, t in zip(S, ts):
