@@ -12,6 +12,7 @@ decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
     NODES=k      the family with k nodes (default: the fewest nodes among the modes shown)
     DEG=3        the degree of the polynomial fit (default cubic; needs more distinct k than DEG)
     ERRSCALE=1   multiplies the error bars (sigma_err = Arnoldi residual / (|mu| T); they are tiny for converged modes: try 10)
+    NODE_PLUS_3D=n  added to the 3D modes' sign changes (default NODE_PLUS - 1 = 0: the lowest family has 1 node, like the 2D modes; 1 = the old count, one more)
     CONVONLY=1   leave out the modes that are not converged (default: all modes, unconverged as open symbols)
 """
 import os
@@ -26,6 +27,7 @@ from ess.statefile import StateLayout  # noqa: E402
 from plot_mode_3d import NODE_FIELD, NODE_FLOOR, NODE_PLUS, count_nodes, grid, look, records  # noqa: E402
 
 DEG = int(os.environ.get("DEG", "3"))
+NODE_PLUS_3D = int(os.environ.get("NODE_PLUS_3D", str(NODE_PLUS - 1)))     # the 3D modes: one node less than the viewer counts, so their lowest family is the 1-node line, as the 2D flowline modes
 
 
 def node_numbers(z):
@@ -54,7 +56,7 @@ def node_numbers(z):
         _, _, Gi = grid(xx, yy, fi)
         ker = np.exp(-2j * np.pi * uy_ / lam_i) if np.isfinite(lam_i) and lam_i > 0 else np.ones(len(uy_))
         a_ = np.nansum(np.nan_to_num(Gr + 1j * Gi) * ker[:, None], axis=0)
-        nodes.append(count_nodes(a_, NODE_FLOOR)[0] + NODE_PLUS)
+        nodes.append(count_nodes(a_, NODE_FLOOR)[0] + NODE_PLUS_3D)
     return np.array(nodes)
 
 
