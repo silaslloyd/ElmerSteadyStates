@@ -11,6 +11,7 @@ Flowline families = the number of nodes of each mode's along-flow profile, exact
 decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
     NODES=k      the family with k nodes (default: the fewest nodes among the modes shown)
     DEG=3        the degree of the polynomial fit (default cubic; needs more distinct k than DEG)
+    ERRSCALE=1   multiplies the error bars (sigma_err = Arnoldi residual / (|mu| T); they are tiny for converged modes: try 10)
     CONVONLY=1   leave out the modes that are not converged (default: all modes, unconverged as open symbols)
 """
 import os
@@ -93,6 +94,9 @@ def rows_2d(folder):
     return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"]))
 
 
+ERRSCALE = float(os.environ.get("ERRSCALE", "1"))
+
+
 def mode_label(ids, i):
     return f"2D mode {int(ids[i]) - 1000}" if ids is not None and ids[i] >= 1000 else f"mode {int(i) if ids is None else int(ids[i])}"
 
@@ -115,12 +119,14 @@ def branch_page(datasets, out, deg=DEG, label=""):
         col, fcol, sym = COL[di % len(COL)]
         k, sig, nodes, lam, nsp, conv, pick, ids, nm = d["k"], d["sig"], d["nodes"], d["lam"], d["nsp"], d["conv"], d["pick"], d["ids"], d["name"]
         other = ~pick & np.isfinite(k)
-        fig.add_trace(go.Scatter(x=k[other], y=sig[other], mode="markers", name=f"{nm}: other families", legendgroup=nm,
+        err = np.asarray(d.get("err", np.full(len(k), np.nan)), float) * ERRSCALE
+        eb = lambda sel, c: dict(type="data", array=np.where(np.isfinite(err[sel]), err[sel], 0.0), visible=True, color=c, thickness=1.3, width=3)
+        fig.add_trace(go.Scatter(x=k[other], y=sig[other], mode="markers", name=f"{nm}: other families", legendgroup=nm, error_y=eb(other, "lightgrey"),
                                  marker=dict(color="lightgrey", size=7, symbol=[(("triangle-up" if nsp[i] == 0 else sym) + ("" if conv[i] else "-open")) for i in np.where(other)[0]]),
                                  text=[f"{nm}, {mode_label(ids, i)}: {int(nodes[i])} nodes, n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, sigma {sig[i]:+.3e} /yr" for i in np.where(other)[0]], hoverinfo="text"))
         xk.append(k[other]); xw.append(wl(k[other]))
         idx = np.where(pick & np.isfinite(k))[0]
-        fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{nm}: {label}", legendgroup=nm,
+        fig.add_trace(go.Scatter(x=k[idx], y=sig[idx], mode="markers", name=f"{nm}: {label}", legendgroup=nm, error_y=eb(idx, col),
                                  marker=dict(color=col, size=11, line=dict(width=1, color="white"), symbol=[(("triangle-up" if nsp[i] == 0 else sym) + ("" if conv[i] else "-open")) for i in idx]),
                                  text=[f"{nm}, {mode_label(ids, i)}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
                                        + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
@@ -145,7 +151,7 @@ def branch_page(datasets, out, deg=DEG, label=""):
     xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
     bar = dict(type="buttons", direction="right", xanchor="left", y=1.02, yanchor="bottom", showactive=True, active=0)
     fig.update_layout(title=dict(text=ttl(False), x=0.01, y=0.97, yanchor="top"), xaxis_title=xt[0], yaxis_title="growth rate sigma (/yr)", height=720, template="plotly_white",
-                      margin=dict(t=140), legend=dict(x=1.02, xanchor="left", y=1, yanchor="top"),
+                      margin=dict(t=140), legend=dict(x=1.02, xanchor="left", y=1, yanchor="top", groupclick="toggleitem"),
                       updatemenus=[dict(bar, x=0.0, buttons=[                                            # the x variable
                                        dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis.title.text": xt[0], "xaxis.autorange": True, "title.text": ttl(False)}]),
                                        dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis.title.text": xt[1], "xaxis.autorange": True, "title.text": ttl(True)}])]),
@@ -164,7 +170,8 @@ def load_table(f):
     sig, nsp, lam, conv, nodes, ids = T["sigma"], T["n"], T["wavelength_km"], T["converged"].astype(bool), T["nodes"], T["mode"].astype(int)
     k = np.where(nsp == 0, 0.0, np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan))      # n = 0: the 2D modes, k = 0
     m = re.search(r"w(\d+)", os.path.basename(f))
-    return dict(name=f"{m.group(1)} km strip" if m else "100 km strip", k=k, sig=sig, nodes=nodes, lam=lam, nsp=nsp, conv=conv, ids=ids)
+    err = T["sigma_err"] if "sigma_err" in T.dtype.names else np.full(len(sig), np.nan)
+    return dict(name=f"{m.group(1)} km strip" if m else "100 km strip", err=err, k=k, sig=sig, nodes=nodes, lam=lam, nsp=nsp, conv=conv, ids=ids)
 
 
 def plot_tables(files, out):
