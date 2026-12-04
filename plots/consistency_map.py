@@ -24,6 +24,7 @@ SPAN = 8.0     # K: how far the edges are continued beyond their coldest / warme
 
 FITINFO = {}
 MIN_DEG = 3          # the lowest degree the automatic choice tries (cubic); fewer rows than that allow: fewer
+MAX_DEG = 7          # --maxdeg N: the highest degree the automatic choice tries (an edge with a knee and a steep end needs more than a quartic)
 POLY_DEG = None      # --deg N: force this polynomial degree for the edge fits (default: chosen by AIC)
 LOCAL_K = 5          # --local K: the continuation beyond an edge's coldest / warmest row is a LOCAL fit to its last K rows (0: the global polynomial continues)
 PHI_K = 1.0          # --phi-k K: --xvar phi, K of (Tb - Tm) at the warmest bed point that count as 1.0 of temperate fraction
@@ -31,7 +32,7 @@ LOCAL_DEG = 2        # --local-deg N: the degree of that local fit (2: the end s
 
 
 def _poly_curve(edge, refined, xgl, span, n):
-    """x(Tsurf) of an edge as a weighted least-squares POLYNOMIAL (degree MIN_DEG (cubic) to 4 by AIC; sigma 2 km on the refined rows, 25 km on the others), instead of an
+    """x(Tsurf) of an edge as a weighted least-squares POLYNOMIAL (degree MIN_DEG (cubic) to MAX_DEG by AICc; sigma 2 km on the refined rows, 25 km on the others), instead of an
     interpolation through the points (a refined point is only known to the bisection's 2 km, and the rows between the sweeps' gaps have no data to
     interpolate). Rows at the divide / the grounding line are only bounds and are left out of the fit. The same polynomial continues the curve
     beyond the data (colder, warmer) until it reaches the grounding line / the divide, its slope turns round, or `span` K are used. None if there are
@@ -47,14 +48,15 @@ def _poly_curve(edge, refined, xgl, span, n):
     tc = float(T.mean())
     trend = np.sign((X[-1] - X[0]) / (T[-1] - T[0]))                  # the sign of dx/dT
     best = None
-    for deg in ([POLY_DEG] if POLY_DEG else range(min(MIN_DEG, len(T) - 2), min(4, len(T) - 2) + 1)):
+    for deg in ([POLY_DEG] if POLY_DEG else range(min(MIN_DEG, len(T) - 2), min(MAX_DEG, len(T) - 2) + 1)):
         if deg > len(T) - 2:
             continue
         q = np.polyfit(T - tc, X, deg, w=1.0 / sig)
         fx = lambda t, q=q: np.polyval(q, np.asarray(t, float) - tc)    # noqa: E731
         dq = np.polyder(q)
         res = float(np.sum(((fx(T) - X) / sig) ** 2))
-        aic = res + 2.0 * (deg + 1)
+        kpar = deg + 1
+        aic = res + 2.0 * kpar + (2.0 * kpar * (kpar + 1) / (len(T) - kpar - 1) if len(T) - kpar - 1 > 0 else 1e9)      # AICc: the correction keeps a high degree from winning on few rows
         if np.any(trend * np.polyval(dq, np.linspace(T[0], T[-1], 400) - tc) <= 0):
             if not POLY_DEG:
                 continue                                               # not monotone over the data
@@ -583,7 +585,7 @@ def main():
         a.remove("--sia")
     if "--sia-tsurf" in a:
         i = a.index("--sia-tsurf"); sia_T = float(a[i + 1]); del a[i:i + 2]
-    global POLY_DEG, LOCAL_K, LOCAL_DEG
+    global POLY_DEG, LOCAL_K, LOCAL_DEG, MAX_DEG
     xvar, vcache = None, "work/gl_ssa_gl549/consistency_volume_cache.json"
     if "--xvar" in a:
         i = a.index("--xvar"); xvar = a[i + 1]; del a[i:i + 2]
@@ -610,6 +612,8 @@ def main():
         i = a.index("--local"); LOCAL_K = int(a[i + 1]); del a[i:i + 2]
     if "--local-deg" in a:
         i = a.index("--local-deg"); LOCAL_DEG = int(a[i + 1]); del a[i:i + 2]
+    if "--maxdeg" in a:
+        i = a.index("--maxdeg"); MAX_DEG = int(a[i + 1]); del a[i:i + 2]
     if "--deg" in a:
         i = a.index("--deg"); POLY_DEG = int(a[i + 1]); del a[i:i + 2]
     if "--out" in a:
