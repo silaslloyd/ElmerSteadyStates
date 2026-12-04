@@ -5,7 +5,7 @@
 #   JOBS="32663 32664" RUNS="transient_R0352dt1 transient_R0450dt1" EVERY=5 bash plots/transient_progress.sh
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
-JOBS=${JOBS:-"32663 32664"}
+JOBS=${JOBS:-"32663 32664 32697"}
 RUNS=${RUNS:-"transient_R0352dt1 transient_R0450dt1"}
 mkdir -p /tmp/transients
 LOGS=""; for j in $JOBS; do LOGS="$LOGS slurms/gl_transient_$j.out"; done
