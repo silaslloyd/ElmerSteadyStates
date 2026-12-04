@@ -61,8 +61,8 @@ def node_numbers(z):
     return np.array(nodes)
 
 
-def node_numbers_2d(z):
-    """the nodes of every mode of a 2D flowline Arnoldi (stability_all.npz of plots/stability_all_modes.py, no --spanwise): as node_numbers(), on the surface perturbation Zs(x)"""
+def profiles_2d(z):
+    """the along-flow surface perturbation Zs(x) of every mode of a 2D flowline Arnoldi (stability_all.npz): (x in km, [complex profile per mode])"""
     lay = StateLayout.from_npz(z)
     V = z["vectors"]
     gids = {b.name: b.gids for b in lay.blocks}
@@ -71,12 +71,16 @@ def node_numbers_2d(z):
     gs = gids[zname]
     xs = look(diag, "coordinate 1", gs)
     _, iu = np.unique(np.round(xs, 0), return_index=True)                      # one node per x, ordered along the flow
-    nodes = []
+    out = []
     for i in range(V.shape[1]):
         sr, si = lay.split(V[:, i].real), lay.split(V[:, i].imag)
-        a = (sr[zname] + 1j * si[zname])[iu]
-        nodes.append(count_nodes(a, NODE_FLOOR)[0] + NODE_PLUS)
-    return np.array(nodes)
+        out.append((sr[zname] + 1j * si[zname])[iu])
+    return xs[iu] / 1e3, out
+
+
+def node_numbers_2d(z):
+    """the nodes of every mode of a 2D flowline Arnoldi (stability_all.npz of plots/stability_all_modes.py, no --spanwise): as node_numbers(), on the surface perturbation Zs(x)"""
+    return np.array([count_nodes(a, NODE_FLOOR)[0] + NODE_PLUS for a in profiles_2d(z)[1]])
 
 
 def rows_2d(folder):
