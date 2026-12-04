@@ -7,6 +7,7 @@
 #   (default: the x axis = the fraction of the grounded bed that is temperate, consistency_map_frac.html; FRAC=0: head position in km)
 #   TRACKERS=0 bash plots/consistency_map.sh     # without the arrows for the running margin trackers
 #   ORDER=2 bash plots/consistency_map.sh        # force the degree of the edge polynomial fits (default: by AIC; the file gets _o2)
+#   MAXDEG=5 bash plots/consistency_map.sh      # the highest degree the automatic edge fit tries (default 7, by AICc; 4 was the old limit)
 #   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open
 #   VOL=area bash plots/consistency_map.sh       # x = the ice cross-section (km^2, divide to grounding line) instead of the head position (the whole map, every layer, converted: consistency_map_area.html)
 #   VOL=tb   bash plots/consistency_map.sh       # x = the mean basal temperature of the grounded bed (K) (consistency_map_tb.html). The states are read once on tethys, then cached
@@ -37,7 +38,7 @@ if [ "${REMOTE:-1}" = 1 ]; then
             t) S="$S Tsurf_272.15_K $W/branch_gl549s100t/check.csv $W/sweep_gl549s100t/seg_*/sweep.csv $W/sweep_gl549s100t/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t/seg_*/bisect.csv $W/extrap_sweep_gl549s100t*_h*/newton/sweep.csv $W/sweep_gl549s100t_x/seg_*/sweep.csv $W/sweep_gl549s100t_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t_x/seg_*/bisect.csv $W/sweep_gl549s100tx/seg_*/sweep.csv $W/sweep_gl549s100tx/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100tx/seg_*/bisect.csv";;
         esac
     done
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} --out $W/$NAME.html'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} --out $W/$NAME.html'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/$NAME.html" ~/Downloads/ || exit 1
 open ~/Downloads/$NAME.html
