@@ -71,6 +71,17 @@ def main():
         if c not in cells or (good[i], sigma[i]) > (good[cells[c]], sigma[cells[c]]):
             cells[c] = i
     lead = np.array(sorted(cells.values()))
+    cellof = {}
+    for i in range(len(ids)):
+        cellof[i] = (round(float(np.log10(kw[i])), 4) if kw[i] > 0 else -99.0, int(nodes[i]))
+    shown = set(int(i) for i in lead)
+    hid = [i for i in range(len(ids)) if i not in shown]
+    if hid:
+        print(f"{len(hid)} mode(s) share a cell (the same k and the same node count) with a better one and are not drawn (only the leading mode of a cell is; SHADOW=0 hides this list):")
+        if os.environ.get("SHADOW", "1") != "0":
+            for i in hid:
+                L = cells[cellof[i]]
+                print(f"    {label(ids[i]):>6s}: k {kw[i]:.4f} rad/km, {int(nodes[i])} nodes, sigma {sigma[i]:+.3e} /yr (err {err[i]:.1e}) -> behind {label(ids[L])}, sigma {sigma[L]:+.3e} /yr (err {err[L]:.1e})")
     px, py, pz = np.log10(np.maximum(nodes[lead].astype(float), 0.5)), np.where(kw[lead] > 0, np.log10(np.where(kw[lead] > 0, kw[lead], 1.0)), ymin), sigma[lead]
     pg = good[lead]
     zmax_, zmin_ = float(pz.max()), float(pz.min())
