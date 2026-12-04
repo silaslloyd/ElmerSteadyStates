@@ -7,7 +7,7 @@ modes' growth rates against spanwise wavelength.
 Press Run in an IDE (settings below), or:
     python plots/plot_mode_3d.py work/land_margin_3d/stability/<label>_spanwise/stability.npz [first mode]
 One page, a slider through all modes (and the imaginary part of each). Along-flow section (x-z) of the temperature perturbation and bed/surface lines at the
-stripe of largest bed perturbation (Y_KM=<y in km> to fix the y of the section).
+stripe of largest rms bed perturbation (STRIPE=max: the one holding the largest single value; Y_KM=<y in km> to fix the y of the section).
 (stability_all.npz of plots/stability_all_modes.py --spanwise works too: every Ritz pair of the checkpoint, also of a run still going.)
 Needs numpy and plotly. Eigenvectors have arbitrary scale and sign; complex modes show the real part.
 """
@@ -292,7 +292,10 @@ def main():
         if y_fix is not None:
             iy = int(np.argmin(np.abs(uy - float(y_fix) * 1e3)))
         else:
-            iy = int(np.nanargmax(np.nanmax(np.abs(Gb), axis=1)))                  # the stripe with the largest bed perturbation
+            if os.environ.get("STRIPE", "rms") == "max":
+                iy = int(np.nanargmax(np.nanmax(np.abs(Gb), axis=1)))              # the stripe holding the single largest bed value (one hot pixel can decide it)
+            else:
+                iy = int(np.nanargmax(np.nanmean(np.nan_to_num(Gb) ** 2, axis=1)))  # the stripe with the largest rms bed perturbation along the flow: not decided by one pixel (STRIPE=max: the old choice)
         ystar = uy[iy]
         ystars.append(ystar)
         for r, G in ((1, Gb), (2, Gs)):
