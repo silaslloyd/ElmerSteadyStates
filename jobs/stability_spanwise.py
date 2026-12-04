@@ -76,6 +76,8 @@ def main():
     ap.add_argument("--map-steps", type=int, default=10)
     ap.add_argument("--m", type=int, default=30)
     ap.add_argument("--span-n", type=int, default=0, help="Arnoldi restricted to the sector of this across-flow wavenumber (ess stability --span-n)")
+    ap.add_argument("--family", help="Arnoldi restricted to the lowest flowline family's profiles (ess stability --family FILE.npz of jobs/family_profiles.py)")
+    ap.add_argument("--family-n", help="its wavenumbers, e.g. 1,2,3,4,5,6,7,8 (ess stability --family-n)")
     ap.add_argument("--solver", choices=("iterative", "direct"), default="iterative")
     ap.add_argument("--gl-rounds", type=int, default=6)
     ap.add_argument("--shelf-km", type=float, default=15.0,
@@ -177,7 +179,8 @@ def main():
     named = os.path.join(work, "stability_spanwise", tag, f"{tag}_d{int(round(d * 10)):05d}.npz")
     if not os.path.exists(named):
         shutil.copyfile(got[1], named)
-    run([py, "-u", "-m", "ess", "stability", cfgf, "--state", named, "--m", str(a.m), "--spanwise"] + (["--span-n", str(a.span_n)] if a.span_n else []), renv)
+    run([py, "-u", "-m", "ess", "stability", cfgf, "--state", named, "--m", str(a.m), "--spanwise"] + (["--span-n", str(a.span_n)] if a.span_n else [])
+        + (["--family", a.family] + (["--family-n", a.family_n] if a.family_n else []) if a.family else []), renv)
     log("done")
 
 

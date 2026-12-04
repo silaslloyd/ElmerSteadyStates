@@ -1500,6 +1500,27 @@ def cmd_stability(args):
                  f"{'; each n a cos/sin pair' if span.periodic else ''}); "
                  f"the across-flow mean (n = 0, the 2D modes) is projected out")
     proj = span.project if span else None
+    if span and getattr(args, "family", None):         # Rayleigh-Ritz on the lowest flowline family: its profile (jobs/family_profiles.py) times cos / sin of each n
+        prof = np.load(args.family, allow_pickle=False)
+        src = {tuple(int(v) for v in kk): i for i, kk in enumerate(prof["keys"])}
+        li = [src.get(tuple(int(v) for v in kk), -1) for kk in span.line_keys]
+        have = np.array(li) >= 0
+        log.info(f"stability: the family projection of {args.family}: {int(have.sum())} of {len(li)} node lines found in its profiles")
+        if have.mean() < 0.9:
+            raise SystemExit("--family: under 90% of this strip's node lines are in the profile file: not the same x-z structure (mesh)")
+        ns_all = [int(v) for v in args.family_n.split(",")] if getattr(args, "family_n", None) else [int(v) for v in prof["n"]]
+        profiles = {}
+        for n in ns_all:
+            kt = float(span.wavenumber(n)[0])
+            j = int(np.argmin(np.abs(np.asarray(prof["k"]) - kt)))
+            h = np.where(have, np.asarray(prof["h"])[j][np.maximum(li, 0)], 0.0)
+            profiles[n] = h
+            log.info(f"  n = {n} (wavelength {span.wavenumber(n)[1] / 1e3:.4g} km): the profile of the source's n = {int(prof['n'][j])} (wavelength {2 * np.pi / float(prof['k'][j]) / 1e3:.4g} km, sigma {float(prof['sigma'][j]):+.3e} /yr)")
+        proj = span.family_projector(profiles)
+        sdir += "_family"
+        os.makedirs(sdir, exist_ok=True)
+        log.info(f"stability: Arnoldi restricted to the lowest-family profiles at n = {sorted(profiles)}: the Ritz values are Rayleigh-Ritz values of the map on that subspace "
+                 "(not eigenvalues of the full map: check each by one full product)")
     if span and getattr(args, "span_n", 0):         # the Arnoldi in one across-flow sector: the cos/sin pair of that n only (its leading flowline modes)
         proj = span.sector(args.span_n)
         log.info(f"stability: restricted to the sector n = {args.span_n} (wavelength {span.wavenumber(args.span_n)[1] / 1e3:g} km): "
@@ -1918,6 +1939,9 @@ def main(argv=None):
     s.add_argument("--span-n", type=int, default=0,
                    help="with --spanwise: Arnoldi restricted to the sector of one across-flow wavenumber n (wavelength W/n periodic): "
                         "its own folder <label>_spanwise_n<N>; a few steps give that wavelength's leading flowline modes")
+    s.add_argument("--family", help="with --spanwise: FILE.npz of jobs/family_profiles.py: the Arnoldi restricted to the lowest flowline family's profile times cos / sin of each n "
+                                    "(own folder <label>_spanwise_family)")
+    s.add_argument("--family-n", help="with --family: the wavenumbers to include, e.g. 1,2,3,4,5,6,7,8 (default: those of the profile file); each uses the profile of the nearest wavenumber of the file")
     s.add_argument("--map", default="stability_map", choices=["stability_map", "map"],
                    help="map to linearise: [stability_map] (physical, default) or [map] (the one Newton "
                         "and continuation use: |mu| near 1 there means an ill-conditioned Newton system)")

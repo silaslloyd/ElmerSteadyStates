@@ -34,6 +34,7 @@ class Spanwise:
             return vc[j]
 
         self.lines = []           # per line: (indices into the state vector sorted by y, y values)
+        self.line_keys = []       # per line: (block number, x rounded to xtol, rank in the column): the same strip structure on another strip gives the same keys
         off = 0
         y_all = []
         for b in layout.blocks:
@@ -58,6 +59,7 @@ class Spanwise:
             for a, e in zip(st, np.r_[st[1:], len(ks)]):
                 idx = o[a:e]
                 self.lines.append((off + idx, y[idx]))
+                self.line_keys.append((len(y_all) - 1, int(ks[a] // 10 ** 6), int(ks[a] % 10 ** 6)))
             off += len(g)
         self.n = off
         y_all = np.concatenate(y_all)
@@ -103,6 +105,65 @@ class Spanwise:
             out2 = np.zeros_like(V2)
             for c, cc in bases:
                 out2 += np.outer(V2 @ (w * c) / cc, c)
+            out = np.zeros_like(v)
+            out[idx2] = out2
+            return out
+        return P
+
+    def line_amplitudes(self, v, n):
+        """The amplitude of the cos and the sin (periodic; walls: cos only) of wavenumber n on every line across the flow: (A_cos, A_sin), each (number of lines,). A mode
+        h(line) cos(2 pi n eta + phi) has A_cos = h cos(phi), A_sin = -h sin(phi)."""
+        idx2 = self._same_lines()
+        if idx2 is None:
+            raise ValueError("needs all node lines across the flow to share their y nodes (a structured strip)")
+        y = self._y2
+        w = self._weights(y)
+        eta = (y - self.y0) / self.W
+        f = 2.0 if self.periodic else 1.0
+        V2 = np.asarray(v)[idx2]
+        out = []
+        for c in [np.cos(f * n * np.pi * eta)] + ([np.sin(f * n * np.pi * eta)] if self.periodic else [np.zeros_like(eta)]):
+            cc = np.sum(w * c * c)
+            out.append(V2 @ (w * c) / cc if cc > 1e-9 * np.sum(w) else np.zeros(len(idx2), V2.dtype))
+        return out[0], out[1]
+
+    def family_profile(self, v, n):
+        """The flowline profile of a mode of wavenumber n on the lines: a real vector h (unit norm; the sign so that its largest entry is positive), from the leading singular vector of the
+        real and imaginary parts of the cos and sin amplitudes (so any phase across the flow and any global phase of the mode)."""
+        ac, as_ = self.line_amplitudes(v, n)
+        M = np.column_stack([ac.real, as_.real, ac.imag, as_.imag])
+        u = np.linalg.svd(M, full_matrices=False)[0][:, 0]
+        return u * np.sign(u[np.argmax(np.abs(u))] or 1.0)
+
+    def family_projector(self, profiles):
+        """Projection onto the subspace of given flowline profiles: for each wavenumber n in `profiles` {n: h (one number per line)}, the span of h(line) cos(.) and h(line) sin(.) (periodic;
+        walls: cos). The orthogonal projection (in the y-trapezoid inner product) onto the sum over those n, so an Arnoldi with it is a Rayleigh-Ritz on the family's profile at each n.
+        The vectors are those of the Arnoldi (the same scaling as the profiles)."""
+        idx2 = self._same_lines()
+        if idx2 is None:
+            raise ValueError("needs all node lines across the flow to share their y nodes (a structured strip)")
+        y = self._y2
+        w = self._weights(y)
+        eta = (y - self.y0) / self.W
+        f = 2.0 if self.periodic else 1.0
+        parts = []
+        for n, h in sorted(profiles.items()):
+            h = np.asarray(h, float)
+            hh = float(h @ h)
+            if hh <= 0:
+                continue
+            for c in [np.cos(f * n * np.pi * eta)] + ([np.sin(f * n * np.pi * eta)] if self.periodic else []):
+                cc = np.sum(w * c * c)
+                if cc > 1e-9 * np.sum(w):
+                    parts.append((h, c, hh * cc))
+
+        def P(v):
+            v = np.asarray(v)
+            V2 = v[idx2]
+            out2 = np.zeros_like(V2)
+            for h, c, norm in parts:
+                a = (h @ (V2 @ (w * c))) / norm
+                out2 += a * np.outer(h, c)
             out = np.zeros_like(v)
             out[idx2] = out2
             return out
