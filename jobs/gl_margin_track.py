@@ -17,7 +17,7 @@ C_CFG (the consistent state's config; default from its path: seg_<tag>/ -> refin
 LABEL (the track's name, default mg; output work/gl_ssa_gl549/margin_<LABEL>/ and sweep_<LABEL>_t..), PFX (the segment prefix: ONE per track, default y;
 segment folders <PFX><step 2 digits><chunk letter><head 4 digits>, never reused by another track), DT (K, signed, 0.1), NSTEPS (6), BISECT (2 km),
 EXT (first chunk length, 10 km), EXT_MIN (6), MAXEXT (40), STEP (5 km: the sweep's steps), TAG (the branch, default from the start Tsurf: gl549s100 + p q r t for +1..+4 K, m n o for -1..-3 K), FINE (head band, m, 100),
-EXTRAP (1: on; 0: off) predicts each step's boundary (the first steps, with no rows of its own, from the consistency map's fitted edge curves, work/gl_ssa_gl549/edge_curves.json, if the map was built) from the last three rows (quadratic through three, linear through two) and sets the search
+MAP_STEPS (Newton's horizon in steps of the config's dt, 50 yr: 10 = 500 yr is the sweeps' default; the shorter, the cheaper and the less an unstable mode grows per map; also the sweep chunks'; the Newton tolerance scales with it unless NEWTON_TOL is given), EXTRAP (1: on; 0: off) predicts each step's boundary (the first steps, with no rows of its own, from the consistency map's fitted edge curves, work/gl_ssa_gl549/edge_curves.json, if the map was built) from the last three rows (quadratic through three, linear through two) and sets the search
 chunk to reach that position plus a margin (1.5 x the last prediction error + 2 x BISECT, at least 4 km), with coarser sweep steps on the approach
 (STEP_MAX, default 10 km: the approach steps are the distance / 2, between STEP and STEP_MAX; the first change of consistency is bisected as before),
 DRY=1 (print only). Resubmitting continues from the last row of margin.csv.
@@ -49,6 +49,7 @@ STEP = float(E("STEP", "5"))
 TAG = E("TAG")                                   # the branch of the start Tsurf (default from it: gl549s100 + m n / p q r t)
 FINE = E("FINE", "100")
 EXTRAP = E("EXTRAP", "1") == "1"
+MAP_STEPS = int(E("MAP_STEPS", "0") or 0)       # Newton's horizon: this many steps of the config's dt (50 yr) in every Newton of the track (0: the state's own config; the sweeps' default is 10 = 500 yr)
 STEP_MAX = float(E("STEP_MAX", "10"))
 MDIR = f"{W}/margin_{LABEL}"
 CSV = f"{MDIR}/margin.csv"
@@ -159,8 +160,24 @@ def bracket_from(globs, x_near):
     return (a, b) if a["cons"] else (b, a)
 
 
+def horizon_cfg(cfg, n):
+    """a copy of the config with [map] n_steps = n (the Newton horizon n x dt), next to it; its path"""
+    out = cfg[:-5] + f"_m{n}.toml" if cfg.endswith(".toml") else f"{cfg}_m{n}"
+    text = open(cfg).read()
+    m = re.search(r"^\[map\]\s*$(.*?)(?=^\[|\Z)", text, flags=re.M | re.S)
+    body, k = re.subn(r"^n_steps\s*=.*$", f"n_steps = {int(n)}", m.group(1), count=1, flags=re.M) if m else ("", 0)
+    if k != 1:
+        raise SystemExit(f"{cfg}: no n_steps in [map]")
+    if not DRY:
+        open(out, "w").write(text[:m.start(1)] + body + text[m.end(1):])
+    log(f"Newton horizon {n} steps: {out}")
+    return out
+
+
 def solve_at(state, cfg, d, p, out):
     """Newton at the same d, Tsurf p, on cfg's mesh, from state: the point dict, or None"""
+    if MAP_STEPS:
+        cfg = horizon_cfg(cfg, MAP_STEPS)
     ess("sweep", cfg, "--state", state, "--p", f"{p:.4f}", "--d-start-km", f"{d:g}", "--d-end-km", f"{d:g}", "--gl-rounds", 1, "--out", out)
     for r in reversed(rows(os.path.join(out, "sweep.csv"))):
         try:
