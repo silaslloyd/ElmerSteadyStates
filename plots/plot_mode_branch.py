@@ -9,9 +9,9 @@ The LOWEST FLOWLINE MODE of a 3D-strip Arnoldi (`ess stability --spanwise`): gro
     (that file is the stability_all.npz of plots/stability_all_modes.py --spanwise; `BRANCH=1 D3=1 MODES=30 bash plots/stability_modes.sh` fetches it and runs this)
 Flowline families = the number of nodes of each mode's along-flow profile, exactly as plots/plot_mode_3d.py counts them (surface perturbation, real part,
 decaying tail +1; env NODE_FIELD / NODE_FLOOR / NODE_PLUS as there). Env:
-    NODES=k      the family with k nodes (default: the fewest nodes among the converged modes)
+    NODES=k      the family with k nodes (default: the fewest nodes among the modes shown)
     DEG=3        the degree of the polynomial fit (default cubic; needs more distinct k than DEG)
-    ALLMODES=1   include modes that are not converged (default: converged only)
+    CONVONLY=1   leave out the modes that are not converged (default: all modes, unconverged as open symbols)
 """
 import os
 import sys
@@ -169,12 +169,12 @@ def load_table(f):
 
 def plot_tables(files, out):
     """the lowest flowline family of one or several runs' tables (plots/plot_mode_branch.py A.csv [B.csv ...] [OUT.html])"""
-    allm = os.environ.get("ALLMODES") == "1"
+    allm = os.environ.get("CONVONLY") != "1"
     D = [load_table(f) for f in files]
     for d in D:
         d["usable"] = np.isfinite(d["k"]) & (d["conv"] | allm)
         if not d["usable"].any():
-            raise SystemExit(f"{d['name']}: no usable mode (none converged with a finite wavelength)")
+            raise SystemExit(f"{d['name']}: no usable mode (none with a finite wavelength)")
     K = int(os.environ["NODES"]) if "NODES" in os.environ else min(int(d["nodes"][d["usable"]].min()) for d in D)
     for d in D:
         d["pick"] = d["usable"] & (d["nodes"] == K)
