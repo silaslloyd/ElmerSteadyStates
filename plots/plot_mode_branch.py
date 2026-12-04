@@ -146,6 +146,9 @@ def branch_page(datasets, out, deg=DEG, label=""):
             xk.append([xf[j]]); xw.append([wl(xf[j])])
         else:
             print(f"{nm}: only {len(np.unique(np.round(kk, 9)))} distinct k in the family: no degree {deg} fit")
+    fig.add_trace(go.Scatter(x=[0.0], y=[0.0], mode="markers", name="origin (k = 0, sigma = 0)", marker=dict(color="black", size=10, symbol="cross"),
+                             hovertext=["k = 0, sigma = 0 (wavelength infinite: not drawn on the wavelength axis, nor on a log x axis)"], hoverinfo="text"))
+    xk.append([0.0]); xw.append([np.nan])
     fig.add_hline(y=0.0, line=dict(color="black", width=1, dash="dot"))
     ttl = lambda w: f"lowest flowline mode: growth rate against spanwise {'wavelength' if w else 'wavenumber'} ({label})"
     xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
