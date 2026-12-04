@@ -55,9 +55,9 @@ def main():
         customdata=np.column_stack([lam, nsp, nodes, kw, err, err / np.maximum(np.abs(sig), 1e-300)]),
         hovertemplate=("mode %{text}<br>k = %{customdata[3]:.3g} rad/km (n = %{customdata[1]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[2]:.0f} nodes along the flow"
                        "<br>sigma = %{z:+.4e} /yr<br>error (residual) = %{customdata[4]:.2e} /yr<extra></extra>")))
-    cells = {}                                                                     # the surface through the leading (largest sigma) mode of every cell (n, nodes), as plots/plot_mode_map.py
+    cells = {}                                                                     # the surface through the leading (largest sigma) mode of every cell (k, nodes: the two strips have different k for the same n), as plots/plot_mode_map.py
     for i in range(len(ids)):
-        c = (round(float(np.log10(max(nsp[i], 0.5))), 6), int(nodes[i]))
+        c = (round(float(np.log10(kw[i])), 4) if kw[i] > 0 else -99.0, int(nodes[i]))
         if c not in cells or sig[i] > sig[cells[c]]:
             cells[c] = i
     lead = np.array(sorted(cells.values()))

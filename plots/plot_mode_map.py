@@ -60,9 +60,9 @@ def main():
     with np.errstate(divide="ignore", invalid="ignore"):
         kw = np.where(nsp > 0, 2 * np.pi / lam, 0.0)
     ymin = float(np.log10(kw[nsp > 0].min())) - 0.3 if (nsp > 0).any() else 0.0             # where k = 0 is drawn on the log axis
-    cells = {}                                                                     # the leading (largest sigma) mode of a cell (n, nodes), as the 3D viewer
+    cells = {}                                                                     # the leading (largest sigma) mode of a cell (k, nodes: the two strips have different k for the same n), as the 3D viewer
     for i in range(len(ids)):
-        c = (round(float(np.log10(max(nsp[i], 0.5))), 6), int(nodes[i]))
+        c = (round(float(np.log10(kw[i])), 4) if kw[i] > 0 else -99.0, int(nodes[i]))
         if c not in cells or sigma[i] > sigma[cells[c]]:
             cells[c] = i
     lead = np.array(sorted(cells.values()))
