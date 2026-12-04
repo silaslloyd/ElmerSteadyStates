@@ -3,7 +3,7 @@
 The growth-rate colour map of plots/plot_mode_3d.py (nodes along the flow against the spanwise wavenumber k, parula = growing, grey = decaying, a point per mode, diamond = not
 converged), as a page of its own and built from the small eigenvalue table only (mode, n, wavelength_km, sigma, converged, nodes: no eigenvectors).
 
-    python3 plots/plot_mode_map.py /tmp/modes3d/Z0400n100s5h1g1_d01489.csv [OUT.html]
+    python3 plots/plot_mode_map.py /tmp/modes3d/Z0400n100s5h1g1_d01489.csv [/tmp/modes3d/Z0400w300n100s5h1g1_d01489.csv ...] [OUT.html]   (several tables = one dataset, one surface; w<j> = 300 km modes)
     (`BRANCH=1 D3=1 MAP=1 MODES=32 bash plots/stability_modes.sh` builds the table from the current checkpoint on tethys, fetches only it, and plots this)
 Env: INTERP=linear|cubic (colour surface between the modes; default linear: it never goes above or below the neighbouring modes; cubic overshoots into blobs where the points are sparse),
      MASK=0.2 (no colour farther than this from every mode, axes scaled to 0..1; MASK=0 colours the whole convex hull), ALLMODES=1 (default: all modes drawn, unconverged ones as diamonds), SHOW=0.
@@ -22,12 +22,38 @@ INTERP = os.environ.get("INTERP", "linear")
 MASK = float(os.environ.get("MASK", "0.2"))
 
 
+def label(i):
+    """mode label: 2D<j> for the kx = 0 modes, w<j> for the 300 km strip (its ids are offset by 5000), else the number"""
+    i = int(i)
+    return f"w{i - 5000}" if i >= 5000 else (f"2D{i - 1000}" if i >= 1000 else str(i))
+
+
+def load_tables(args):
+    """one or several eigenvalue tables (csv) as ONE dataset: the runs together form the surface. The 300 km table's modes get ids + 5000; its kx = 0 rows (the same 2D state) are dropped.
+    Returns (structured array, list of the remaining args, e.g. the output html)"""
+    files = [a for a in args if a.endswith(".csv")]
+    rest = [a for a in args if not a.endswith(".csv")]
+    parts = []
+    for j, f in enumerate(files):
+        T = np.genfromtxt(f, delimiter=",", names=True)
+        T = np.atleast_1d(T)
+        if j > 0:
+            T = T[T["n"] > 0]
+            T["mode"] = T["mode"] + 5000
+        parts.append(T)
+    names = set(parts[0].dtype.names)
+    for q in parts[1:]:
+        names &= set(q.dtype.names)
+    keep = [n for n in parts[0].dtype.names if n in names]
+    import numpy.lib.recfunctions as rfn
+    return rfn.stack_arrays([q[keep] for q in parts], usemask=False), rest, files
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    f = sys.argv[1]
-    out = sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(f)[0] + "_map.html"
-    T = np.genfromtxt(f, delimiter=",", names=True)
+    T, rest, files = load_tables(sys.argv[1:])
+    out = rest[0] if rest else os.path.splitext(files[0])[0] + "_map.html"
     ids, nsp, lam, sigma, conv, nodes = (T["mode"].astype(int), T["n"], T["wavelength_km"], T["sigma"], T["converged"].astype(bool), T["nodes"])
     ok = np.isfinite(sigma) & (((lam > 0) & np.isfinite(lam)) | (nsp == 0))          # n = 0: the 2D flowline modes (kx = 0), drawn on a row of their own below the smallest k
     ids, nsp, lam, sigma, conv, nodes = ids[ok], nsp[ok], lam[ok], sigma[ok], conv[ok], nodes[ok]
@@ -75,7 +101,7 @@ def main():
             Zi = np.tile(np.interp(gy, py[o], pz[o])[:, None], (1, len(gx)))
     if Zi is not None:
         fig.add_trace(go.Heatmap(x=gx, y=gy, z=Zi, colorscale=csc, zmin=zmin_, zmax=zmax_, hoverinfo="skip", zsmooth="best", colorbar=dict(title="sigma (1/yr)")))
-    fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[(f"2D{i - 1000}" if i >= 1000 else str(i)) for i in ids[lead]], textposition="top center", showlegend=False,
+    fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[label(i) for i in ids[lead]], textposition="top center", showlegend=False,
                              marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
                                          symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
                              customdata=np.column_stack([lam[lead], pz, nsp[lead], nodes[lead], kw[lead]]),

@@ -27,8 +27,8 @@ if [ -n "$D3" ]; then
     if [ -n "$BRANCH" ]; then
         D2=${D2-state_01489}      # the 2D flowline Arnoldi the strip is based on (work/gl_ssa_gl549/stability/<D2>, jobs/flowline_stability.cmd on the strip's FROM_STATE): its modes are added as kx = 0; D2=<strip label> its own unprojected Arnoldi instead (n = 0 modes); D2= (empty) leaves them out
         # BRANCH=1: the eigenvectors stay on tethys (30 modes x the whole 3D strip = GBs); only the table (mode, n, wavelength, sigma, nodes) comes over (a few kB)
-        # the runs on the line plot: S3 and, unless MAP is set (the colour maps are of one run), the 300 km strip S3B (S3B= leaves it out); each fit on its own
-        S3B=${S3B-Z0400w300n100s5h1g1_d01489}; [ -n "$MAP" ] && S3B=""
+        # the runs on the line plot: S3 and, unless MAP is set (the colour maps take it as part of the same dataset), the 300 km strip S3B (S3B= leaves it out); each fit on its own
+        S3B=${S3B-Z0400w300n100s5h1g1_d01489}
         CSVS=""
         for R in $S3 $S3B; do
             ST=$W/stability_spanwise/${R%_d*}/$R.npz; [ "$R" = "$S3" ] && ST=$ST3

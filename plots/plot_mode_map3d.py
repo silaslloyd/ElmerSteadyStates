@@ -18,7 +18,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
-from plot_mode_3d import growth_colorscale  # noqa: E402
+from plot_mode_3d import growth_colorscale
+from plot_mode_map import label, load_tables  # noqa: E402
 
 
 INTERP = os.environ.get("INTERP", "linear")
@@ -28,9 +29,9 @@ MASK = float(os.environ.get("MASK", "0.2"))
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    f = sys.argv[1]
-    out = sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(f)[0] + "_map3d.html"
-    T = np.genfromtxt(f, delimiter=",", names=True)
+    T, rest, files = load_tables(sys.argv[1:])
+    f = files[0]
+    out = rest[0] if rest else os.path.splitext(f)[0] + "_map3d.html"
     if "sigma_err" not in T.dtype.names:
         raise SystemExit(f"{f} has no sigma_err column (an old table): make it again with BRANCH=1 D3=1 MAP=3 bash plots/stability_modes.sh")
     ids, nsp, lam, sig, conv, nodes, err = (T["mode"].astype(int), T["n"], T["wavelength_km"], T["sigma"], T["converged"].astype(bool), T["nodes"], T["sigma_err"])
@@ -47,7 +48,7 @@ def main():
     import plotly.graph_objects as go
     fig = go.Figure()
     fig.add_trace(go.Scatter3d(
-        x=px, y=py, z=sig, mode="markers+text", text=[(f"2D{i - 1000}" if i >= 1000 else str(i)) for i in ids], textposition="top center", showlegend=False,
+        x=px, y=py, z=sig, mode="markers+text", text=[label(i) for i in ids], textposition="top center", showlegend=False,
         marker=dict(size=6, color=sig, colorscale=csc, cmin=zmin_c, cmax=zmax, symbol=["circle" if c else "diamond" for c in conv], line=dict(color="black", width=1),
                     colorbar=dict(title="sigma (1/yr)", len=0.7)),
         error_z=dict(type="data", array=err * es, visible=True, color="black", thickness=3, width=4),
