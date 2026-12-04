@@ -6,7 +6,7 @@ converged), as a page of its own and built from the small eigenvalue table only 
     python3 plots/plot_mode_map.py /tmp/modes3d/Z0400n100s5h1g1_d01489.csv [/tmp/modes3d/Z0400w300n100s5h1g1_d01489.csv ...] [OUT.html]   (several tables = one dataset, one surface; w<j> = 300 km modes)
     (`BRANCH=1 D3=1 MAP=1 MODES=32 bash plots/stability_modes.sh` builds the table from the current checkpoint on tethys, fetches only it, and plots this)
 Env: INTERP=linear|cubic (colour surface between the modes; default linear: it never goes above or below the neighbouring modes; cubic overshoots into blobs where the points are sparse),
-     MASK=0.2 (no colour farther than this from every mode, axes scaled to 0..1; MASK=0 colours the whole convex hull), ALLMODES=1 (default: all modes drawn, unconverged ones as diamonds), SHOW=0.
+     MASK=0.2 (no colour farther than this from every mode, axes scaled to 0..1; MASK=0 colours the whole convex hull), ERRTOL=0.1 (a mode whose error sigma_err exceeds this fraction of the sigma range does not shape the surface and is drawn faded; 0: every mode counts), ALLMODES=1 (default: all modes drawn, unconverged ones as diamonds), SHOW=0.
 """
 import os
 import sys
@@ -20,6 +20,7 @@ from plot_mode_3d import growth_colorscale  # noqa: E402
 
 INTERP = os.environ.get("INTERP", "linear")
 MASK = float(os.environ.get("MASK", "0.2"))
+ERRTOL = float(os.environ.get("ERRTOL", "0.1"))
 
 
 def label(i):
@@ -57,16 +58,21 @@ def main():
     ids, nsp, lam, sigma, conv, nodes = (T["mode"].astype(int), T["n"], T["wavelength_km"], T["sigma"], T["converged"].astype(bool), T["nodes"])
     ok = np.isfinite(sigma) & (((lam > 0) & np.isfinite(lam)) | (nsp == 0))          # n = 0: the 2D flowline modes (kx = 0), drawn on a row of their own below the smallest k
     ids, nsp, lam, sigma, conv, nodes = ids[ok], nsp[ok], lam[ok], sigma[ok], conv[ok], nodes[ok]
+    err = (np.asarray(T["sigma_err"], float) if "sigma_err" in T.dtype.names else np.full(len(T), np.nan))[ok]
+    srange = float(np.ptp(sigma)) if len(sigma) > 1 else 1.0
+    good = ~(err > ERRTOL * srange) if ERRTOL > 0 else np.ones(len(ids), bool)          # a mode whose error (Arnoldi residual) is above ERRTOL x the sigma range is too uncertain to shape the surface
+    print(f"{int(good.sum())} of {len(ids)} modes shape the surface (error <= {ERRTOL:g} x the sigma range = {ERRTOL * srange:.2e} /yr); the others are drawn faded" if ERRTOL > 0 else "all modes shape the surface")
     with np.errstate(divide="ignore", invalid="ignore"):
         kw = np.where(nsp > 0, 2 * np.pi / lam, 0.0)
     ymin = float(np.log10(kw[nsp > 0].min())) - 0.3 if (nsp > 0).any() else 0.0             # where k = 0 is drawn on the log axis
     cells = {}                                                                     # the leading (largest sigma) mode of a cell (k, nodes: the two strips have different k for the same n), as the 3D viewer
-    for i in range(len(ids)):
+    for i in range(len(ids)):                                                      # the leading mode of a cell among those with a usable error (all of them if none has)
         c = (round(float(np.log10(kw[i])), 4) if kw[i] > 0 else -99.0, int(nodes[i]))
-        if c not in cells or sigma[i] > sigma[cells[c]]:
+        if c not in cells or (good[i], sigma[i]) > (good[cells[c]], sigma[cells[c]]):
             cells[c] = i
     lead = np.array(sorted(cells.values()))
     px, py, pz = np.log10(np.maximum(nodes[lead].astype(float), 0.5)), np.where(kw[lead] > 0, np.log10(np.where(kw[lead] > 0, kw[lead], 1.0)), ymin), sigma[lead]
+    pg = good[lead]
     zmax_, zmin_ = float(pz.max()), float(pz.min())
     zmin_ = max(zmin_, -zmax_) if zmax_ > 0 else zmin_
     csc = growth_colorscale(zmin_, zmax_)
@@ -75,34 +81,36 @@ def main():
     gx = np.linspace(px.min(), px.max(), 300)
     y0, y1 = (py.min(), py.max()) if np.ptp(py) > 0 else (py.min() - 0.5, py.max() + 0.5)
     gy = np.linspace(y0, y1, 120)
+    qs = pg if pg.sum() >= 4 else np.ones(len(px), bool)                         # the surface through the modes with a usable error (all of them if fewer than 4)
+    qx, qy, qz = px[qs], py[qs], pz[qs]
     Zi = None
-    if np.ptp(px) > 0 and np.ptp(py) > 0:
+    if np.ptp(qx) > 0 and np.ptp(qy) > 0:
         from scipy.interpolate import griddata
-        sx, sy = np.ptp(px), np.ptp(py)
+        sx, sy = np.ptp(qx), np.ptp(qy)
         GX, GY = np.meshgrid(gx, gy)
-        src, dst = ((px - px.min()) / sx, (py - py.min()) / sy), ((GX - px.min()) / sx, (GY - py.min()) / sy)
+        src, dst = ((qx - qx.min()) / sx, (qy - qy.min()) / sy), ((GX - qx.min()) / sx, (GY - qy.min()) / sy)
         try:
-            Zi = griddata(src, pz, dst, method=INTERP)
+            Zi = griddata(src, qz, dst, method=INTERP)
         except Exception as e:                                                     # noqa: BLE001
             print(f"{INTERP} failed ({e!r}); linear")
-            Zi = griddata(src, pz, dst, method="linear")
+            Zi = griddata(src, qz, dst, method="linear")
         if INTERP == "cubic":
-            Zi = np.clip(Zi, pz.min(), pz.max())
+            Zi = np.clip(Zi, qz.min(), qz.max())
         if MASK > 0:                                                               # no colour where no mode is near: farther than MASK (axes scaled to 0..1) from every point
             from scipy.spatial import cKDTree
             d_, _ = cKDTree(np.column_stack(src)).query(np.column_stack([dst[0].ravel(), dst[1].ravel()]))
             Zi = np.where(d_.reshape(Zi.shape) <= MASK, Zi, np.nan)
-    elif len(px) > 1:                                                              # all modes in one family (or one wavenumber): interpolate along the line
-        if np.ptp(py) == 0:
-            o = np.argsort(px)
-            Zi = np.tile(np.interp(gx, px[o], pz[o]), (len(gy), 1))
+    elif len(qx) > 1:                                                              # all modes in one family (or one wavenumber): interpolate along the line
+        if np.ptp(qy) == 0:
+            o = np.argsort(qx)
+            Zi = np.tile(np.interp(gx, qx[o], qz[o]), (len(gy), 1))
         else:
-            o = np.argsort(py)
-            Zi = np.tile(np.interp(gy, py[o], pz[o])[:, None], (1, len(gx)))
+            o = np.argsort(qy)
+            Zi = np.tile(np.interp(gy, qy[o], qz[o])[:, None], (1, len(gx)))
     if Zi is not None:
         fig.add_trace(go.Heatmap(x=gx, y=gy, z=Zi, colorscale=csc, zmin=zmin_, zmax=zmax_, hoverinfo="skip", zsmooth="best", colorbar=dict(title="sigma (1/yr)")))
     fig.add_trace(go.Scatter(x=px, y=py, mode="markers+text", text=[label(i) for i in ids[lead]], textposition="top center", showlegend=False,
-                             marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None),
+                             marker=dict(size=13, color=pz, colorscale=csc, cmin=zmin_, cmax=zmax_, showscale=(Zi is None), opacity=[1.0 if g else 0.35 for g in pg],
                                          symbol=["circle" if conv[i] else "diamond" for i in lead], line=dict(color="black", width=1.2)),
                              customdata=np.column_stack([lam[lead], pz, nsp[lead], nodes[lead], kw[lead]]),
                              hovertemplate="mode %{text}<br>k = %{customdata[4]:.3g} rad/km (0: the 2D flowline modes) (n = %{customdata[2]:.0f}, wavelength %{customdata[0]:.3g} km)<br>%{customdata[3]:.0f} nodes along the flow<br>sigma %{customdata[1]:+.3e} /yr<extra></extra>"))
