@@ -97,6 +97,7 @@ def rows_2d(folder):
     return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"]))
 
 
+KAPPA_ROCK = float(os.environ.get("KAPPA_ROCK", str(3.0851 / (2780.0 * 700.0) * 365 * 86400)))      # m^2/yr: conductivity 3.0851 W/m/K, density 2780 kg/m^3, heat capacity 700 J/kg/K (case/parameters.lua)
 FIT = os.environ.get("FIT", "spline")                                  # spline: a cubic spline THROUGH the converged points (default); poly: the least-squares polynomial of degree DEG
 FITW = os.environ.get("FITW", "1") != "0"
 FITFLOOR = float(os.environ.get("FITFLOOR", "0.0005"))
@@ -180,6 +181,11 @@ def branch_page(datasets, out, deg=DEG, label=""):
     fig.add_trace(go.Scatter(x=[0.0], y=[0.0], mode="markers", name="origin (k = 0, sigma = 0)", marker=dict(color="black", size=10, symbol="cross"),
                              hovertext=["k = 0, sigma = 0 (wavelength infinite: not drawn on the wavelength axis, nor on a log x axis)"], hoverinfo="text"))
     xk.append([0.0]); xw.append([np.nan])
+    kd = np.linspace(0.0, max(float(np.nanmax(d["k"])) for d in datasets), 200)                  # the pure thermal diffusion of the bedrock, semi-infinite, T' = 0 at its surface (Tm = 273.15 K pinned): sigma = -kappa (k^2 + m^2), m > 0 continuous: no highest mode, the edge of the spectrum is -kappa k^2
+    sd = -KAPPA_ROCK * (kd * 1e-3) ** 2                                                         # kappa in m^2/yr, k in rad/m
+    fig.add_trace(go.Scatter(x=kd, y=sd, mode="lines", name=f"bedrock conduction, edge of the spectrum: -kappa k^2 (kappa = {KAPPA_ROCK:.1f} m^2/yr)", line=dict(color="black", width=1.5, dash="dash"),
+                             hovertemplate="k %{x:.4f} rad/km<br>sigma %{y:.3e} /yr<extra>-kappa k^2</extra>"))
+    xk.append(kd); xw.append(wl(kd))
     fig.add_hline(y=0.0, line=dict(color="black", width=1, dash="dot"))
     ttl = lambda w: f"lowest flowline mode: growth rate against spanwise {'wavelength' if w else 'wavenumber'} ({label})"
     xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
