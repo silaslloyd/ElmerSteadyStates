@@ -98,7 +98,7 @@ def rows_2d(folder):
         nodes = node_numbers(z) if keep.any() else np.zeros(len(sg), int)
     else:                                                                          # a 2D flowline Arnoldi
         nodes = node_numbers_2d(z)
-    return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"]))
+    return sg.real[keep], np.asarray(z["converged"], bool)[keep], nodes[keep], err[keep], float(np.asarray(z["p"])), np.abs(sg.imag[keep])
 
 
 KAPPA_ROCK = float(os.environ.get("KAPPA_ROCK", str(3.0851 / (2780.0 * 700.0) * 365 * 86400)))      # m^2/yr: conductivity 3.0851 W/m/K, density 2780 kg/m^3, heat capacity 700 J/kg/K (case/parameters.lua)
@@ -116,7 +116,9 @@ def branch_page(datasets, out, deg=DEG, label=""):
     """datasets: list of dicts (name, k [rad/km], sig [/yr], nodes, lam, nsp, conv, pick, ids), one per Arnoldi run (the 100 km and the 300 km strip ...): the family of each as points
     (circle = converged, open = not), its own polynomial fit and maximum, the other families in grey. Writes the page. Returns {name: (peak k, peak sigma, coefficients)}"""
     import plotly.graph_objects as go
-    fig = go.Figure()
+    from plotly.subplots import make_subplots
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.62, 0.38], vertical_spacing=0.06)
+    p2 = []                                                    # the frequency panel: one entry per run, drawn after the growth-rate traces
 
     def wl(a):                                                 # k (rad/km) -> wavelength (km), none for k = 0 (the 2D modes); the page has a toggle between the two x variables
         a = np.asarray(a, float)
@@ -150,6 +152,9 @@ def branch_page(datasets, out, deg=DEG, label=""):
                                  text=[f"{nm}, {mode_label(ids, i)}: n = {int(nsp[i])}, wavelength {lam[i]:.3g} km, k = {k[i]:.4f} rad/km, sigma {sig[i]:+.4e} /yr"
                                        + ("" if conv[i] else " (not converged)") for i in idx], hoverinfo="text"))
         xk.append(k[idx]); xw.append(wl(k[idx]))
+        om_all = np.asarray(d.get("om", np.full(len(k), np.nan)), float)
+        p2.append(dict(k=k[idx], om=om_all[idx], err=err[idx], col=col, sym=sym, conv=conv[idx], nsp=nsp[idx], lam=lam[idx], ids=ids[idx], nm=nm,
+                       ko=k[other], omo=om_all[other], erro=err[other]))
         kk, ss = k[idx], sig[idx]
         kf, sf = kk, ss
         ee = np.asarray(err[idx], float) / ERRSCALE
@@ -190,18 +195,43 @@ def branch_page(datasets, out, deg=DEG, label=""):
     fig.add_trace(go.Scatter(x=kd, y=sd, mode="lines", name=f"bedrock conduction, edge of the spectrum: -kappa k^2 (kappa = {KAPPA_ROCK:.1f} m^2/yr)", line=dict(color="black", width=1.5, dash="dash"),
                              hovertemplate="k %{x:.4f} rad/km<br>sigma %{y:.3e} /yr<extra>-kappa k^2</extra>"))
     xk.append(kd); xw.append(wl(kd))
+    ntop = len(fig.data)
+    fq = lambda o: o / (2 * np.pi) * 1000.0                                                          # rad/yr -> cycles per 1000 yr
+    pr = lambda o: np.where(o > 0, 2 * np.pi / np.where(o > 0, o, np.nan) / 1000.0, np.nan)          # the apparent period in 1000 yr (none for a stationary mode)
+    yf_, yp_ = [], []
+    have_om = any(np.isfinite(q["om"]).any() for q in p2)
+    for q in p2:
+        eo = np.where(np.isfinite(q["erro"]), fq(q["erro"]), 0.0)
+        fig.add_trace(go.Scatter(x=q["ko"], y=fq(q["omo"]), mode="markers", showlegend=False, legendgroup=q["nm"], hoverinfo="skip",
+                                 error_y=dict(type="data", array=eo, visible=True, color="lightgrey", thickness=1.0, width=2),
+                                 marker=dict(color="lightgrey", size=6)), row=2, col=1)
+        xk.append(q["ko"]); xw.append(wl(q["ko"])); yf_.append(fq(q["omo"])); yp_.append(pr(q["omo"]))
+        fig.add_trace(go.Scatter(x=q["k"], y=fq(q["om"]), mode="markers", showlegend=False, legendgroup=q["nm"],
+                                 error_y=dict(type="data", array=np.where(np.isfinite(q["err"]), fq(q["err"]), 0.0), visible=True, color=q["col"], thickness=1.3, width=3),
+                                 marker=dict(color=q["col"], size=10, line=dict(width=1, color="white"), symbol=[(("triangle-up" if q["nsp"][i] == 0 else q["sym"]) + ("" if q["conv"][i] else "-open")) for i in range(len(q["k"]))]),
+                                 text=[f"{q['nm']}, {mode_label(q['ids'], i)}: n = {int(q['nsp'][i])}, wavelength {q['lam'][i]:.3g} km, apparent frequency {fq(q['om'][i]):.4g} cycles/kyr"
+                                       + (f" (period {pr(q['om'][i:i + 1])[0]:.4g} kyr)" if q["om"][i] > 0 else " (stationary)") + ("" if q["conv"][i] else ", not converged") for i in range(len(q["k"]))],
+                                 hoverinfo="text"), row=2, col=1)
+        xk.append(q["k"]); xw.append(wl(q["k"])); yf_.append(fq(q["om"])); yp_.append(pr(q["om"]))
+    if not have_om:
+        print("no frequency in these tables (written before the omega column): rebuild them with plots/stability_modes.sh for the lower panel")
+    p2idx = list(range(ntop, len(fig.data)))
     fig.add_hline(y=0.0, line=dict(color="black", width=1, dash="dot"))
     ttl = lambda w: f"lowest flowline mode: growth rate against spanwise {'wavelength' if w else 'wavenumber'} ({label})"
     xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
     bar = dict(type="buttons", direction="right", xanchor="left", y=1.02, yanchor="bottom", showactive=True, active=0)
-    fig.update_layout(title=dict(text=ttl(False), x=0.01, y=0.97, yanchor="top"), xaxis_title=xt[0], yaxis_title="growth rate sigma (/yr)", height=720, template="plotly_white",
+    yt2 = ("apparent frequency |arg mu| / (2 pi T) (cycles per 1000 yr; aliased: the map is sampled every T)", "apparent period (1000 yr)")
+    fig.update_layout(title=dict(text=ttl(False), x=0.01, y=0.97, yanchor="top"), xaxis2_title=xt[0], yaxis_title="growth rate sigma (/yr)", yaxis2_title=yt2[0], height=900, template="plotly_white",
                       margin=dict(t=140), legend=dict(x=1.02, xanchor="left", y=1, yanchor="top", groupclick="toggleitem"),
                       updatemenus=[dict(bar, x=0.0, buttons=[                                            # the x variable
-                                       dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis.title.text": xt[0], "xaxis.autorange": True, "title.text": ttl(False)}]),
-                                       dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis.title.text": xt[1], "xaxis.autorange": True, "title.text": ttl(True)}])]),
+                                       dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis2.title.text": xt[0], "xaxis.autorange": True, "xaxis2.autorange": True, "title.text": ttl(False)}]),
+                                       dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis2.title.text": xt[1], "xaxis.autorange": True, "xaxis2.autorange": True, "title.text": ttl(True)}])]),
                                    dict(bar, x=0.3, buttons=[                                            # the x scale
-                                       dict(label="linear x", method="relayout", args=[{"xaxis.type": "linear", "xaxis.autorange": True}]),
-                                       dict(label="log x", method="relayout", args=[{"xaxis.type": "log", "xaxis.autorange": True}])])])
+                                       dict(label="linear x", method="relayout", args=[{"xaxis.type": "linear", "xaxis2.type": "linear", "xaxis.autorange": True, "xaxis2.autorange": True}]),
+                                       dict(label="log x", method="relayout", args=[{"xaxis.type": "log", "xaxis2.type": "log", "xaxis.autorange": True, "xaxis2.autorange": True}])]),
+                                   dict(bar, x=0.6, buttons=[                                            # the lower panel's y
+                                       dict(label="frequency", method="update", args=[{"y": yf_}, {"yaxis2.title.text": yt2[0], "yaxis2.autorange": True}, p2idx]),
+                                       dict(label="period", method="update", args=[{"y": yp_}, {"yaxis2.title.text": yt2[1], "yaxis2.autorange": True}, p2idx])])])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
     return fits
@@ -215,10 +245,11 @@ def load_table(f):
     k = np.where(nsp == 0, 0.0, np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan))      # n = 0: the 2D modes, k = 0
     m = re.search(r"w(\d+)", os.path.basename(f))
     err = T["sigma_err"] if "sigma_err" in T.dtype.names else np.full(len(sig), np.nan)
+    om = T["omega"] if "omega" in T.dtype.names else np.full(len(sig), np.nan)
     nm_ = f"{m.group(1)} km strip" if m else "100 km strip"
     if "family" in os.path.basename(f):
         nm_ += ", projected on the lowest family"
-    return dict(name=nm_, err=err, k=k, sig=sig, nodes=nodes, lam=lam, nsp=nsp, conv=conv, ids=ids)
+    return dict(name=nm_, err=err, om=om, k=k, sig=sig, nodes=nodes, lam=lam, nsp=nsp, conv=conv, ids=ids)
 
 
 def plot_tables(files, out):
@@ -270,18 +301,19 @@ def main():
             with open(os.environ["TABLE"], "w") as fh:
                 T_ = float(z["dt"]) * int(z["n_steps"])                                    # sigma = ln|mu| / T: an error of the Ritz value, residual / |mu|, is an error of sigma of residual / (|mu| T)
                 serr = np.asarray(z["residual"], float) / np.maximum(np.abs(np.asarray(z["mu"])), 1e-300) / T_
-                fh.write("mode,n,wavelength_km,sigma,converged,nodes,sigma_err\n")
+                fh.write("mode,n,wavelength_km,sigma,converged,nodes,sigma_err,omega\n")
+                om_ = np.abs(np.asarray(z["sigma"]).imag)                                      # the apparent angular frequency |arg mu| / T (rad/yr): aliased, the map is sampled every T
                 for i in range(len(sig)):
-                    fh.write(f"{i},{int(nsp[i])},{lam[i]:.9g},{sig[i]:.9e},{int(conv[i])},{int(nodes[i])},{serr[i]:.6e}\n")
+                    fh.write(f"{i},{int(nsp[i])},{lam[i]:.9g},{sig[i]:.9e},{int(conv[i])},{int(nodes[i])},{serr[i]:.6e},{om_[i]:.6e}\n")
                 n2 = 0
                 if os.environ.get("TABLE2D"):                                              # the kx = 0 modes of the 2D Arnoldi the strip is based on: n = 0, wavelength inf, ids 1000 + i
-                    s2, c2, nd2, e2, p2 = rows_2d(os.environ["TABLE2D"])
+                    s2, c2, nd2, e2, p2, o2 = rows_2d(os.environ["TABLE2D"])
                     if len(s2) == 0:
                         print(f"*** {os.environ['TABLE2D']}: no mode with n = 0 among its Ritz pairs: no kx = 0 modes added")
                     p3 = float(np.asarray(z["p"])) if "p" in z.files else float("nan")
                     print(f"2D Arnoldi {os.environ['TABLE2D']}: Tsurf {p2:.4f} K; the 3D state: {p3:.4f} K" + ("" if abs(p2 - p3) < 1e-3 else "   *** NOT THE SAME STATE: check D2 ***"))
                     for i in range(len(s2)):
-                        fh.write(f"{1000 + i},0,inf,{s2[i]:.9e},{int(c2[i])},{int(nd2[i])},{e2[i]:.6e}\n")
+                        fh.write(f"{1000 + i},0,inf,{s2[i]:.9e},{int(c2[i])},{int(nd2[i])},{e2[i]:.6e},{o2[i]:.6e}\n")
                     n2 = len(s2)
             print(f"wrote the table {os.environ['TABLE']} ({len(sig)} modes" + (f" + {n2} 2D modes)" if n2 else ")"))
         if os.environ.get("NOPLOT") == "1":
