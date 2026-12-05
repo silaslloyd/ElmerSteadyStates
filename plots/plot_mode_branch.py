@@ -117,7 +117,7 @@ def branch_page(datasets, out, deg=DEG, label=""):
     (circle = converged, open = not), its own polynomial fit and maximum, the other families in grey. Writes the page. Returns {name: (peak k, peak sigma, coefficients)}"""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.62, 0.38], vertical_spacing=0.06)
+    fig = make_subplots(rows=1, cols=2, column_widths=[0.58, 0.42], horizontal_spacing=0.07)
     p2 = []                                                    # the frequency panel: one entry per run, drawn after the growth-rate traces
 
     def wl(a):                                                 # k (rad/km) -> wavelength (km), none for k = 0 (the 2D modes); the page has a toggle between the two x variables
@@ -204,14 +204,14 @@ def branch_page(datasets, out, deg=DEG, label=""):
         eo = np.where(np.isfinite(q["erro"]), fq(q["erro"]), 0.0)
         fig.add_trace(go.Scatter(x=q["ko"], y=fq(q["omo"]), mode="markers", showlegend=False, legendgroup=q["nm"], hoverinfo="skip",
                                  error_y=dict(type="data", array=eo, visible=True, color="lightgrey", thickness=1.0, width=2),
-                                 marker=dict(color="lightgrey", size=6)), row=2, col=1)
+                                 marker=dict(color="lightgrey", size=6)), row=1, col=2)
         xk.append(q["ko"]); xw.append(wl(q["ko"])); yf_.append(fq(q["omo"])); yp_.append(pr(q["omo"]))
         fig.add_trace(go.Scatter(x=q["k"], y=fq(q["om"]), mode="markers", showlegend=False, legendgroup=q["nm"],
                                  error_y=dict(type="data", array=np.where(np.isfinite(q["err"]), fq(q["err"]), 0.0), visible=True, color=q["col"], thickness=1.3, width=3),
                                  marker=dict(color=q["col"], size=10, line=dict(width=1, color="white"), symbol=[(("triangle-up" if q["nsp"][i] == 0 else q["sym"]) + ("" if q["conv"][i] else "-open")) for i in range(len(q["k"]))]),
                                  text=[f"{q['nm']}, {mode_label(q['ids'], i)}: n = {int(q['nsp'][i])}, wavelength {q['lam'][i]:.3g} km, apparent frequency {fq(q['om'][i]):.4g} cycles/kyr"
                                        + (f" (period {pr(q['om'][i:i + 1])[0]:.4g} kyr)" if q["om"][i] > 0 else " (stationary)") + ("" if q["conv"][i] else ", not converged") for i in range(len(q["k"]))],
-                                 hoverinfo="text"), row=2, col=1)
+                                 hoverinfo="text"), row=1, col=2)
         xk.append(q["k"]); xw.append(wl(q["k"])); yf_.append(fq(q["om"])); yp_.append(pr(q["om"]))
     if not have_om:
         print("no frequency in these tables (written before the omega column): rebuild them with plots/stability_modes.sh for the lower panel")
@@ -221,11 +221,11 @@ def branch_page(datasets, out, deg=DEG, label=""):
     xt = ("spanwise wavenumber k = 2 pi / wavelength (rad/km)", "spanwise wavelength (km)")
     bar = dict(type="buttons", direction="right", xanchor="left", y=1.02, yanchor="bottom", showactive=True, active=0)
     yt2 = ("apparent frequency |arg mu| / (2 pi T) (cycles per 1000 yr; aliased: the map is sampled every T)", "apparent period (1000 yr)")
-    fig.update_layout(title=dict(text=ttl(False), x=0.01, y=0.97, yanchor="top"), xaxis2_title=xt[0], yaxis_title="growth rate sigma (/yr)", yaxis2_title=yt2[0], height=900, template="plotly_white",
+    fig.update_layout(title=dict(text=ttl(False), x=0.01, y=0.97, yanchor="top"), xaxis_title=xt[0], xaxis2_title=xt[0], yaxis_title="growth rate sigma (/yr)", yaxis2_title=yt2[0], height=720, template="plotly_white",
                       margin=dict(t=140), legend=dict(x=1.02, xanchor="left", y=1, yanchor="top", groupclick="toggleitem"),
                       updatemenus=[dict(bar, x=0.0, buttons=[                                            # the x variable
-                                       dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis2.title.text": xt[0], "xaxis.autorange": True, "xaxis2.autorange": True, "title.text": ttl(False)}]),
-                                       dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis2.title.text": xt[1], "xaxis.autorange": True, "xaxis2.autorange": True, "title.text": ttl(True)}])]),
+                                       dict(label="wavenumber k", method="update", args=[{"x": [list(a) for a in xk]}, {"xaxis.title.text": xt[0], "xaxis2.title.text": xt[0], "xaxis.autorange": True, "xaxis2.autorange": True, "title.text": ttl(False)}]),
+                                       dict(label="wavelength", method="update", args=[{"x": [list(a) for a in xw]}, {"xaxis.title.text": xt[1], "xaxis2.title.text": xt[1], "xaxis.autorange": True, "xaxis2.autorange": True, "title.text": ttl(True)}])]),
                                    dict(bar, x=0.3, buttons=[                                            # the x scale
                                        dict(label="linear x", method="relayout", args=[{"xaxis.type": "linear", "xaxis2.type": "linear", "xaxis.autorange": True, "xaxis2.autorange": True}]),
                                        dict(label="log x", method="relayout", args=[{"xaxis.type": "log", "xaxis2.type": "log", "xaxis.autorange": True, "xaxis2.autorange": True}])]),
