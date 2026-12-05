@@ -64,3 +64,14 @@ def test_arnoldi_finds_leading_spanwise_mode():
     mu, X, res = ritz(st)
     assert abs(abs(mu[0]) - 0.85) < 1e-8
     assert sp.spectrum(X[:, 0]).argmax() == 2
+
+
+def test_start_vector_in_the_sector():
+    lay, coords, y, x, W = strip()
+    sp = Spanwise(lay, coords)                                 # walls: cos(n pi y / W)
+    h = np.array([np.sin(1e-5 * float(k[0]) + 0.3) + 1.5 for k in sp.line_keys])
+    start = sp.family_projector({1: h})(np.random.default_rng(1).standard_normal(len(y)))
+    P1 = sp.sector(1)
+    assert np.allclose(P1(start), start, atol=1e-9 * np.abs(start).max())
+    s = sp.spectrum(start)
+    assert s.argmax() == 1 and s[1] > 0.999

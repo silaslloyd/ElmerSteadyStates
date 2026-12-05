@@ -1499,16 +1499,14 @@ def cmd_stability(args):
                  f"(n = 1..{span.nmax}, wavelengths {span.wavenumber(1)[1] / 1e3:g}..{span.wavenumber(span.nmax)[1] / 1e3:.3g} km"
                  f"{'; each n a cos/sin pair' if span.periodic else ''}); "
                  f"the across-flow mean (n = 0, the 2D modes) is projected out")
-    proj = span.project if span else None
-    if span and getattr(args, "family", None):         # Rayleigh-Ritz on the lowest flowline family: its profile (jobs/family_profiles.py) times cos / sin of each n
-        prof = np.load(args.family, allow_pickle=False)
+    def family_profiles_for(path, ns_all):
+        prof = np.load(path, allow_pickle=False)
         src = {tuple(int(v) for v in kk): i for i, kk in enumerate(prof["keys"])}
         li = [src.get(tuple(int(v) for v in kk), -1) for kk in span.line_keys]
         have = np.array(li) >= 0
-        log.info(f"stability: the family projection of {args.family}: {int(have.sum())} of {len(li)} node lines found in its profiles")
+        log.info(f"stability: the family profiles of {path}: {int(have.sum())} of {len(li)} node lines found")
         if have.mean() < 0.9:
-            raise SystemExit("--family: under 90% of this strip's node lines are in the profile file: not the same x-z structure (mesh)")
-        ns_all = [int(v) for v in args.family_n.split(",")] if getattr(args, "family_n", None) else [int(v) for v in prof["n"]]
+            raise SystemExit("family profiles: under 90% of this strip's node lines are in the profile file: not the same x-z structure (mesh)")
         profiles = {}
         for n in ns_all:
             kt = float(span.wavenumber(n)[0])
@@ -1516,6 +1514,12 @@ def cmd_stability(args):
             h = np.where(have, np.asarray(prof["h"])[j][np.maximum(li, 0)], 0.0)
             profiles[n] = h
             log.info(f"  n = {n} (wavelength {span.wavenumber(n)[1] / 1e3:.4g} km): the profile of the source's n = {int(prof['n'][j])} (wavelength {2 * np.pi / float(prof['k'][j]) / 1e3:.4g} km, sigma {float(prof['sigma'][j]):+.3e} /yr)")
+        return profiles
+
+    proj = span.project if span else None
+    if span and getattr(args, "family", None):         # Rayleigh-Ritz on the lowest flowline family: its profile (jobs/family_profiles.py) times cos / sin of each n
+        ns_all = [int(v) for v in args.family_n.split(",")] if getattr(args, "family_n", None) else [int(v) for v in np.load(args.family, allow_pickle=False)["n"]]
+        profiles = family_profiles_for(args.family, ns_all)
         proj = span.family_projector(profiles)
         sdir += "_family"
         os.makedirs(sdir, exist_ok=True)
@@ -1525,8 +1529,15 @@ def cmd_stability(args):
         proj = span.sector(args.span_n)
         log.info(f"stability: restricted to the sector n = {args.span_n} (wavelength {span.wavenumber(args.span_n)[1] / 1e3:g} km): "
                  "the start vector and every product are projected onto it")
+    start = None
+    if span and getattr(args, "start_family", None):      # the start vector: the lowest family's profile times the across-flow cos of the sector (the projection itself stays the lateral sector only)
+        if not getattr(args, "span_n", 0):
+            raise SystemExit("--start-family needs --span-n (the sector whose cos it starts in)")
+        pn = family_profiles_for(args.start_family, [args.span_n])
+        start = span.family_projector(pn)(np.random.default_rng(1).standard_normal(prob.n))
+        log.info(f"stability: start vector: the family profile at n = {args.span_n} times the across-flow cos (the Arnoldi itself is projected on the lateral sector only)")
     st = stability(prob, y, saved.p, spec, opt, checkpoint=os.path.join(sdir, "arnoldi.npz"),
-                   project=proj)
+                   project=proj, start=start)
     vec = st.vectors * prob.s[:, None]
     extra = {}
     if span:
@@ -1941,6 +1952,7 @@ def main(argv=None):
                         "its own folder <label>_spanwise_n<N>; a few steps give that wavelength's leading flowline modes")
     s.add_argument("--family", help="with --spanwise: FILE.npz of jobs/family_profiles.py: the Arnoldi restricted to the lowest flowline family's profile times cos / sin of each n "
                                     "(own folder <label>_spanwise_family)")
+    s.add_argument("--start-family", help="with --spanwise --span-n N: FILE.npz of jobs/family_profiles.py: start the sector Arnoldi from the lowest family's profile (nearest wavenumber) times the cos of sector N; the projection stays the lateral sector only")
     s.add_argument("--family-n", help="with --family: the wavenumbers to include, e.g. 1,2,3,4,5,6,7,8 (default: those of the profile file); each uses the profile of the nearest wavenumber of the file")
     s.add_argument("--map", default="stability_map", choices=["stability_map", "map"],
                    help="map to linearise: [stability_map] (physical, default) or [map] (the one Newton "

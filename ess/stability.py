@@ -46,7 +46,7 @@ class StabilityResult:
 
 
 def stability(prob: FixedPointProblem, y_star, p, spec: MapSpec, opt: StabilityOptions = StabilityOptions(),
-              checkpoint: str | None = None, project=None) -> StabilityResult:
+              checkpoint: str | None = None, project=None, start=None) -> StabilityResult:
     """project: optional linear projection P (e.g. removing the across-flow mean on a 3D strip, see
     spanwise.py); Arnoldi then works on P M P, which is M restricted to the range of P when M commutes
     with P (a symmetry of the steady state)."""
@@ -63,7 +63,7 @@ def stability(prob: FixedPointProblem, y_star, p, spec: MapSpec, opt: StabilityO
         return P(prob.dphi(y_star, p, phi0, P(v), spec=spec, tag="stab_jv"))
 
     rng = np.random.default_rng(opt.seed)
-    v0 = P(rng.standard_normal(prob.n))
+    v0 = P(rng.standard_normal(prob.n)) if start is None else P(np.asarray(start, float))        # start: a given start vector (e.g. a flowline profile times the across-flow cos)
 
     def cb(st):
         mu, _, res = ritz(st)
@@ -74,7 +74,8 @@ def stability(prob: FixedPointProblem, y_star, p, spec: MapSpec, opt: StabilityO
     import hashlib
     key = hashlib.sha1(np.ascontiguousarray(y_star, float).tobytes()
                        + repr((float(p), spec, prob.fd_eps, prob.fd_scheme, opt.seed,
-                               project is not None)).encode()).hexdigest()
+                               project is not None)).encode()
+                       + (b"" if start is None else np.ascontiguousarray(start, float).tobytes())).hexdigest()
     st = arnoldi(mv, v0, opt.m, checkpoint=checkpoint, callback=cb, key=key)
     mu, X, res = ritz(st)
     k = min(opt.nev, len(mu))
