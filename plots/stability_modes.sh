@@ -15,6 +15,7 @@
 #       BRANCH=1 (no MAP): the line plot also takes the 300 km strip (S3B=Z0400w300n100s5h1g1_d01489; S3B= leaves it out), each run with its own fit and maximum
 #       BRANCH=1 MAP=3: the same as a 3D plot (x nodes, y k, z sigma) with an error bar on every mode from its Arnoldi residual (plots/plot_mode_map3d.py; ERRSCALE=n enlarges the bars)
 #       BRANCH=1: instead the lowest flowline mode only, growth rate against the spanwise wavenumber with a cubic fit (plots/plot_mode_branch.py; NODES=k another family, DEG=n)
+#       SPN=1 D3=1: the sector Arnoldi of that n (SPAN_N, folder <S3>_spanwise_n<N>), e.g. the walls strip S3=Z0400w300n100Ws5h1g1_d01489
 #       FAM=1 D3=1: the projected (family) Arnoldi of that run instead (folder <S3>_spanwise_family; its vectors are the Ritz vectors of the restricted problem)
 #       S3F=<label> BRANCH=1 (no MAP): the projected (family) Arnoldi of that run is added to the line plot as its own dataset (folder <label>_spanwise_family)
 #       S3 (default Z0400n100s5h1g1_d01489) the run's label, STATE3 the state it linearised at.
@@ -45,10 +46,10 @@ if [ -n "$D3" ]; then
         exit
     fi
     if [ "${REMOTE:-1}" = 1 ]; then
-        $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise${FAM:+_family} --modes ${MODES:-6} --state $ST3 --spanwise'" || exit 1
-        rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${S3}_spanwise${FAM:+_family}/stability_all.npz" /tmp/modes3d/$S3${FAM:+_family}.npz || exit 1
+        $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${S3}_spanwise${SPN:+_n$SPN}${FAM:+_family} --modes ${MODES:-6} --state $ST3 --spanwise'" || exit 1
+        rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${S3}_spanwise${SPN:+_n$SPN}${FAM:+_family}/stability_all.npz" /tmp/modes3d/$S3${SPN:+_n$SPN}${FAM:+_family}.npz || exit 1
     fi
-    python3 plots/plot_mode_3d.py /tmp/modes3d/$S3${FAM:+_family}.npz ${MODE:-0}
+    python3 plots/plot_mode_3d.py /tmp/modes3d/$S3${SPN:+_n$SPN}${FAM:+_family}.npz ${MODE:-0}
     exit
 fi
 if [ -n "$ALL" ]; then
