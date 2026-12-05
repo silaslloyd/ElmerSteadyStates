@@ -16,6 +16,7 @@
 #       BRANCH=1 MAP=3: the same as a 3D plot (x nodes, y k, z sigma) with an error bar on every mode from its Arnoldi residual (plots/plot_mode_map3d.py; ERRSCALE=n enlarges the bars)
 #       BRANCH=1: instead the lowest flowline mode only, growth rate against the spanwise wavenumber with a cubic fit (plots/plot_mode_branch.py; NODES=k another family, DEG=n)
 #       FAM=1 D3=1: the projected (family) Arnoldi of that run instead (folder <S3>_spanwise_family; its vectors are the Ritz vectors of the restricted problem)
+#       S3F=<label> BRANCH=1 (no MAP): the projected (family) Arnoldi of that run is added to the line plot as its own dataset (folder <label>_spanwise_family)
 #       S3 (default Z0400n100s5h1g1_d01489) the run's label, STATE3 the state it linearised at.
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
@@ -31,12 +32,13 @@ if [ -n "$D3" ]; then
         # the runs on the line plot: S3 and, unless MAP is set (the colour maps take it as part of the same dataset), the 300 km strip S3B (S3B= leaves it out); each fit on its own
         S3B=${S3B-Z0400w300n100s5h1g1_d01489}
         CSVS=""
-        for R in $S3 $S3B; do
-            ST=$W/stability_spanwise/${R%_d*}/$R.npz; [ "$R" = "$S3" ] && ST=$ST3
+        for R in $S3 $S3B ${S3F:+${S3F}_family}; do
+            case $R in *_family) RB=${R%_family}; FOLD=${RB}_spanwise_family; D2L=;; *) RB=$R; FOLD=${R}_spanwise; D2L=$D2;; esac
+            ST=$W/stability_spanwise/${RB%_d*}/$RB.npz; [ "$R" = "$S3" ] && ST=$ST3
             CSVS="$CSVS /tmp/modes3d/$R.csv"
             if [ "${REMOTE:-1}" = 1 ]; then
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/${R}_spanwise --modes ${MODES:-30} --state $ST --spanwise && T2D= ${D2:+&& if [ -d $W/stability/$D2 ]; then if ( case $D2 in state_*) [ -f $W/stability/$D2/stability.npz ] && [ -f $W/stability/$D2/stability_all.npz ] || python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state ${STATE2D:-work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/$D2.npz};; *) python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state $ST --spanwise;; esac ); then T2D=$W/stability/$D2; else echo COULD NOT make the kx = 0 modes from $W/stability/$D2: left out; fi; else echo NO folder $W/stability/$D2: no kx = 0 modes, set D2=its folder name; fi} && TABLE=$W/stability/${R}_spanwise/modes_table.csv TABLE2D=\$T2D NOPLOT=1 python3 plots/plot_mode_branch.py $W/stability/${R}_spanwise/stability_all.npz'" || { echo "the tethys step failed (see above)"; exit 1; }
-    rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/${R}_spanwise/modes_table.csv" /tmp/modes3d/$R.csv || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/stability_all_modes.py $W/stability/$FOLD --modes ${MODES:-30} --state $ST --spanwise && T2D= ${D2L:+&& if [ -d $W/stability/$D2 ]; then if ( case $D2 in state_*) [ -f $W/stability/$D2/stability.npz ] && [ -f $W/stability/$D2/stability_all.npz ] || python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state ${STATE2D:-work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/$D2.npz};; *) python3 plots/stability_all_modes.py $W/stability/$D2 --modes ${MODES2D:-30} --state $ST --spanwise;; esac ); then T2D=$W/stability/$D2; else echo COULD NOT make the kx = 0 modes from $W/stability/$D2: left out; fi; else echo NO folder $W/stability/$D2: no kx = 0 modes, set D2=its folder name; fi} && TABLE=$W/stability/$FOLD/modes_table.csv TABLE2D=\$T2D NOPLOT=1 python3 plots/plot_mode_branch.py $W/stability/$FOLD/stability_all.npz'" || { echo "the tethys step failed (see above)"; exit 1; }
+    rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/stability/$FOLD/modes_table.csv" /tmp/modes3d/$R.csv || exit 1
             fi
         done
         python3 plots/plot_mode_$([ -n "$MAP" ] && echo map$([ "$MAP" = 3 ] && echo 3d) || echo branch).py $CSVS

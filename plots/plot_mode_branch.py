@@ -215,7 +215,10 @@ def load_table(f):
     k = np.where(nsp == 0, 0.0, np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan))      # n = 0: the 2D modes, k = 0
     m = re.search(r"w(\d+)", os.path.basename(f))
     err = T["sigma_err"] if "sigma_err" in T.dtype.names else np.full(len(sig), np.nan)
-    return dict(name=f"{m.group(1)} km strip" if m else "100 km strip", err=err, k=k, sig=sig, nodes=nodes, lam=lam, nsp=nsp, conv=conv, ids=ids)
+    nm_ = f"{m.group(1)} km strip" if m else "100 km strip"
+    if "family" in os.path.basename(f):
+        nm_ += ", projected on the lowest family"
+    return dict(name=nm_, err=err, k=k, sig=sig, nodes=nodes, lam=lam, nsp=nsp, conv=conv, ids=ids)
 
 
 def plot_tables(files, out):
