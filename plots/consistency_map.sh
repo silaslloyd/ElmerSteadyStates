@@ -8,7 +8,8 @@
 #   TRACKERS=0 bash plots/consistency_map.sh     # without the arrows for the running margin trackers
 #   ORDER=2 bash plots/consistency_map.sh        # force the degree of the edge polynomial fits (default: by AIC; the file gets _o2)
 #   MAXDEG=5 bash plots/consistency_map.sh      # the highest degree the automatic edge fit tries (default 7, by AICc; 4 was the old limit)
-#   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open
+#   LOCAL=1 bash plots/consistency_map.sh        # no cluster: build from the sweep csv files already on this machine (work/gl_ssa_gl549/...), no tracker arrows
+#   REMOTE=0 bash plots/consistency_map.sh       # only fetch and open (needs the cluster)
 #   VOL=area bash plots/consistency_map.sh       # x = the ice cross-section (km^2, divide to grounding line) instead of the head position (the whole map, every layer, converted: consistency_map_area.html)
 #   VOL=tb   bash plots/consistency_map.sh       # x = the mean basal temperature of the grounded bed (K) (consistency_map_tb.html). The states are read once on tethys, then cached
 #   VOL=theta bash plots/consistency_map.sh      # x = the thermal index: mean of (Tb - Tsurf) / (Tm - Tsurf) over the grounded bed (1 = all temperate); VOL=deficit: the mean undercooling Tm - Tb (K)
@@ -38,6 +39,11 @@ if [ "${REMOTE:-1}" = 1 ]; then
             t) S="$S Tsurf_272.15_K $W/branch_gl549s100t/check.csv $W/sweep_gl549s100t/seg_*/sweep.csv $W/sweep_gl549s100t/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t/seg_*/bisect.csv $W/extrap_sweep_gl549s100t*_h*/newton/sweep.csv $W/sweep_gl549s100t_x/seg_*/sweep.csv $W/sweep_gl549s100t_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t_x/seg_*/bisect.csv $W/sweep_gl549s100tx/seg_*/sweep.csv $W/sweep_gl549s100tx/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100tx/seg_*/bisect.csv";;
         esac
     done
+    if [ "${LOCAL:-0}" = 1 ]; then                           # no cluster: build from the csv files that are already on this machine (the same work/ paths), no trackers, no temperate_check
+        python3 plots/consistency_map.py $S ${FRAC:+--frac} ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} --out $W/$NAME.html || exit 1
+        mkdir -p ~/Downloads && cp $W/$NAME.html ~/Downloads/ && open ~/Downloads/$NAME.html
+        exit 0
+    fi
     $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} --out $W/$NAME.html'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/$NAME.html" ~/Downloads/ || exit 1
