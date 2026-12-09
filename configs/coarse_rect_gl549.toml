@@ -1,4 +1,4 @@
-# "Coarse rectangle, the gl549 parameter set": the 100 km wide periodic strip (configs/coarse_rect_ext.toml's set-up:
+# "Coarse rectangle, the gl549 parameter set": a 65 km wide periodic strip (configs/coarse_rect_ext.toml's set-up:
 # jagged periodic sides, METIS periodic partitions, 1 km everywhere for the start, ess remesh refining the grounding line
 # and the stream margins) on the flowline of work/gl_ssa_gl549: the SSA-started tables with the grounding line imposed
 # at 549 km (case/marine_ics_ssa_gl549, written on tethys by jobs/ssa_start_gl_cfg.py), the calving front at 649 km,
@@ -18,8 +18,8 @@ parameters = "case/parameters_fine2x.lua"      # physical parameters (the same a
 # element size (m) at points along x (km), graded linearly between (ess/case.py mirror_geo)
 res_points = [[0, 1000], [649, 1000]]   # along x (from the divide): 1 km everywhere (the first remesh sets the sizes)
 front_km = 649.0                        # the calving front, as the gl549 flowline
-width = 100000.0                        # m across the flow (the periodic translation)
-y_elements = 50                         # only the seam row band in GLDistance: width / y_elements = 2 km (~2 rows)
+width = 65000.0                         # m across the flow (the periodic translation)
+y_elements = 33                         # only the seam row band in GLDistance: width / y_elements = 1.97 km (~2 rows)
 partitioner = "metisper"                # METIS with periodic partners together (ElmerGrid -metisper)
 periodic_sides = true                   # side 2 (y = W) the periodic image of side 1 (y = 0)
 strip_cut_seed = 1                      # jagged periodic sides at the 1 km element size (a cut strip, as a cut sector)

@@ -21,7 +21,7 @@
 #                               marine's nodes per rank at 0.75x the ranks)
 #          n<ranks>             the 100 km strip with the front at 850 km, configs/coarse_rect_850.toml (from the cold
 #                               flowline state work/coarse_rect_ext/bed30.npz the first time)
-#          g<ranks>             the 100 km strip on the gl549 flowline (front 649 km, Tsurf 270.15), configs/coarse_rect_gl549.toml,
+#          g<ranks>             the 65 km strip on the gl549 flowline (front 649 km, Tsurf 270.15), configs/coarse_rect_gl549.toml,
 #                               from that flowline's steady state (FROM, default its newton/points/state_01489.npz)
 #          b<ranks>             the parallel-sided slab, configs/slab_100k.toml (100 x 100 km, periodic in x and y, no
 #                               accumulation, no shelf); the first time it builds the mesh and its own initial state
