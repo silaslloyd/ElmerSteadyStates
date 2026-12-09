@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""How a 3D strip run evolves, one line per output frame, from the packed frames of plots/job_frames.py (or
+plots/vtu_frames.py): the grounding line, the ice volume, the drift of the laterally averaged state from the first
+frame, and the size of the variation ACROSS the strip (the lateral perturbation: mesh-level noise, or a growing mode).
+
+    python3 plots/frames_history.py OUTBASE_seg*.npz [--dx KM] [--dy KM] [--edge KM]
+
+Everything is binned on a regular x-y grid (--dx, --dy: 1 km and 1 km) inside the strip, staying --edge km (3) away
+from the jagged periodic sides, and the bins' means used:
+  GL        the grounding line: per y row of bins the largest x of a grounded base node (mask >= 0); mean, min, max
+  volume    sum over the bins of (mean Zs - mean Zb) x bin area (km^3; the floating shelf included), and its change
+            from the first frame
+  drift     the laterally averaged surface: max |<Zs>(x) - <Zs>_first(x)| (m) and where
+  lateral   the variation across the strip: per x column of bins the rms of (bin mean - column mean), then the rms
+            over the grounded columns; for Zs (m) and for the basal speed (relative, %). Mesh noise sits flat; a
+            growing mode grows exponentially (a straight line on a log scale): the growth time from the last frames.
+"""
+import glob
+import sys
+
+import numpy as np
+
+
+def binned(x, y, v, xe, ye):
+    """the mean of v in each (x, y) bin (nan where empty)"""
+    ix = np.clip(np.searchsorted(xe, x) - 1, 0, len(xe) - 2)
+    iy = np.clip(np.searchsorted(ye, y) - 1, 0, len(ye) - 2)
+    ok = (x >= xe[0]) & (x <= xe[-1]) & (y >= ye[0]) & (y <= ye[-1])
+    k = ix[ok] * (len(ye) - 1) + iy[ok]
+    n = np.bincount(k, minlength=(len(xe) - 1) * (len(ye) - 1)).astype(float)
+    s = np.bincount(k, weights=v[ok], minlength=len(n))
+    with np.errstate(invalid="ignore"):
+        return (s / n).reshape(len(xe) - 1, len(ye) - 1)
+
+
+def lateral_rms(B, cols):
+    """rms over the columns `cols` of the rms across y of (bin - column mean)"""
+    d = B[cols] - np.nanmean(B[cols], axis=1, keepdims=True)
+    return float(np.sqrt(np.nanmean(np.nanmean(d ** 2, axis=1))))
+
+
+def main():
+    a = sys.argv[1:]
+    opt = {"--dx": 1.0, "--dy": 1.0, "--edge": 3.0}
+    for k in list(opt):
+        if k in a:
+            i = a.index(k)
+            opt[k] = float(a[i + 1])
+            del a[i:i + 2]
+    files = sorted(f for p in a for f in glob.glob(p)) if a else []
+    if not files:
+        raise SystemExit(__doc__)
+    rows = []
+    first_avg = first_vol = None
+    for f in files:
+        d = np.load(f, allow_pickle=True)
+        t = d["frame_times"]
+        tx, ty = d["top_x"] / 1e3, d["top_y"] / 1e3
+        bx, by = d["base_x"] / 1e3, d["base_y"] / 1e3
+        y0, y1 = max(ty.min(), by.min()) + opt["--edge"], min(ty.max(), by.max()) - opt["--edge"]
+        xe = np.arange(np.floor(min(tx.min(), bx.min())), np.ceil(max(tx.max(), bx.max())) + opt["--dx"], opt["--dx"])
+        ye = np.arange(y0, y1 + 1e-9, opt["--dy"])
+        xc = 0.5 * (xe[1:] + xe[:-1])
+        area = opt["--dx"] * opt["--dy"]                     # km^2
+        for n in range(len(t)):
+            zs = binned(tx, ty, d["top_z"][n], xe, ye)
+            zb = binned(bx, by, d["base_z"][n], xe, ye)
+            m = d["base_mask"][n] if "base_mask" in d else None
+            ub = None
+            if "base_vx" in d:
+                ub = binned(bx, by, np.hypot(d["base_vx"][n], d["base_vy"][n]), xe, ye)
+            H = zs - zb
+            vol = float(np.nansum(H) * area / 1e3)          # km^3 (H in m, area in km^2)
+            avg = np.nanmean(zs, axis=1)
+            # grounding line per y row: the largest x of a grounded base node in that row
+            gl = []
+            if m is not None:
+                iy = np.clip(np.searchsorted(ye, by) - 1, 0, len(ye) - 2)
+                inside = (by >= ye[0]) & (by <= ye[-1]) & (m >= -0.5)
+                for r in range(len(ye) - 1):
+                    s = inside & (iy == r)
+                    if s.any():
+                        gl.append(bx[s].max())
+            gl = np.array(gl) if gl else np.array([np.nan])
+            g = np.nanmean(gl)
+            cols = np.where(xc < g)[0]                       # grounded columns
+            # across the strip: each node minus the laterally averaged profile at its own x (so the slope along x
+            # inside a bin does not count), binned, then the rms across y per grounded column
+            ok = np.isfinite(avg)
+            rz = d["top_z"][n] - np.interp(tx, xc[ok], avg[ok])
+            lz = lateral_rms(binned(tx, ty, rz, xe, ye), cols)
+            lu = np.nan
+            if "base_vx" in d:
+                sp = np.hypot(d["base_vx"][n], d["base_vy"][n])
+                ua = np.nanmean(ub, axis=1)
+                ok = np.isfinite(ua) & (ua > 1e-3)
+                ru = sp / np.interp(bx, xc[ok], ua[ok]) - 1.0
+                lu = 100 * lateral_rms(binned(bx, by, ru, xe, ye), cols)
+            if first_avg is None:
+                first_avg, first_vol = avg, vol
+            dr = np.abs(avg - first_avg)
+            k = int(np.nanargmax(dr)) if np.isfinite(dr).any() else 0
+            rows.append((t[n], g, np.nanmin(gl), np.nanmax(gl), vol, vol - first_vol, dr[k], xc[k], lz, lu))
+    print(f"strip y {ye[0]:.1f}..{ye[-1]:.1f} km (edges {opt['--edge']:g} km left out), bins {opt['--dx']:g} x {opt['--dy']:g} km")
+    print(f"{'t (yr)':>8} {'GL mean':>8} {'min':>7} {'max':>7} {'volume km3':>11} {'dV':>9} "
+          f"{'drift <Zs> m':>12} {'at x':>6} {'lateral Zs m':>12} {'lateral u_b %':>13}")
+    seen = set()
+    for r in sorted(rows):
+        if round(r[0], 3) in seen:                           # a frame in two segments (a mesh's first step)
+            continue
+        seen.add(round(r[0], 3))
+        print(f"{r[0]:8.0f} {r[1]:8.2f} {r[2]:7.2f} {r[3]:7.2f} {r[4]:11.1f} {r[5]:+9.2f} {r[6]:12.2f} {r[7]:6.0f} "
+              f"{r[8]:12.4f} {r[9]:13.3f}")
+    R = sorted(rows)
+    if len(R) >= 3:
+        tt = np.array([r[0] for r in R[-4:]])
+        lz = np.array([r[8] for r in R[-4:]])
+        if np.all(lz > 0) and tt[-1] > tt[0]:
+            rate = np.polyfit(tt, np.log(lz), 1)[0]
+            print(f"lateral Zs over the last {len(tt)} frames: "
+                  + (f"growing, e-folding {1 / rate:.0f} yr" if rate > 0 else f"decaying, e-folding {-1 / rate:.0f} yr"))
+
+
+if __name__ == "__main__":
+    main()
