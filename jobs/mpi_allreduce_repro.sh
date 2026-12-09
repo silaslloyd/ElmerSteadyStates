@@ -19,6 +19,8 @@
 #   8-byte message between nodes                2 us      (normal)
 #   allreduce, 128 ranks on 1 node             28 us      (after warm-up)
 #   allreduce, 256 ranks on 2 nodes           416 us      (after 6000 calls; first 100 calls 18 ms each)
+# and (job 32737): only FULL nodes are slow, on one node too: 128 ranks on 1 node 21.6 ms per call for the first
+# 100, 5.7 ms for the next 1000, then ~100 us; 64 ranks per node on 2 nodes 27-36 us with no slow start.
 set -u
 W=${SLURM_SUBMIT_DIR:-$PWD}/allreduce_build_${SLURM_JOB_ID:-local}
 mkdir -p $W
@@ -83,28 +85,33 @@ EOF
 
 echo "=== system ==="
 echo "job ${SLURM_JOB_ID:-local}, nodes ${SLURM_JOB_NODELIST:-?} (${SLURM_NNODES:-1}), $(date)"
-srun --ntasks-per-node=1 bash -c 'echo "  $(hostname): kernel $(uname -r), debian $(cat /etc/debian_version)"' 2>/dev/null | sort
+srun -N ${SLURM_NNODES:-1} -n ${SLURM_NNODES:-1} --ntasks-per-node=1 bash -c 'echo "  $(hostname): kernel $(uname -r), debian $(cat /etc/debian_version)"' 2>/dev/null | sort
 echo "  mpirun: $(command -v mpirun), $(mpirun --version 2>&1 | head -1)"
 echo "  UCX: $(ucx_info -v 2>/dev/null | head -1 | sed 's/# //')"
 mpicc -O2 -o $W/allreduce_test $W/allreduce_test.c || { echo "mpicc failed"; exit 1; }
 N=${SLURM_NNODES:-1}
 
-run() {   # run <ranks per node> <nodes>: the test with Open MPI's defaults
-    echo "--- $1 rank(s) per node on $2 node(s) ---"
-    mpirun -np $(( $1 * $2 )) --map-by ppr:$1:node --bind-to none $W/allreduce_test 2>&1 | grep -v "^$"
+run() {   # run <ranks per node> <nodes> [binding]: the test (binding default none, as our Elmer jobs run)
+    echo "--- $1 rank(s) per node on $2 node(s), --bind-to ${3:-none} ---"
+    mpirun -np $(( $1 * $2 )) --map-by ppr:$1:node --bind-to ${3:-none} $W/allreduce_test 2>&1 | grep -v "^$"
 }
 
 echo
 echo "=== single node ==="
 run 2 1
+run 64 1
+run 120 1
 run 128 1
+run 128 1 core
 if [ "$N" -ge 2 ]; then
     echo
     echo "=== $N nodes ==="
     run 1 $N
     run 16 $N
     run 64 $N
+    run 120 $N
     run 128 $N
+    run 128 $N core
 fi
 
 echo
