@@ -149,6 +149,10 @@ case $SET in *[CDE]*)        # the shelf cut needs a grounding line (marine)
     echo "start grounding line $GL km; shelf cut (C, D, E) at $CUT km";;
 esac
 export ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to none"
+# MPI_EXTRA="...": extra mpirun options for every run, e.g. "--mca pml ucx -x UCX_NET_DEVICES=ibp1s0:1" (MPI on the
+# InfiniBand adapter only: tethys nodes have an InfiniBand and a RoCE/Ethernet adapter; 32726 after the 9 Dec reboot ran
+# its Stokes GCR ~20x slower than 31845 with nothing else different)
+[ -n "$MPI_EXTRA" ] && export ESS_MPIRUN="$ESS_MPIRUN $MPI_EXTRA" && echo "  mpirun extra options: $MPI_EXTRA"
 case $SET in *[CDE]*)
     CW=work/${CNAME}_c$(python3 -c "print(round($CUT))")     # short: Elmer cuts mesh paths at 128 characters
     CUTCFG=$CW/cut.toml
