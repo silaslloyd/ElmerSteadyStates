@@ -38,15 +38,22 @@ def start_time(d):
 
 
 def run_length(d):
-    """the model time a run directory covered (its log's last MAIN: Time)"""
-    tend = 0.0
+    """the model time a run directory covered (its log's last MAIN: Time): read from the end of the log (the logs run to
+    gigabytes: scanning them whole took most of the packing time); the whole log only if the end holds no Time line"""
     log = os.path.join(d, "elmer.log")
-    if os.path.exists(log):
-        for line in open(log, errors="replace"):
-            m = re.match(r"\s*MAIN: Time: \d+/\d+:\s+(\S+)", line)
-            if m:
-                tend = float(m.group(1))
-    return tend
+    if not os.path.exists(log):
+        return 0.0
+    pat = re.compile(rb"^\s*MAIN: Time: \d+/\d+:\s+(\S+)", re.M)
+    size = os.path.getsize(log)
+    with open(log, "rb") as f:
+        for back in (4 << 20, 64 << 20, size):
+            f.seek(max(0, size - back))
+            hits = pat.findall(f.read())
+            if hits:
+                return float(hits[-1])
+            if back >= size:
+                break
+    return 0.0
 
 
 def main():
