@@ -3,7 +3,7 @@
 plots/vtu_frames.py): the grounding line, the ice volume, the drift of the laterally averaged state from the first
 frame, and the size of the variation ACROSS the strip (the lateral perturbation: mesh-level noise, or a growing mode).
 
-    python3 plots/frames_history.py OUTBASE_seg*.npz [--dx KM] [--dy KM] [--edge KM] [--sub0 KM] [--sub1 KM]
+    python3 plots/frames_history.py OUTBASE_seg*.npz [--dx KM] [--dy KM] [--edge KM] [--sub0 KM] [--sub1 KM] [--fit-from YR]
 
 Everything is binned on a regular x-y grid (--dx, --dy: 1 km and 1 km) inside the strip, staying --edge km (3) away
 from the jagged periodic sides, and the bins' means used:
@@ -50,7 +50,7 @@ def lateral_rms(B, cols):
 
 def main():
     a = sys.argv[1:]
-    opt = {"--dx": 1.0, "--dy": 1.0, "--edge": 3.0, "--sub0": 300.0, "--sub1": 400.0}
+    opt = {"--dx": 1.0, "--dy": 1.0, "--edge": 3.0, "--sub0": 300.0, "--sub1": 400.0, "--fit-from": 0.0}
     for k in list(opt):
         if k in a:
             i = a.index(k)
@@ -166,6 +166,42 @@ def main():
               f"{r[8]:12.4f} {r[9]:13.3f} {r[10]:11.1f} {r[11]:8.1f}"
               f" | {'':>18} {r[12]:9.4f} {r[13]:9.3f} {r[14]:9.3f}")
     R = sorted(rows)
+    # growth of the lateral variations: per interval (e-folding time of each step between outputs) and one
+    # exponential fitted to all outputs from --fit-from yr on (least squares on the logarithm)
+    cols = [(8, "lateral Zs"), (9, "lateral u_b"), (12, "sub lat T_b"), (13, "sub lat u_b")]
+    uniq = []
+    for r in R:
+        if not uniq or abs(r[0] - uniq[-1][0]) > 1e-3:
+            uniq.append(r)
+    if len(uniq) >= 3:
+        print("\ne-folding times (yr; + growing, - decaying) between successive outputs:")
+        print(f"{'t (yr)':>16} " + " ".join(f"{nm:>12}" for _, nm in cols))
+        for a_, b_ in zip(uniq[:-1], uniq[1:]):
+            dt = b_[0] - a_[0]
+            if dt < 50:
+                continue
+            ef = []
+            for c, _ in cols:
+                v0, v1 = a_[c], b_[c]
+                if np.isfinite(v0) and np.isfinite(v1) and v0 > 0 and v1 > 0 and v1 != v0:
+                    ef.append(f"{dt / np.log(v1 / v0):12.0f}")
+                else:
+                    ef.append(f"{'flat' if v1 == v0 else '-':>12}")
+            print(f"{a_[0]:7.0f}-{b_[0]:<7.0f}  " + " ".join(ef))
+        t0f = opt["--fit-from"]
+        sel = [r for r in uniq if r[0] >= t0f]
+        if len(sel) >= 3:
+            tt = np.array([r[0] for r in sel])
+            out = []
+            for c, nm in cols:
+                v = np.array([r[c] for r in sel])
+                ok = np.isfinite(v) & (v > 0)
+                if ok.sum() >= 3:
+                    k, b0 = np.polyfit(tt[ok], np.log(v[ok]), 1)
+                    res = np.log(v[ok]) - (k * tt[ok] + b0)
+                    ef = f"{1 / k:+.0f} yr" if abs(k) > 1e-7 else "flat"
+                    out.append(f"{nm}: e-folding {ef} (fit rms {np.sqrt(np.mean(res ** 2)):.3f} in ln)")
+            print(f"one exponential fitted from {t0f:g} yr ({len(sel)} outputs): " + "; ".join(out))
     if len(R) >= 3:
         tt = np.array([r[0] for r in R[-4:]])
         lz = np.array([r[8] for r in R[-4:]])
