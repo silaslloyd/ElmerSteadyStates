@@ -207,6 +207,8 @@ def main():
     ap.add_argument("--compare")
     ap.add_argument("--state")
     ap.add_argument("--compare-state")
+    ap.add_argument("--width", type=float, help="the panel's width in inches (default 16, 12 with --zoom); the height "
+                    "follows at true aspect, e.g. 40 for a whole 649 x 65 km strip")
     a = ap.parse_args()
     import matplotlib
     matplotlib.use("Agg")
@@ -217,7 +219,7 @@ def main():
     x0, x1, y0, y1 = extent(a.mesh)
     z = a.zoom or [x0, x1, y0, y1]
     z = [max(z[0], x0), min(z[1], x1), max(z[2], y0), min(z[3], y1)]
-    fig, axs, cax, ppk = figure(len(meshes), z, width=16.0 if not a.zoom else 12.0)
+    fig, axs, cax, ppk = figure(len(meshes), z, width=a.width or (16.0 if not a.zoom else 12.0))
     states = [a.state] + ([a.compare_state] if a.compare else [])
     for ax, m, st in zip(axs[:, 0], meshes, states):
         tc = panel(ax, m, z, norm, st, ppk * 150 / 130)
