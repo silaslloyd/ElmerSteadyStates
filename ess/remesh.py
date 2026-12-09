@@ -379,6 +379,11 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
         # and coarser still far from both (default 5 km beyond 200 km): the interior away from any margin
         far2 = grounded & (np.minimum(dgl, dct) > opt.get("far", np.inf))
         hbg[far2] = np.maximum(hbg[far2], min(opt.get("far_h", hc), hmax))
+        # floating ice outside the grounding-line band at least opt["shelf_h"] (--shelf-h): the shelf beyond the
+        # full-Stokes strip is SSA, nothing there needs the background's resolution
+        if opt.get("shelf_h"):
+            fl = ~grounded & (dgl > band_gl)
+            hbg[fl] = np.maximum(hbg[fl], min(opt["shelf_h"], hmax))
         h_ = np.minimum(np.minimum(hgl, hct), hbg)
         return grade(h_, x, y, tri, g, pairs) if graded else h_
     bct = opt["ct_band"]
@@ -424,7 +429,8 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
            f"{note}",
            f"fine (<= {1.5 * hmin:.0f} m): GL band +- {opt['gl_band'] / 1e3:g} km {np.sum(area[dgl < opt['gl_band']]) / 1e6:.0f} km2, "
            f"transition band +- {bct / 1e3:g} km {np.sum(area[dct < bct]) / 1e6:.0f} km2; growth {g:g} m/m away from "
-           f"them; grounded bed away from both (frozen or the streams' interiors) >= {min(hc, hmax):g} m",
+           f"them; grounded bed away from both (frozen or the streams' interiors) >= {min(hc, hmax):g} m"
+           + (f"; shelf outside the GL band >= {min(opt['shelf_h'], hmax):g} m" if opt.get("shelf_h") else ""),
            "area by size: " + ", ".join(f"{l} {v:.1f}%" for l, v in zip(lab, fr)),
            f"triangles: old mesh {len(tri)}, new ~{count(h):.0f}" + (f" (budget {target:.0f})" if target else "")
            + f"; footprint nodes ~{count(h) / 2:.0f}"]

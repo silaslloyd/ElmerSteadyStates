@@ -326,7 +326,7 @@ def _remesh_opt(args):
     return dict(fine=args.fine, coarse=args.coarse, gl_band=args.gl_band_km * 1e3, margin_shear=args.margin_shear,
                 fast_speed=args.fast_speed, low_strain=args.low_strain, grade=args.grade,
                 max_triangles=args.max_triangles, h_max=args.h_max, ct_band=args.ct_band_km * 1e3, mode=args.mode,
-                jitter=args.jitter, far=args.far_km * 1e3, far_h=args.far_h, fine_ct=args.fine_margin,
+                jitter=args.jitter, far=args.far_km * 1e3, far_h=args.far_h, shelf_h=getattr(args, "shelf_h", None), fine_ct=args.fine_margin,
                 prev=getattr(args, "prev", None), look=args.look, band_max=args.band_max_km * 1e3,
                 band_min_ct=args.band_min_ct_km * 1e3, band_min_gl=args.band_min_gl_km * 1e3)
 
@@ -370,6 +370,8 @@ def _add_remesh_args(s):
     s.add_argument("--max-triangles", type=float, help="curves: the footprint's triangle budget (the background "
                    "scaled to it; without it res_points as they are)")
     s.add_argument("--h-max", type=float, default=5000.0, help="curves: the largest element size (m)")
+    s.add_argument("--shelf-h", type=float, help="curves: floating ice outside the grounding-line band at least this "
+                   "size (m; the grading from the band still applies); default: the background res_points like any ice")
     s.add_argument("--grade", type=float, default=0.15, help="size growth per metre (h_i <= h_j + grade d)")
     s.add_argument("--jitter", type=float, default=0.15, help="a random factor exp(+-jitter) on the size (per old "
                    "node, then graded): no regular patches of triangles")
