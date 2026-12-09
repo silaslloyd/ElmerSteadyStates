@@ -587,6 +587,17 @@ class ElmerModel(Model):
             txt += f'\n  Before Linsolve = File "{lib}" "RotateInitialGuess"   ! [elmer] stokes_rotate_guess'
         return txt
 
+    @staticmethod
+    def _residual_mode() -> str:
+        """ESS_HEAT_RESIDUAL_MODE=1 (jobs HEAT_RESIDUAL=1): the heat and strain-heating solves for the CHANGE from the
+        previous solution (Elmer's Linear System Residual Mode: A dx = b - A x0, from dx = 0), so the linear tolerance
+        is relative to this step's imbalance, not to the whole temperature (~270 K). Without it, a relative tolerance of
+        1e-7 let GCR accept the old temperature unchanged for hundreds of steps on the gl549 strip (changes ~4e-8 of T
+        per 10 yr step: RELC exactly 0, job 32744), and 1e-10 makes the heat solve far slower."""
+        if os.environ.get("ESS_HEAT_RESIDUAL_MODE") == "1":
+            return "\n  Linear System Residual Mode = Logical True   ! ESS_HEAT_RESIDUAL_MODE"
+        return ""
+
     def _linear_block(self, kind, which) -> str:
         """Linear-solver keywords for one solver. Iterative solves must converge far below the finite-
         difference perturbation (fd eps): their error is noise in the Jacobian products (check with
@@ -796,8 +807,8 @@ End
             "__OUTPUT_LEVEL__": str(self.output_level),
             "__MIN_ZS_EXPR__": self.min_zs_expr,
             "__LS_STOKES__": self._stokes_linear(),
-            "__LS_HEAT__": self._linear_block(self.linear_heat, "heat"),
-            "__LS_STRAIN__": self._linear_block(self.linear_heat, "strain"),
+            "__LS_HEAT__": self._linear_block(self.linear_heat, "heat") + self._residual_mode(),
+            "__LS_STRAIN__": self._linear_block(self.linear_heat, "strain") + self._residual_mode(),
             # "Bubbles": ElmerStreams' P1 + bubbles (Stabilization Method = Bubbles with its Element line)
             "__STOKES_STAB__": ('"Bubbles"\n  Element = "p:1 -tri b:1 -quad b:3 -wedge b:1 -brick b:4"'
                                 if self.stokes_element == "Bubbles" else f'"{self.stokes_element}"'),

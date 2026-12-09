@@ -305,6 +305,10 @@ if [ -n "$DT_ADAPT" ]; then export ESS_DT_ADAPT=$DT_ADAPT ESS_STEP_CHECK=1; STEP
 [ "$NO_ABORT" = 1 ] && export ESS_NO_ABORT=1 && echo "  no abort on unconverged linear solves"
 # HEAT_TOL=1e-7: the heat (and strain heating) linear solves' tolerance (default [elmer] iterative_tol, 1e-10)
 [ -n "$HEAT_TOL" ] && export ESS_HEAT_TOL=$HEAT_TOL && echo "  heat linear tolerance: $HEAT_TOL"
+# HEAT_RESIDUAL=1: the heat (and strain-heating) solves for the change from the previous temperature (Elmer's
+# Linear System Residual Mode), so HEAT_TOL is relative to the step's change: with HEAT_TOL=1e-7 on the whole
+# temperature the solve accepted the old temperature for hundreds of steps (job 32744); 1e-10 was too slow
+[ "$HEAT_RESIDUAL" = 1 ] && export ESS_HEAT_RESIDUAL_MODE=1 && echo "  heat solves for the change (residual mode)"
 # THERMAL=loads|nowater: [elmer] thermal; nowater: the cold/temperate mask moved every step (ColdTempMaskSolver) with the
 # no-water sheet hw = sign(melt) (elmer/NoWaterSheet.F90); needs HEAT=1
 [ -n "$THERMAL" ] && export ESS_THERMAL=$THERMAL && echo "  thermal: $THERMAL"
