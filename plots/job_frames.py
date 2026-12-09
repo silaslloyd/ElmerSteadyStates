@@ -4,7 +4,8 @@ of the job(s) (runs/*_job<JOB>_*: one per mesh with `ess run --remesh-auto`) pac
 OUTBASE_seg001.npz, OUTBASE_seg002.npz, .. in time order, each with its true model time. plots/plot_state_3d.py takes
 them all at once (one page, the mesh changing where the run remeshed):
 
-    python3 plots/job_frames.py WORKDIR JOB[,JOB2,..] OUTBASE [--every N | --every-yr Y] [--t0 T0] [vtu_frames options]
+    python3 plots/job_frames.py WORKDIR JOB[,JOB2,..] OUTBASE [--every N | --every-yr Y | --last N] [--t0 T0]
+                                [vtu_frames options]
     python3 plots/plot_state_3d.py OUTBASE_seg*.npz ...
 
 Times: each run directory's start time is read from its parameters.lua (ess_sl_off / ess_acc_off: the model time the
@@ -14,7 +15,8 @@ Several jobs (a run restarted from a checkpoint): in the order given; a job's fr
 left out (the restart replaced them).
 --every N: every N-th regular output, counted across all segments (and the very last); each segment's first step on
 its new mesh (basestart, see ess/elmer.py) is always kept. Default 1: every output. --every-yr Y instead: the
-outputs at multiples of Y yr of model time (e.g. 1000: 1000, 2000, ..), whatever the segments.
+outputs at multiples of Y yr of model time (e.g. 1000: 1000, 2000, ..), whatever the segments. --last N: only the
+last N outputs (and the first step of a mesh only when its segment holds one of them).
 The new segments are written under temporary names and replace the old OUTBASE_seg*.npz (all of them, also another
 job's) only at the end, so a glob never mixes sets and a download during packing still gets the old, complete set.
 """
@@ -63,6 +65,11 @@ def main():
         k = rest.index("--every-yr")
         every_yr = float(rest[k + 1])
         del rest[k:k + 2]
+    last = None                                    # --last N: only the last N outputs (across all segments)
+    if "--last" in rest:
+        k = rest.index("--last")
+        last = max(1, int(rest[k + 1]))
+        del rest[k:k + 2]
     every = 1
     if "--every" in rest:
         k = rest.index("--every")
@@ -102,6 +109,8 @@ def main():
                     or g0 + n == total - 1]
         else:
             keep = [n for n in range(nv) if (g0 + n) % every == 0 or g0 + n == total - 1]
+        if last is not None:
+            keep = [n for n in range(nv) if g0 + n >= total - last]
         g0 += nv
         tmax = cut.get(ji)
         if tmax is not None and ts >= tmax - 1e-9:
@@ -109,7 +118,7 @@ def main():
             continue
         print(f"segment {k}: {os.path.basename(d)}: {nv} outputs ({len(keep)} kept), t {ts:g} .. {ts + ln:g} yr")
         has_start = bool(glob.glob(os.path.join(d, "basestart_t*.pvtu")))   # the first step on its mesh (always packed)
-        if keep or has_start:
+        if keep or (has_start and last is None):     # --last: segments without kept outputs left out
             out = f"{outbase}_seg{len(made) + 1:03d}.npz.part.npz"   # renamed when all are done (a download
                                                                       # meanwhile still finds the old set)
             # up to and including the next job's start: that job continues from this output (its own first frame
