@@ -78,6 +78,9 @@ for p in $POINTS; do
     [ -f "$w/start.npz" ] && extra=$(echo "$extra" | sed 's/,FROM=[^,]*//')
     # a warm-up already done at this rank count is reused (WARMUP_STATE) instead of ramping again
     [ -f "$w/scaling_${n}_R0.npz" ] && extra=$(echo "$extra" | sed "s/,WARMUP=[^,]*//"),WARMUP_STATE=$w/scaling_${n}_R0.npz
+    # NOWARMUP=1: no ramped warm-up (R0): the runs start straight from the start state (e.g. a converged flowline steady
+    # state carried across the strip, already in the right state)
+    [ "$NOWARMUP" = 1 ] && extra=$(echo "$extra" | sed "s/,WARMUP=[^,]*//; s/,WARMUP_STATE=[^,]*//")
     # START_STATE=FILE: continue from that state instead (e.g. the last chunk of a long run: segments of a long run)
     [ -n "$START_STATE" ] && extra=$(echo "$extra" | sed "s/,WARMUP=[^,]*//; s/,WARMUP_STATE=[^,]*//"),WARMUP_STATE=$START_STATE
     # wall-time limit: fewer ranks take longer (a 768-rank point ~25 min incl. warm-up; 96 ranks ~8x the work per rank)
