@@ -8,10 +8,10 @@ frame, and the size of the variation ACROSS the strip (the lateral perturbation:
 Everything is binned on a regular x-y grid (--dx, --dy: 1 km and 1 km) inside the strip, staying --edge km (3) away
 from the jagged periodic sides, and the bins' means used:
   GL        the grounding line: per y row of bins the largest x of a grounded base node (mask >= 0); mean, min, max
-  volume    sum over the bins of (mean Zs - mean Zb) x bin area (km^3; the floating shelf included), and its change
+  volume    (Zs - Zb) on a regular 250 m grid, nearest nodes (km^3; the floating shelf included), and its change
             from the first frame
   drift     the laterally averaged surface: max |<Zs>(x) - <Zs>_first(x)| (m) and where
-  temperate the temperate share (%) of the grounded bed by area (1 km bins), and the upstream end of the temperate bed (km, the
+  temperate the temperate share (%) of the grounded bed by area (a 250 m grid, nearest node), and the upstream end of the temperate bed (km, the
             cold/temperate transition: per y row the smallest x of a temperate grounded node, the mean over the rows)
   lateral   the variation across the strip: per x column of bins the rms of (bin mean - column mean), then the rms
             over the grounded columns; for Zs (m) and for the basal speed (relative, %). Mesh noise sits flat; a
@@ -20,7 +20,11 @@ from the jagged periodic sides, and the bins' means used:
 import glob
 import sys
 
+import warnings
+
 import numpy as np
+
+warnings.filterwarnings("ignore", message="Mean of empty slice")   # bins without nodes on the coarse mesh
 
 
 def binned(x, y, v, xe, ye):
@@ -64,6 +68,7 @@ def main():
         ye = np.arange(y0, y1 + 1e-9, opt["--dy"])
         xc = 0.5 * (xe[1:] + xe[:-1])
         area = opt["--dx"] * opt["--dy"]                     # km^2
+        tree = grid = None
         for n in range(len(t)):
             zs = binned(tx, ty, d["top_z"][n], xe, ye)
             zb = binned(bx, by, d["base_z"][n], xe, ye)
@@ -71,8 +76,14 @@ def main():
             ub = None
             if "base_vx" in d:
                 ub = binned(bx, by, np.hypot(d["base_vx"][n], d["base_vy"][n]), xe, ye)
-            H = zs - zb
-            vol = float(np.nansum(H) * area / 1e3)          # km^3 (H in m, area in km^2)
+            # volume on a regular 250 m grid, each cell from its nearest surface and base node (bins of nodes would
+            # leave out the cells of the coarse mesh)
+            if grid is None:
+                from scipy.spatial import cKDTree
+                gx, gy = np.meshgrid(np.arange(xe[0], xe[-1], 0.25) + 0.125, np.arange(ye[0], ye[-1], 0.25) + 0.125)
+                G = np.c_[gx.ravel(), gy.ravel()]
+                grid = (cKDTree(np.c_[tx, ty]).query(G)[1], cKDTree(np.c_[bx, by]).query(G)[1])
+            vol = float(np.sum(d["top_z"][n][grid[0]] - d["base_z"][n][grid[1]]) * 0.0625 / 1e3)   # km^3
             avg = np.nanmean(zs, axis=1)
             # grounding line per y row: the largest x of a grounded base node in that row
             gl = []
@@ -105,10 +116,15 @@ def main():
                 c = d["base_ct"][n]
                 inside = (by >= ye[0]) & (by <= ye[-1]) & (m >= -0.5)
                 tmp = inside & (c > 0)
-                # by AREA (bins), not by node count: the mesh is far finer at the curves than elsewhere
-                gb = binned(bx[inside], by[inside], np.ones(inside.sum()), xe, ye)
-                tb = binned(bx[inside], by[inside], (c[inside] > 0).astype(float), xe, ye)
-                tf = 100 * np.nansum(tb) / max(np.isfinite(gb).sum(), 1)
+                # by AREA: each cell of a regular 250 m grid takes its nearest base node (bins of nodes would miss
+                # the coarse mesh, 2-5 km elements, and over-weight the 100 m bands)
+                gx, gy = np.meshgrid(np.arange(xe[0], xe[-1], 0.25) + 0.125, np.arange(ye[0], ye[-1], 0.25) + 0.125)
+                if tree is None:
+                    from scipy.spatial import cKDTree
+                    tree = cKDTree(np.c_[bx, by])
+                near = tree.query(np.c_[gx.ravel(), gy.ravel()])[1]
+                gr = m[near] >= -0.5
+                tf = 100 * np.sum(c[near][gr] > 0) / max(gr.sum(), 1)
                 iy = np.clip(np.searchsorted(ye, by) - 1, 0, len(ye) - 2)
                 up = [bx[tmp & (iy == r)].min() for r in range(len(ye) - 1) if (tmp & (iy == r)).any()]
                 ct_x = float(np.mean(up)) if up else np.nan
