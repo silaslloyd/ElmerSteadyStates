@@ -11,7 +11,7 @@ onto a common z grid (blank outside the ice). Ice nodes: those with a velocity (
                                      [--out PAGE.html]
 
 The temperature also in the top --bed-m m (default 100; 0: none) of the bed below the ice base (bedrock / filler);
---rock: the whole bed. The ice base drawn black. Colours: parula for the velocities, blue (cold) to red (warm) for T;
+--rock: the whole bed. The ice surface and base drawn black. Colours: parula for the velocities, blue (cold) to red (warm) for T;
 each field's range its min .. max on the section (--clip P: the P .. 100-P percentiles, the extremes saturating).
 Temperature contours over every field (labelled; every --t-step K, default 1 K, 2 K over a 20 K range), the -0.5 C
 contour dashed white; a checkbox hides them.
@@ -142,7 +142,10 @@ def main():
                           if np.isfinite(vl["u (m/yr)"][j]).any() else np.nan for j in range(ny)])
         zlo = np.nanmin(zl) if rock else np.nanmin(zbase) - bed_m
         zg = np.linspace(zlo, np.nanmax(zl), nz)
+        ztop = np.array([np.nanmax(np.where(np.isfinite(vl["u (m/yr)"][j]), zl[j], np.nan))
+                         if np.isfinite(vl["u (m/yr)"][j]).any() else np.nan for j in range(ny)])
         data[f"{x0:g}|base"] = [None if not np.isfinite(v) else round(float(v), 2) for v in zbase]
+        data[f"{x0:g}|top"] = [None if not np.isfinite(v) else round(float(v), 2) for v in ztop]
         for nm, _ in fields:
             G = np.full((nz, ny), np.nan)
             for j in range(ny):
@@ -194,6 +197,8 @@ def main():
     fig.add_trace(go.Contour(x=yline, y=data[T0k]["y"], z=data[T0k]["z"], contours=dict(
         coloring="none", start=-0.5, end=-0.5, size=1), line=dict(color="white", width=1.5, dash="dash"),
         showscale=False, hoverinfo="skip", name="-0.5 C"))
+    fig.add_trace(go.Scatter(x=yline, y=data[f"{xs[0]:g}|top"], mode="lines", line=dict(color="black", width=1.5),
+                             name="ice surface", hoverinfo="skip"))
     fig.add_trace(go.Scatter(x=yline, y=data[f"{xs[0]:g}|base"], mode="lines", line=dict(color="black", width=1.5),
                              name="ice base", hoverinfo="skip"))
     head = f"{os.path.basename(path)}, t = {t:g} yr"
@@ -216,7 +221,7 @@ function show() {
                       'colorbar.title.text': [f]}, [0]);
   var t = D[x + '|T (deg C)'];
   Plotly.restyle(gd, {z: [t.z, t.z], y: [t.y, t.y]}, [1, 2]);
-  Plotly.restyle(gd, {y: [D[x + '|base']]}, [3]);
+  Plotly.restyle(gd, {y: [D[x + '|top'], D[x + '|base']]}, [3, 4]);
   Plotly.relayout(gd, {'title.text': HEAD + ': x = ' + x + ' km, ' + f});
 }
 document.getElementById('xs_x').onchange = show;
