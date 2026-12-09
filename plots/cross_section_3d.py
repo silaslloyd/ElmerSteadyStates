@@ -11,7 +11,8 @@ onto a common z grid (blank outside the ice). Ice nodes: those with a velocity (
                                      [--out PAGE.html]
 
 The temperature also in the top --bed-m m (default 100; 0: none) of the bed below the ice base (bedrock / filler);
---rock: the whole bed. The ice base drawn black. Colours: parula for the velocities, blue (cold) to red (warm) for T.
+--rock: the whole bed. The ice base drawn black. Colours: parula for the velocities, blue (cold) to red (warm) for T;
+each field's range its min .. max on the section (--clip P: the P .. 100-P percentiles, the extremes saturating).
 Velocity in m/yr, temperature in degrees C (T - 273.15).
 """
 import os
@@ -54,6 +55,7 @@ def main():
     ny = int(opt("--ny", default=400))
     nz = int(opt("--nz", default=200))
     out = opt("--out", conv=str)
+    clip = float(opt("--clip", default=0.0))       # colour range from the P .. 100-P percentiles (0: min .. max)
     bed_m = float(opt("--bed-m", default=100.0))   # how deep into the bed (below the ice base) the temperature goes
     rock = "--rock" in a                            # the whole bed
     a = [t for t in a if t != "--rock"]
@@ -150,11 +152,16 @@ def main():
                     inside &= zg >= zbase[j] - bed_m       # the bed only to bed_m below the ice base
                 G[inside, j] = np.interp(zg[inside], zc[ok], vc[ok])
             fin = G[np.isfinite(G)]
-            if nm in ("v (m/yr)", "w (m/yr)") and fin.size:
-                m = float(np.nanpercentile(np.abs(fin), 99)) or 1.0
-                lo, hi = -m, m
+            # the colour range: the field's own min .. max on this section (--clip P: its P .. 100-P percentiles,
+            # the extremes beyond saturating)
+            if not fin.size:
+                lo, hi = 0.0, 1.0
+            elif clip > 0:
+                lo, hi = (float(v) for v in np.nanpercentile(fin, [clip, 100 - clip]))
             else:
-                lo, hi = (float(fin.min()), float(fin.max())) if fin.size else (0.0, 1.0)
+                lo, hi = float(fin.min()), float(fin.max())
+            if hi <= lo:
+                hi = lo + 1e-9
             data[f"{x0:g}|{nm}"] = dict(y=[round(float(v), 2) for v in zg],
                                         z=[[None if not np.isfinite(v) else round(float(v), 4) for v in row]
                                            for row in G], zmin=lo, zmax=hi,
