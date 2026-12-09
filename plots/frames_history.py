@@ -63,10 +63,12 @@ def main():
         t = d["frame_times"]
         tx, ty = d["top_x"] / 1e3, d["top_y"] / 1e3
         bx, by = d["base_x"] / 1e3, d["base_y"] / 1e3
-        y0, y1 = max(ty.min(), by.min()) + opt["--edge"], min(ty.max(), by.max()) - opt["--edge"]
-        xe = np.arange(np.floor(min(tx.min(), bx.min())), np.ceil(max(tx.max(), bx.max())) + opt["--dx"], opt["--dx"])
-        ye = np.arange(y0, y1 + 1e-9, opt["--dy"])
-        xc = 0.5 * (xe[1:] + xe[:-1])
+        if first_avg is None:     # one grid for all files (segments on other meshes: the same bins, comparable)
+            y0, y1 = max(ty.min(), by.min()) + opt["--edge"], min(ty.max(), by.max()) - opt["--edge"]
+            xe = np.arange(np.floor(min(tx.min(), bx.min())), np.ceil(max(tx.max(), bx.max())) + opt["--dx"],
+                           opt["--dx"])
+            ye = np.arange(y0, y1 + 1e-9, opt["--dy"])
+            xc = 0.5 * (xe[1:] + xe[:-1])
         area = opt["--dx"] * opt["--dy"]                     # km^2
         tree = grid = None
         for n in range(len(t)):
