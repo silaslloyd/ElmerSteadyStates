@@ -6,8 +6,10 @@ an optional zoom. Reads an Elmer 2D mesh directory (case/<mesh_db>: mesh.nodes, 
     python3 plots/mesh_map.py MESHDIR OUT.png [--zoom X0 X1 Y0 Y1 (km)] [--state S.npz]
                               [--compare OTHER_MESHDIR [--compare-state S2.npz]]
 
-    python3 plots/mesh_map.py --all WORKDIR [CASEDIR] [--redo] [--only JOB1,JOB2]   (the pictures of every m### not
-                drawn yet, to WORKDIR/meshes; --redo: the drawn ones again too; --only: those runs' meshes only)
+    python3 plots/mesh_map.py --all WORKDIR [CASEDIR] [--redo] [--only JOB1,JOB2] [--x0-full KM]   (the pictures of
+                every m### not drawn yet, to WORKDIR/meshes; --redo: the drawn ones again too; --only: those runs'
+                meshes only; --x0-full: the _full pictures from this x, default 600 km; e.g. 350 for the gl549 strip,
+                whose grounding line is at 549 km and the cold/temperate transition near 400 km)
 
 The _full.png pictures show x >= X0_FULL (600 km; the whole mesh if it ends before that), true aspect, the figure
 sized to the strip; triangle edges only where they are at least ~6 pixels long (else the colour alone).
@@ -188,6 +190,11 @@ def main():
         if "--only" in args:                  # --only 31851,31862: those runs' meshes only
             k = args.index("--only")
             only = args[k + 1].split(",")
+            del args[k:k + 2]
+        if "--x0-full" in args:               # --x0-full KM: the _full pictures from this x (default 600 km)
+            k = args.index("--x0-full")
+            global X0_FULL
+            X0_FULL = float(args[k + 1])
             del args[k:k + 2]
         rest = [v for v in args if v != "--redo"]
         w = rest[0]
