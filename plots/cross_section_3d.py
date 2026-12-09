@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Cross sections across the flow (y-z) of a 3D state: the three velocity components and the temperature at given
-x, one row per x, one column per field (plotly page).
+x, as one plotly panel with two drop-downs (the section x, the field).
 
 The state's nodes form vertical columns (an extruded footprint, structured or not): the columns' footprint is
 triangulated once (Delaunay in x, y) and every layer (the k-th ice node of each column, counted from the base) is
@@ -108,13 +108,12 @@ def main():
     ylo, yhi = cy.min(), cy.max()
     yline = np.linspace(ylo, yhi, ny)
     fields = [("u (m/yr)", U[0]), ("v (m/yr)", U[1]), ("w (m/yr)", U[2]), ("T (deg C)", T)]
+    import json
     import plotly.graph_objects as go
-    from plotly.subplots import make_subplots
-    titles = [f"x = {x0:g} km: {nm}" for x0 in xs for nm, _ in fields]
-    fig = make_subplots(rows=len(xs), cols=4, subplot_titles=titles, horizontal_spacing=0.08,
-                        vertical_spacing=0.25 / max(len(xs), 1))
+    from plotly.colors import get_colorscale
     colors = {"u (m/yr)": "Viridis", "v (m/yr)": "RdBu_r", "w (m/yr)": "RdBu_r", "T (deg C)": "Turbo"}
-    for r, x0 in enumerate(xs, 1):
+    data = {}                                    # "x|field" -> the section (z grid, values, colour range)
+    for x0 in xs:
         pts = np.c_[np.full(ny, x0), yline]
         zl = np.empty((ny, nl))
         vl = {nm: np.empty((ny, nl)) for nm, _ in fields}
@@ -126,7 +125,7 @@ def main():
         if not np.isfinite(zl).any():
             raise SystemExit(f"x = {x0:g} km is outside the mesh ({cx.min():.1f} .. {cx.max():.1f} km)")
         zg = np.linspace(np.nanmin(zl), np.nanmax(zl), nz)
-        for c, (nm, _) in enumerate(fields, 1):
+        for nm, _ in fields:
             G = np.full((nz, ny), np.nan)
             for j in range(ny):
                 zc, vc = zl[j], vl[nm][j]
@@ -136,25 +135,48 @@ def main():
                 inside = (zg >= zc[ok].min()) & (zg <= zc[ok].max())
                 G[inside, j] = np.interp(zg[inside], zc[ok], vc[ok])
             fin = G[np.isfinite(G)]
-            kw = {}
             if nm in ("v (m/yr)", "w (m/yr)") and fin.size:
                 m = float(np.nanpercentile(np.abs(fin), 99)) or 1.0
-                kw = dict(zmin=-m, zmax=m)
-            ax = fig.get_subplot(r, c)
-            cb = dict(len=0.75 / len(xs), y=float(np.mean(ax.yaxis.domain)), x=ax.xaxis.domain[1] + 0.004,
-                      thickness=10, title=nm.split()[0])
-            fig.add_trace(go.Heatmap(x=yline, y=zg, z=G, colorscale=colors[nm], hoverongaps=False, colorbar=cb,
-                                     hovertemplate=f"y %{{x:.2f}} km<br>z %{{y:.0f}} m<br>{nm} %{{z:.3g}}<extra></extra>",
-                                     **kw), row=r, col=c)
-            fig.update_xaxes(title_text="y (km)", row=r, col=c)
-            fig.update_yaxes(title_text="z (m)" if c == 1 else None, row=r, col=c)
+                lo, hi = -m, m
+            else:
+                lo, hi = (float(fin.min()), float(fin.max())) if fin.size else (0.0, 1.0)
+            data[f"{x0:g}|{nm}"] = dict(y=[round(float(v), 2) for v in zg],
+                                        z=[[None if not np.isfinite(v) else round(float(v), 4) for v in row]
+                                           for row in G], zmin=lo, zmax=hi,
+                                        cs=[list(c_) for c_ in get_colorscale(colors[nm])])   # explicit: plotly.js
+                                                                                               # lacks e.g. Turbo
         print(f"x = {x0:g} km: ice z {np.nanmin(zl):.0f} .. {np.nanmax(zl):.0f} m, u {np.nanmin(vl['u (m/yr)']):.1f} .. "
               f"{np.nanmax(vl['u (m/yr)']):.1f} m/yr, T {np.nanmin(vl['T (deg C)']):.2f} .. "
               f"{np.nanmax(vl['T (deg C)']):.2f} C")
-    fig.update_layout(title=f"{os.path.basename(path)}: cross sections at t = {t:g} yr", template="plotly_white",
-                      height=420 * len(xs) + 80, width=1800)
+    # one panel; two drop-downs (x, field) switch what it shows
+    k0 = f"{xs[0]:g}|{fields[0][0]}"
+    d0 = data[k0]
+    fig = go.Figure(go.Heatmap(x=yline, y=d0["y"], z=d0["z"], zmin=d0["zmin"], zmax=d0["zmax"], colorscale=d0["cs"],
+                               hoverongaps=False, colorbar=dict(title=fields[0][0]),
+                               hovertemplate="y %{x:.2f} km<br>z %{y:.0f} m<br>%{z:.3g}<extra></extra>"))
+    head = f"{os.path.basename(path)}, t = {t:g} yr"
+    fig.update_layout(title=f"{head}: x = {xs[0]:g} km, {fields[0][0]}", template="plotly_white", height=700,
+                      xaxis_title="y (km)", yaxis_title="z (m)", margin=dict(t=110))
+    opts_x = "".join(f'<option value="{x0:g}">x = {x0:g} km</option>' for x0 in xs)
+    opts_f = "".join(f'<option value="{nm}">{nm}</option>' for nm, _ in fields)
+    post = """
+var gd = document.getElementById('{plot_id}');
+var D = %s, HEAD = %s;
+var bar = document.createElement('div');
+bar.style.cssText = 'font: 14px sans-serif; margin: 8px 0 0 80px;';
+bar.innerHTML = 'section <select id="xs_x">%s</select> &nbsp; field <select id="xs_f">%s</select>';
+gd.parentNode.insertBefore(bar, gd);
+function show() {
+  var x = document.getElementById('xs_x').value, f = document.getElementById('xs_f').value, d = D[x + '|' + f];
+  Plotly.restyle(gd, {z: [d.z], y: [d.y], zmin: [d.zmin], zmax: [d.zmax], colorscale: [d.cs],
+                      'colorbar.title.text': [f]});
+  Plotly.relayout(gd, {'title.text': HEAD + ': x = ' + x + ' km, ' + f});
+}
+document.getElementById('xs_x').onchange = show;
+document.getElementById('xs_f').onchange = show;
+""" % (json.dumps(data, separators=(",", ":")), json.dumps(head), opts_x, opts_f)
     out = out or os.path.splitext(path)[0] + "_xsec_" + "_".join(f"{x0:g}" for x0 in xs) + ".html"
-    fig.write_html(out, include_plotlyjs="cdn")
+    fig.write_html(out, include_plotlyjs="cdn", post_script=post)
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
 
 
