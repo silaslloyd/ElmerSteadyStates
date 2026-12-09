@@ -4,8 +4,8 @@
 
     python3 plots/basal_line.py OUT.html FRAMES_seg*.npz --x KM [KM ...] [--half KM] [--dy KM] [--field speed|vx|vy|z]
 
-At each x: the base nodes within --half km of it (default 0.25), binned across the strip (--dy, default 0.5 km), the
-bins' mean speed |(vx, vy)| (m/yr) against y; one line per frame, coloured by time; a drop-down for x. A second panel
+At each x: the speed |(vx, vy)| (m/yr) interpolated linearly in the triangles of the base nodes, every --dy km
+(default 0.05) across the strip (the finite element field itself, at any mesh resolution); one line per frame, coloured by time; a drop-down for x. A second panel
 the same lines minus each frame's own mean across the strip (the lateral variation alone).
 """
 import argparse
@@ -20,7 +20,7 @@ def main():
     ap.add_argument("frames", nargs="+")
     ap.add_argument("--x", type=float, nargs="+", required=True)
     ap.add_argument("--half", type=float, default=0.25)
-    ap.add_argument("--dy", type=float, default=0.5)
+    ap.add_argument("--dy", type=float, default=0.05)
     ap.add_argument("--field", default="speed", choices=("speed", "vx", "vy", "z"))
     a = ap.parse_args()
     import plotly.graph_objects as go
@@ -29,11 +29,24 @@ def main():
 
     files = sorted(f for p in a.frames for f in glob.glob(p))
     rows = {}                                   # t -> {x: (yc, v)}
+    from scipy.spatial import Delaunay
     for f in files:
         d = np.load(f, allow_pickle=True)
         bx, by = d["base_x"] / 1e3, d["base_y"] / 1e3
-        ye = np.arange(np.floor(by.min()), np.ceil(by.max()) + a.dy, a.dy)
-        yc = 0.5 * (ye[1:] + ye[:-1])
+        # the field on the line x = const by linear interpolation in the triangles of the base nodes (the finite
+        # element field itself, every --dy km), not by averaging the nodes near x: on the coarse mesh (2-3 km away from
+        # the refined bands) only a few nodes lie within --half km of any x
+        tri = Delaunay(np.c_[bx, by])
+        yc = np.arange(np.ceil(by.min() / a.dy) * a.dy, by.max(), a.dy)
+        lines = {}
+        for x in a.x:
+            P = np.c_[np.full(len(yc), x), yc]
+            s_ = tri.find_simplex(P)
+            ok = s_ >= 0
+            T_ = tri.transform[s_[ok]]
+            b2 = np.einsum("ijk,ik->ij", T_[:, :2], P[ok] - T_[:, 2])
+            w = np.c_[b2, 1 - b2.sum(1)]
+            lines[x] = (ok, tri.simplices[s_[ok]], w)
         for n, t in enumerate(d["frame_times"]):
             if a.field == "speed":
                 v = np.hypot(d["base_vx"][n], d["base_vy"][n])
@@ -43,14 +56,8 @@ def main():
                 v = d[f"base_{a.field}"][n]
             r = rows.setdefault(round(float(t), 1), {})
             for x in a.x:
-                s = np.abs(bx - x) <= a.half
-                k = np.clip(np.searchsorted(ye, by[s]) - 1, 0, len(yc) - 1)
-                cnt = np.bincount(k, minlength=len(yc)).astype(float)
-                sm = np.bincount(k, weights=v[s], minlength=len(yc))
-                with np.errstate(invalid="ignore"):
-                    m = sm / cnt
-                ok = cnt > 0
-                r[x] = (yc[ok], m[ok])
+                ok, simp, w = lines[x]
+                r[x] = (yc[ok], np.sum(v[simp] * w, axis=1))
     times = sorted(rows)
     if not times:
         raise SystemExit("no frames")
