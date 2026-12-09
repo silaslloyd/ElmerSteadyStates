@@ -11,7 +11,7 @@ from the jagged periodic sides, and the bins' means used:
   volume    sum over the bins of (mean Zs - mean Zb) x bin area (km^3; the floating shelf included), and its change
             from the first frame
   drift     the laterally averaged surface: max |<Zs>(x) - <Zs>_first(x)| (m) and where
-  temperate the temperate share (%) of the grounded bed nodes, and the upstream end of the temperate bed (km, the
+  temperate the temperate share (%) of the grounded bed by area (1 km bins), and the upstream end of the temperate bed (km, the
             cold/temperate transition: per y row the smallest x of a temperate grounded node, the mean over the rows)
   lateral   the variation across the strip: per x column of bins the rms of (bin mean - column mean), then the rms
             over the grounded columns; for Zs (m) and for the basal speed (relative, %). Mesh noise sits flat; a
@@ -105,7 +105,10 @@ def main():
                 c = d["base_ct"][n]
                 inside = (by >= ye[0]) & (by <= ye[-1]) & (m >= -0.5)
                 tmp = inside & (c > 0)
-                tf = 100 * tmp.sum() / max(inside.sum(), 1)
+                # by AREA (bins), not by node count: the mesh is far finer at the curves than elsewhere
+                gb = binned(bx[inside], by[inside], np.ones(inside.sum()), xe, ye)
+                tb = binned(bx[inside], by[inside], (c[inside] > 0).astype(float), xe, ye)
+                tf = 100 * np.nansum(tb) / max(np.isfinite(gb).sum(), 1)
                 iy = np.clip(np.searchsorted(ye, by) - 1, 0, len(ye) - 2)
                 up = [bx[tmp & (iy == r)].min() for r in range(len(ye) - 1) if (tmp & (iy == r)).any()]
                 ct_x = float(np.mean(up)) if up else np.nan
