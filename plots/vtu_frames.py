@@ -11,7 +11,9 @@ output step, nodes shared between partitions once, in the same (x, y) order in e
         the last: a smaller file for long runs)
     python3 plots/plot_state_3d.py OUT.npz [--full ...]    (on the Mac: one frame per output step on the slider)
 
-Re-running it adds the steps written since (it rereads everything: a few seconds per step). The time of frame k is
+Re-running it adds the steps written since. Each output is read from the VTU pieces once and kept in
+<run dir>/frames_cache/ (uncompressed); later packs read only the new outputs. --uncompressed: OUT without compression
+(writing it is then fast; the file larger). The time of frame k is
 k * N * dt, N and dt from the run's run.sif (Exec Intervals of the "vtu base" solver, Timestep Sizes).
 Fields: x, y, z (the surface / base elevation), velocity (vx, vy, vz), temperature; on the base also the grounded
 mask and the bedrock, and when the run wrote them ColdTempMask, Water Sheet Thickness, Melt Rate (THERMAL=nowater)
@@ -92,8 +94,36 @@ def surface(path):
     return out
 
 
+def cached_pair(fb, ft, newest):
+    """the base and surface of one output, read once: kept (uncompressed) in <run dir>/frames_cache/<file>.npz, so a
+    re-pack reads only the outputs written since. The run's newest output is not cached (it may still be written)."""
+    cdir = os.path.join(os.path.dirname(fb), "frames_cache")
+    cf = os.path.join(cdir, os.path.basename(fb) + ".npz")
+    if os.path.exists(cf) and os.path.getmtime(cf) >= os.path.getmtime(fb):
+        try:
+            z = np.load(cf)
+            b = {k[2:]: z[k] for k in z.files if k.startswith("b_")}
+            t = {k[2:]: z[k] for k in z.files if k.startswith("t_")}
+            if b and t:
+                return b, t
+        except Exception:
+            pass
+    b, t = surface(fb), surface(ft)
+    if b is not None and t is not None and not newest:
+        try:
+            os.makedirs(cdir, exist_ok=True)
+            tmp = cf + ".part.npz"
+            np.savez(tmp, **{"b_" + k: v for k, v in b.items()}, **{"t_" + k: v for k, v in t.items()})
+            os.replace(tmp, cf)
+        except OSError as e:
+            print(f"  (no cache for {os.path.basename(fb)}: {e})")
+    return b, t
+
+
 def main():
     args = sys.argv[1:]
+    compress = "--uncompressed" not in args       # --uncompressed: write OUT without compression (much faster)
+    args = [a for a in args if a != "--uncompressed"]
     t0, tmax, keep_every, keep_yr = 0.0, None, 1, None
     last_only = "--last" in args                  # --last: only the newest output
     args = [a for a in args if a != "--last"]
@@ -152,11 +182,12 @@ def main():
     if last_only:
         steps = steps[-1:]
         print(f"  the last output only: {os.path.basename(steps[0])}")
+    newest = (vtu_steps(rundir) or [None])[-1]    # still being written, perhaps: never cached
     frames = {"top": [], "base": []}
     times = []
     if start and not last_only and (tmin is None or t0 + dt >= tmin - 1e-9):
         try:
-            b, t = surface(start[0]), surface(start[0].replace("basestart_t", "surfacestart_t"))
+            b, t = cached_pair(start[0], start[0].replace("basestart_t", "surfacestart_t"), False)
         except Exception as e:
             b = t = None
             print(f"  {os.path.basename(start[0])}: not readable ({e})")
@@ -171,8 +202,7 @@ def main():
             if t0 + step_of(k_) * dt < tmin - 1e-9:
                 continue
         try:
-            b = surface(f)
-            t = surface(f.replace("base_t", "surface_t"))
+            b, t = cached_pair(f, f.replace("base_t", "surface_t"), f == newest)
         except Exception as e:                    # the step being written right now
             print(f"  {os.path.basename(f)}: not readable ({e}), stopping there")
             break
@@ -213,7 +243,7 @@ def main():
                    fnoise_geo=np.array([1.0 if sec else 0.0, val("ess_fn_A") if sec else val("ess_fn_W"),
                                         val("ess_fn_amp")]))
         print(f"  friction noise +-{val('ess_fn_amp'):g} from the run's parameters.lua (kept for the base colouring)")
-    np.savez_compressed(out, **rec)
+    (np.savez_compressed if compress else np.savez)(out, **rec)
     print(f"{rundir}: {len(times)} steps (every {every} x {dt:g} yr, t {times[0]:g} .. {times[-1]:g} yr), "
           f"{len(rec['top_x'])} surface / {len(rec['base_x'])} base nodes -> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
 
