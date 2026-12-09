@@ -7,9 +7,11 @@ triangulated once (Delaunay in x, y) and every layer (the k-th ice node of each 
 interpolated linearly to the section line (x = X, y over the strip); each section column is then interpolated in z
 onto a common z grid (blank outside the ice). Ice nodes: those with a velocity (Velocity 1 lives on the ice only).
 
-    python3 plots/cross_section_3d.py STATE.npz --x 980 1045 [--ny 400] [--nz 200] [--rock] [--out PAGE.html]
+    python3 plots/cross_section_3d.py STATE.npz --x 980 1045 [--ny 400] [--nz 200] [--bed-m 100] [--rock]
+                                     [--out PAGE.html]
 
---rock: the temperature also in the bedrock / filler below the ice (every node of the column).
+The temperature also in the top --bed-m m (default 100; 0: none) of the bed below the ice base (bedrock / filler);
+--rock: the whole bed. The ice base drawn black. Colours: parula for the velocities, blue (cold) to red (warm) for T.
 Velocity in m/yr, temperature in degrees C (T - 273.15).
 """
 import os
@@ -52,7 +54,8 @@ def main():
     ny = int(opt("--ny", default=400))
     nz = int(opt("--nz", default=200))
     out = opt("--out", conv=str)
-    rock = "--rock" in a
+    bed_m = float(opt("--bed-m", default=100.0))   # how deep into the bed (below the ice base) the temperature goes
+    rock = "--rock" in a                            # the whole bed
     a = [t for t in a if t != "--rock"]
     if len(a) != 1 or not xs:
         raise SystemExit(__doc__)
@@ -81,7 +84,7 @@ def main():
     uc, ci = np.unique(key, return_inverse=True)
     if len(uc) > len(X) / 3:
         raise SystemExit("the nodes do not form vertical columns (an extruded mesh)")
-    sel = np.ones(len(X), bool) if rock else ice
+    sel = np.ones(len(X), bool) if (rock or bed_m > 0) else ice
     # the layer of each node: its rank by z within its column (among the selected nodes)
     idx = np.flatnonzero(sel)
     oo = np.lexsort((Z[idx], ci[idx]))
@@ -111,7 +114,12 @@ def main():
     import json
     import plotly.graph_objects as go
     from plotly.colors import get_colorscale
-    colors = {"u (m/yr)": "Viridis", "v (m/yr)": "RdBu_r", "w (m/yr)": "RdBu_r", "T (deg C)": "Turbo"}
+    # MATLAB's parula (an 11-stop approximation) for the velocities; the temperature blue (cold) to red (warm)
+    parula = [[0.0, "#352A87"], [0.1, "#0363E1"], [0.2, "#1485D4"], [0.3, "#06A7C6"], [0.4, "#38B99E"],
+              [0.5, "#92BF73"], [0.6, "#D9BA56"], [0.7, "#FCCE2E"], [0.8, "#F5E41D"], [0.9, "#F8F513"],
+              [1.0, "#F9FB0E"]]
+    colors = {"u (m/yr)": parula, "v (m/yr)": parula, "w (m/yr)": parula, "T (deg C)": "RdBu_r"}
+    cscale = lambda c: c if isinstance(c, list) else [list(c_) for c_ in get_colorscale(c)]
     data = {}                                    # "x|field" -> the section (z grid, values, colour range)
     for x0 in xs:
         pts = np.c_[np.full(ny, x0), yline]
@@ -124,7 +132,12 @@ def main():
                 vl[nm][:, k] = LinearNDInterpolator(tri, f[nodes])(pts)
         if not np.isfinite(zl).any():
             raise SystemExit(f"x = {x0:g} km is outside the mesh ({cx.min():.1f} .. {cx.max():.1f} km)")
-        zg = np.linspace(np.nanmin(zl), np.nanmax(zl), nz)
+        # the ice base along the section: the lowest node with a velocity
+        zbase = np.array([np.nanmin(np.where(np.isfinite(vl["u (m/yr)"][j]), zl[j], np.nan))
+                          if np.isfinite(vl["u (m/yr)"][j]).any() else np.nan for j in range(ny)])
+        zlo = np.nanmin(zl) if rock else np.nanmin(zbase) - bed_m
+        zg = np.linspace(zlo, np.nanmax(zl), nz)
+        data[f"{x0:g}|base"] = [None if not np.isfinite(v) else round(float(v), 2) for v in zbase]
         for nm, _ in fields:
             G = np.full((nz, ny), np.nan)
             for j in range(ny):
@@ -133,6 +146,8 @@ def main():
                 if ok.sum() < 2:
                     continue
                 inside = (zg >= zc[ok].min()) & (zg <= zc[ok].max())
+                if not rock and np.isfinite(zbase[j]):
+                    inside &= zg >= zbase[j] - bed_m       # the bed only to bed_m below the ice base
                 G[inside, j] = np.interp(zg[inside], zc[ok], vc[ok])
             fin = G[np.isfinite(G)]
             if nm in ("v (m/yr)", "w (m/yr)") and fin.size:
@@ -143,9 +158,8 @@ def main():
             data[f"{x0:g}|{nm}"] = dict(y=[round(float(v), 2) for v in zg],
                                         z=[[None if not np.isfinite(v) else round(float(v), 4) for v in row]
                                            for row in G], zmin=lo, zmax=hi,
-                                        cs=[list(c_) for c_ in get_colorscale(colors[nm])])   # explicit: plotly.js
-                                                                                               # lacks e.g. Turbo
-        print(f"x = {x0:g} km: ice z {np.nanmin(zl):.0f} .. {np.nanmax(zl):.0f} m, u {np.nanmin(vl['u (m/yr)']):.1f} .. "
+                                        cs=cscale(colors[nm]))   # explicit lists: plotly.js lacks some names
+        print(f"x = {x0:g} km: ice base {np.nanmin(zbase):.0f} .. {np.nanmax(zbase):.0f} m, top {np.nanmax(zl):.0f} m, u {np.nanmin(vl['u (m/yr)']):.1f} .. "
               f"{np.nanmax(vl['u (m/yr)']):.1f} m/yr, T {np.nanmin(vl['T (deg C)']):.2f} .. "
               f"{np.nanmax(vl['T (deg C)']):.2f} C")
     # one panel; two drop-downs (x, field) switch what it shows
@@ -154,8 +168,11 @@ def main():
     fig = go.Figure(go.Heatmap(x=yline, y=d0["y"], z=d0["z"], zmin=d0["zmin"], zmax=d0["zmax"], colorscale=d0["cs"],
                                hoverongaps=False, colorbar=dict(title=fields[0][0]),
                                hovertemplate="y %{x:.2f} km<br>z %{y:.0f} m<br>%{z:.3g}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=yline, y=data[f"{xs[0]:g}|base"], mode="lines", line=dict(color="black", width=1.5),
+                             name="ice base", hoverinfo="skip"))
     head = f"{os.path.basename(path)}, t = {t:g} yr"
     fig.update_layout(title=f"{head}: x = {xs[0]:g} km, {fields[0][0]}", template="plotly_white", height=700,
+                      showlegend=False,
                       xaxis_title="y (km)", yaxis_title="z (m)", margin=dict(t=110))
     opts_x = "".join(f'<option value="{x0:g}">x = {x0:g} km</option>' for x0 in xs)
     opts_f = "".join(f'<option value="{nm}">{nm}</option>' for nm, _ in fields)
@@ -169,7 +186,8 @@ gd.parentNode.insertBefore(bar, gd);
 function show() {
   var x = document.getElementById('xs_x').value, f = document.getElementById('xs_f').value, d = D[x + '|' + f];
   Plotly.restyle(gd, {z: [d.z], y: [d.y], zmin: [d.zmin], zmax: [d.zmax], colorscale: [d.cs],
-                      'colorbar.title.text': [f]});
+                      'colorbar.title.text': [f]}, [0]);
+  Plotly.restyle(gd, {y: [D[x + '|base']]}, [1]);
   Plotly.relayout(gd, {'title.text': HEAD + ': x = ' + x + ' km, ' + f});
 }
 document.getElementById('xs_x').onchange = show;
