@@ -21,6 +21,8 @@
 #                               marine's nodes per rank at 0.75x the ranks)
 #          n<ranks>             the 100 km strip with the front at 850 km, configs/coarse_rect_850.toml (from the cold
 #                               flowline state work/coarse_rect_ext/bed30.npz the first time)
+#          g<ranks>             the 100 km strip on the gl549 flowline (front 649 km, Tsurf 270.15), configs/coarse_rect_gl549.toml,
+#                               from that flowline's steady state (FROM, default its newton/points/state_01489.npz)
 #          b<ranks>             the parallel-sided slab, configs/slab_100k.toml (100 x 100 km, periodic in x and y, no
 #                               accumulation, no shelf); the first time it builds the mesh and its own initial state
 # HERE=1: inside an allocation that holds the nodes (e.g. `salloc --nodes=8 --ntasks=1024 --exclusive --time=72:00:00`
@@ -60,6 +62,7 @@ for p in $POINTS; do
         v*) cfg=configs/coarse_sector_inv2_cut.toml; extra="$MAR,FROM=${FROM:-work/coarse/start.npz}";;   # inverted x 2 (19 copies), cut sides, cold uniform start
         z*) cfg=configs/coarse_sector_inv38_cut_ext.toml; extra="$MAR,FROM=${FROM:-work/marine_flowline/run_cold_p268.15.npz}";;   # single width, 200 km more shelf, from the cold flowline state
         n*) cfg=configs/coarse_rect_850.toml; extra="$MAR,FROM=${FROM:-work/coarse_rect_ext/bed30.npz}";;   # q with the front at 850 km (~110 km of shelf from the cold flowline state)
+        g*) cfg=configs/coarse_rect_gl549.toml; extra="$MAR,FROM=${FROM:-work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/state_01489.npz}";;   # the strip on the gl549 flowline, from its converged steady state
         q*) cfg=configs/coarse_rect_ext.toml; extra="$MAR,FROM=${FROM:-work/marine_flowline/run_cold_p268.15.npz}";;   # the 100 km wide periodic strip with z's flowline (a sector of infinite radius)
         e*) cfg=configs/coarse_sector_inv38_cut_ext1k.toml; extra="$MAR,FROM=${FROM:-work/marine_flowline/run_cold_p268.15.npz}";;   # z at 1 km everywhere (sides jagged at 1 km)
         y*) cfg=configs/coarse_sector_inv38_cut_cold.toml; extra="$MAR,FROM=${FROM:-work/marine_flowline/run_cold_p268.15.npz}";;   # inv38_cut (single width) set up afresh from the cold flowline state
