@@ -11,6 +11,8 @@ from the jagged periodic sides, and the bins' means used:
   volume    sum over the bins of (mean Zs - mean Zb) x bin area (km^3; the floating shelf included), and its change
             from the first frame
   drift     the laterally averaged surface: max |<Zs>(x) - <Zs>_first(x)| (m) and where
+  temperate the temperate share (%) of the grounded bed nodes, and the upstream end of the temperate bed (km, the
+            cold/temperate transition: per y row the smallest x of a temperate grounded node, the mean over the rows)
   lateral   the variation across the strip: per x column of bins the rms of (bin mean - column mean), then the rms
             over the grounded columns; for Zs (m) and for the basal speed (relative, %). Mesh noise sits flat; a
             growing mode grows exponentially (a straight line on a log scale): the growth time from the last frames.
@@ -96,21 +98,32 @@ def main():
                 ok = np.isfinite(ua) & (ua > 1e-3)
                 ru = sp / np.interp(bx, xc[ok], ua[ok]) - 1.0
                 lu = 100 * lateral_rms(binned(bx, by, ru, xe, ye), cols)
+            # the cold/temperate transition: the temperate share of the grounded bed (by node count inside the strip),
+            # and per y row the upstream end of the temperate bed (the smallest x of a grounded temperate node)
+            tf = ct_x = np.nan
+            if "base_ct" in d and m is not None:
+                c = d["base_ct"][n]
+                inside = (by >= ye[0]) & (by <= ye[-1]) & (m >= -0.5)
+                tmp = inside & (c > 0)
+                tf = 100 * tmp.sum() / max(inside.sum(), 1)
+                iy = np.clip(np.searchsorted(ye, by) - 1, 0, len(ye) - 2)
+                up = [bx[tmp & (iy == r)].min() for r in range(len(ye) - 1) if (tmp & (iy == r)).any()]
+                ct_x = float(np.mean(up)) if up else np.nan
             if first_avg is None:
                 first_avg, first_vol = avg, vol
             dr = np.abs(avg - first_avg)
             k = int(np.nanargmax(dr)) if np.isfinite(dr).any() else 0
-            rows.append((t[n], g, np.nanmin(gl), np.nanmax(gl), vol, vol - first_vol, dr[k], xc[k], lz, lu))
+            rows.append((t[n], g, np.nanmin(gl), np.nanmax(gl), vol, vol - first_vol, dr[k], xc[k], lz, lu, tf, ct_x))
     print(f"strip y {ye[0]:.1f}..{ye[-1]:.1f} km (edges {opt['--edge']:g} km left out), bins {opt['--dx']:g} x {opt['--dy']:g} km")
     print(f"{'t (yr)':>8} {'GL mean':>8} {'min':>7} {'max':>7} {'volume km3':>11} {'dV':>9} "
-          f"{'drift <Zs> m':>12} {'at x':>6} {'lateral Zs m':>12} {'lateral u_b %':>13}")
+          f"{'drift <Zs> m':>12} {'at x':>6} {'lateral Zs m':>12} {'lateral u_b %':>13} {'temperate %':>11} {'C/T at x':>8}")
     seen = set()
     for r in sorted(rows):
         if round(r[0], 3) in seen:                           # a frame in two segments (a mesh's first step)
             continue
         seen.add(round(r[0], 3))
         print(f"{r[0]:8.0f} {r[1]:8.2f} {r[2]:7.2f} {r[3]:7.2f} {r[4]:11.1f} {r[5]:+9.2f} {r[6]:12.2f} {r[7]:6.0f} "
-              f"{r[8]:12.4f} {r[9]:13.3f}")
+              f"{r[8]:12.4f} {r[9]:13.3f} {r[10]:11.1f} {r[11]:8.1f}")
     R = sorted(rows)
     if len(R) >= 3:
         tt = np.array([r[0] for r in R[-4:]])
