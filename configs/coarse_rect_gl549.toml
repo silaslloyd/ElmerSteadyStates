@@ -16,7 +16,9 @@ geometry = "marine"                     # ice shelf, sea pressure, frozen ground
 marine_ics = "case/marine_ics_ssa_gl549"   # the gl549 flowline's tables (jobs/ssa_start_gl_cfg.py, on tethys)
 parameters = "case/parameters_fine2x.lua"      # physical parameters (the same as Marine_Term's)
 # element size (m) at points along x (km), graded linearly between (ess/case.py mirror_geo)
-res_points = [[0, 1000], [649, 1000]]   # along x (from the divide): 1 km everywhere (the first remesh sets the sizes)
+res_points = [[0, 500], [649, 500]]     # along x: 500 m everywhere for the start (the first remesh sets the sizes). 1 km
+                                        # gave ~50 footprint nodes per rank at 1024 ranks: Elmer's extrusion failed
+                                        # (StructuredProjectToPlane: conflicting BotNodes vs MidNodes, job 32723)
 front_km = 649.0                        # the calving front, as the gl549 flowline
 width = 65000.0                         # m across the flow (the periodic translation)
 y_elements = 33                         # only the seam row band in GLDistance: width / y_elements = 1.97 km (~2 rows)
