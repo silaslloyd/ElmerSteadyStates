@@ -224,8 +224,11 @@ def transfer(src: SavedState, dst: SavedState, x_end_m: float | None = None, edg
     gd, _, ct = nearest("ColdTempMask")
     msg = f"temperate bed nodes {int((ct > 0).sum())} of {len(gd)}"
     has = lambda f, nm: any(k.lower() == nm for k in f)
-    if has(src.frozen, "water sheet thickness") and has(dst.frozen, "water sheet thickness"):
-        _, _, hw = nearest("Water Sheet Thickness")    # the water sheet too (thermal = elmerstreams runs)
+    if has(src.frozen, "water sheet thickness"):     # the water sheet too (thermal = elmerstreams runs)
+        if not has(dst.frozen, "water sheet thickness"):
+            frozen["Water Sheet Thickness"] = (gd, np.zeros(len(gd)))   # on the target's bed nodes (the mask's)
+            dst.frozen["Water Sheet Thickness"] = frozen["Water Sheet Thickness"]
+        _, _, hw = nearest("Water Sheet Thickness")
         msg += f"; water sheet carried ({hw.min():.3g} .. {hw.max():.3g} m)"
 
     if _has(dst, "Zb") and _has(src, "Zb"):   # marine: the ice base and the grounded mask
