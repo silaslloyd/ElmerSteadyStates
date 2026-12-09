@@ -13,6 +13,8 @@ onto a common z grid (blank outside the ice). Ice nodes: those with a velocity (
 The temperature also in the top --bed-m m (default 100; 0: none) of the bed below the ice base (bedrock / filler);
 --rock: the whole bed. The ice base drawn black. Colours: parula for the velocities, blue (cold) to red (warm) for T;
 each field's range its min .. max on the section (--clip P: the P .. 100-P percentiles, the extremes saturating).
+Temperature contours over every field (labelled; every --t-step K, default 1 K, 2 K over a 20 K range), the -0.5 C
+contour dashed white; a checkbox hides them.
 Velocity in m/yr, temperature in degrees C (T - 273.15).
 """
 import os
@@ -55,6 +57,7 @@ def main():
     ny = int(opt("--ny", default=400))
     nz = int(opt("--nz", default=200))
     out = opt("--out", conv=str)
+    t_step = opt("--t-step", default=None)       # temperature contour spacing (K)
     clip = float(opt("--clip", default=0.0))       # colour range from the P .. 100-P percentiles (0: min .. max)
     bed_m = float(opt("--bed-m", default=100.0))   # how deep into the bed (below the ice base) the temperature goes
     rock = "--rock" in a                            # the whole bed
@@ -175,6 +178,22 @@ def main():
     fig = go.Figure(go.Heatmap(x=yline, y=d0["y"], z=d0["z"], zmin=d0["zmin"], zmax=d0["zmax"], colorscale=d0["cs"],
                                hoverongaps=False, colorbar=dict(title=fields[0][0]),
                                hovertemplate="y %{x:.2f} km<br>z %{y:.0f} m<br>%{z:.3g}<extra></extra>"))
+    # temperature contours over every field: every --t-step K (default: 1 K, 2 K over a range above 20 K), the
+    # pressure-melting neighbourhood (-0.5 C) dashed in white as well
+    dT = float(t_step) if t_step else None
+    tk = [k for k in data if k.endswith("|T (deg C)")]
+    tmin = min(data[k]["zmin"] for k in tk)
+    tmax = max(data[k]["zmax"] for k in tk)
+    if dT is None:
+        dT = 1.0 if tmax - tmin <= 20 else 2.0
+    T0k = f"{xs[0]:g}|T (deg C)"
+    fig.add_trace(go.Contour(x=yline, y=data[T0k]["y"], z=data[T0k]["z"], contours=dict(
+        coloring="none", showlabels=True, start=np.floor(tmin / dT) * dT, end=np.ceil(tmax / dT) * dT, size=dT,
+        labelfont=dict(size=10, color="black")), line=dict(color="black", width=0.8), showscale=False,
+        hoverinfo="skip", name="T contours"))
+    fig.add_trace(go.Contour(x=yline, y=data[T0k]["y"], z=data[T0k]["z"], contours=dict(
+        coloring="none", start=-0.5, end=-0.5, size=1), line=dict(color="white", width=1.5, dash="dash"),
+        showscale=False, hoverinfo="skip", name="-0.5 C"))
     fig.add_trace(go.Scatter(x=yline, y=data[f"{xs[0]:g}|base"], mode="lines", line=dict(color="black", width=1.5),
                              name="ice base", hoverinfo="skip"))
     head = f"{os.path.basename(path)}, t = {t:g} yr"
@@ -188,17 +207,23 @@ var gd = document.getElementById('{plot_id}');
 var D = %s, HEAD = %s;
 var bar = document.createElement('div');
 bar.style.cssText = 'font: 14px sans-serif; margin: 8px 0 0 80px;';
-bar.innerHTML = 'section <select id="xs_x">%s</select> &nbsp; field <select id="xs_f">%s</select>';
+bar.innerHTML = 'section <select id="xs_x">%s</select> &nbsp; field <select id="xs_f">%s</select> &nbsp; ' +
+  '<label><input type="checkbox" id="xs_c" checked> temperature contours</label>';
 gd.parentNode.insertBefore(bar, gd);
 function show() {
   var x = document.getElementById('xs_x').value, f = document.getElementById('xs_f').value, d = D[x + '|' + f];
   Plotly.restyle(gd, {z: [d.z], y: [d.y], zmin: [d.zmin], zmax: [d.zmax], colorscale: [d.cs],
                       'colorbar.title.text': [f]}, [0]);
-  Plotly.restyle(gd, {y: [D[x + '|base']]}, [1]);
+  var t = D[x + '|T (deg C)'];
+  Plotly.restyle(gd, {z: [t.z, t.z], y: [t.y, t.y]}, [1, 2]);
+  Plotly.restyle(gd, {y: [D[x + '|base']]}, [3]);
   Plotly.relayout(gd, {'title.text': HEAD + ': x = ' + x + ' km, ' + f});
 }
 document.getElementById('xs_x').onchange = show;
 document.getElementById('xs_f').onchange = show;
+document.getElementById('xs_c').onchange = function () {
+  Plotly.restyle(gd, {visible: this.checked}, [1, 2]);
+};
 """ % (json.dumps(data, separators=(",", ":")), json.dumps(head), opts_x, opts_f)
     out = out or os.path.splitext(path)[0] + "_xsec_" + "_".join(f"{x0:g}" for x0 in xs) + ".html"
     fig.write_html(out, include_plotlyjs="cdn", post_script=post)
