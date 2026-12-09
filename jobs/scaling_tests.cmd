@@ -89,8 +89,8 @@ if [ -n "$ELMER_PREFIX" ]; then        # a self-built Elmer (jobs/build_elmer.cm
 fi
 if [ ! -f "$START" ]; then
     echo "$(date +%T) setting up $GL_CONFIG for $RANKS ranks, start from $FROM (log ${L}_setup.log)"
-    { ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to none" python3 -u -m ess setup $GL_CONFIG && \
-      ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to none" python3 -u -m ess init $GL_CONFIG --out $WORK/state0.npz && \
+    { ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none}" python3 -u -m ess setup $GL_CONFIG && \
+      ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none}" python3 -u -m ess init $GL_CONFIG --out $WORK/state0.npz && \
       if [ "$FROM" = none ]; then cp $WORK/state0.npz $WORK/start.npz      # FROM=none: the config's own initial state
       else python3 -u -m ess transfer $GL_CONFIG --state $WORK/state0.npz --from $FROM --out $WORK/start.npz; fi; } \
         > ${L}_setup.log 2>&1 || { echo "setup failed:"; tail -30 ${L}_setup.log; exit 1; }
@@ -148,7 +148,7 @@ case $SET in *[CDE]*)        # the shelf cut needs a grounding line (marine)
     CUT=$(python3 -c "print($GL + $DIST)")
     echo "start grounding line $GL km; shelf cut (C, D, E) at $CUT km";;
 esac
-export ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to none"
+export ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none}"
 # MPI_EXTRA="...": extra mpirun options for every run, e.g. "--mca pml ucx -x UCX_NET_DEVICES=ibp1s0:1" (MPI on the
 # InfiniBand adapter only: tethys nodes have an InfiniBand and a RoCE/Ethernet adapter; 32726 after the 9 Dec reboot ran
 # its Stokes GCR ~20x slower than 31845 with nothing else different)
@@ -201,10 +201,17 @@ fi
 if [ "$CHECKED" = 1 ]; then
     make -C elmer checked > ${L}_checked_build.log 2>&1 || { echo "checked build failed:"; tail -20 ${L}_checked_build.log; exit 1; }
     export ESS_ELMER_LIBDIR=$PWD/elmer/checked
-    export ESS_MPIRUN="mpirun -np {n} --bind-to none -x MALLOC_CHECK_=3 -x MALLOC_PERTURB_=165"
+    export ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none} -x MALLOC_CHECK_=3 -x MALLOC_PERTURB_=165"
     echo "CHECKED: ESS libraries from elmer/checked (bounds checks), glibc heap checks on"
 fi
 SLOTS=${SLOTS:-$(( ${SLURM_NTASKS:-128} / RANKS ))}; [ $SLOTS -ge 1 ] || SLOTS=1   # runs at a time (SLOTS=1: one by one)
+# BIND=core: each MPI rank pinned to its own core (mpirun --bind-to core; default none). On the full nodes of tethys-3g
+# after the 9 Dec 2026 kernel/security updates, unpinned ranks made every MPI_Allreduce ~5x slower (ms for the first
+# seconds): jobs/mpi_allreduce_repro.sh, job 32738. Only with one run at a time: parallel runs would share cores.
+if [ "${BIND:-none}" != none ]; then
+    [ $SLOTS -gt 1 ] && { echo "BIND=$BIND needs one run at a time (SLOTS=$SLOTS): pinned runs side by side would share cores"; exit 1; }
+    echo "  MPI ranks pinned: --bind-to $BIND"
+fi
 # GLMODE=contact: the grounding line by contact every step (Elmer/Ice's SlidCoef_Contact: the sliding coefficient
 # depends on the normal stress, so the Stokes problem is nonlinear; ElmerStreams' marine production, with NL=2);
 # default frozen (not GL: that is the grounding-line position of the cut runs)
