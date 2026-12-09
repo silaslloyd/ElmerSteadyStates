@@ -79,6 +79,7 @@ from ess.statefile import find_name, load_state  # noqa: E402
 PHASES = ("spinup", "retreat", "advance")
 X_WINDOW = None          # (xmin, xmax) km; None: from 60 km behind the most inland grounding line to the front
 TRUE_ASPECT = False      # --true-aspect: x and y on one scale (the horizontal shape as it is)
+SHADE = False            # --shade: the surface lit (relief shading); default unlit (colour only)
 Z_EXAGGERATION = 1.0     # extra vertical stretch on top of the automatic aspect ratio
 ASPECT = dict(x=4.0, y=1.0, z=1.2)
 SHOW_BED = False         # the bedrock surface under the ice: hidden at first, "bed on" shows it (--bed: shown at first)
@@ -1088,6 +1089,10 @@ def main():
         k = args.index("--z-scale")
         Z_EXAGGERATION = float(args[k + 1])
         del args[k:k + 2]
+    if "--shade" in args:                         # the surface lit again (relief shading)
+        global SHADE
+        SHADE = True
+        args.remove("--shade")
     if "--true-aspect" in args:                   # x and y on one scale (a strip: its real width against the window)
         TRUE_ASPECT = True
         args.remove("--true-aspect")
@@ -1617,6 +1622,10 @@ def main():
                                 intensity=T_[f], colorscale=cs, cmin=lo, cmax=hi, showscale=True,
                                 colorbar=dict(title=ctitle, x=cx, len=0.8), name="surface Zs",
                                 showlegend=False, customdata=T_[f], scene=sc,
+                                # unlit (the colour is the field alone): lit, the facets of a 100 m mesh with jittered
+                                # sizes shade as speckle; --shade: the old lit surface (relief visible)
+                                **({} if SHADE else dict(lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0,
+                                                                       roughness=1.0, fresnel=0.0))),
                                 hovertemplate="x %{x:.2f} km, y %{y:.2f} km<br>Zs %{z:.1f} m<br>"
                                               f"{f} %{{customdata:.2f}} {unit}<extra></extra>"))
         if B_ is not None:
