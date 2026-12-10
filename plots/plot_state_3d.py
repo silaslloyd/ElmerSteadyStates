@@ -83,6 +83,7 @@ SHADE = False            # --shade: the surface lit (relief shading); default un
 Z_EXAGGERATION = 1.0     # extra vertical stretch on top of the automatic aspect ratio
 ASPECT = dict(x=4.0, y=1.0, z=1.2)
 SHOW_BED = False         # the bedrock surface under the ice: hidden at first, "bed on" shows it (--bed: shown at first)
+FLAT = False             # --flat: two flat maps seen from above, the surface (top) and the base (bottom), not 3D
 BASE_COLOUR = "speed"    # "speed" (basal speed, the same colour scale as the surface) or "mask" (red grounded, blue floating)
 SHOW_MESH = False        # the element edges on the base (--mesh to show)
 SIDES = True             # side walls (base to surface) at the window ends and the two outer sides
@@ -1063,7 +1064,7 @@ def _rdp(P, eps):
 def main():
     import plotly.graph_objects as go
     global SHEET, HW_MAX, HW_LOG, MASK_PANEL, MELT_MAX, SHEET_VEL, SHEET_LINES, HW_ISO, SHEET_STREAM_KM
-    global TEMP_ONLY, NO_CT, BEDT_RANGE
+    global TEMP_ONLY, NO_CT, BEDT_RANGE, FLAT
     global X_WINDOW, TILE, TEMP, T_RANGE, SHOW_MESH, SHOW_BED, FS_SSA, WALLS, VMAX, VMAX_GL, MESH_DIR, SHOW_PARTS, SWITCH
     global MESH_TOGGLE, STREAM, STREAM_KM, PLAY_MS, COMPARE, CMP_FIELD, SECTOR, SECTOR_A, TRUE_ASPECT, Z_EXAGGERATION
     args = sys.argv[1:]
@@ -1094,6 +1095,10 @@ def main():
         global SHADE
         SHADE = True
         args.remove("--shade")
+    if "--flat" in args:                          # two flat maps (surface, base) seen from above
+        FLAT = True
+        TEMP = False
+        args.remove("--flat")
     if "--true-aspect" in args:                   # x and y on one scale (a strip: its real width against the window)
         TRUE_ASPECT = True
         args.remove("--true-aspect")
@@ -1583,7 +1588,50 @@ def main():
         return out
 
     def traces(top, base):
-        return [t for P in panels for t in panel_traces(top, base, P)]
+        out = [t for P in panels for t in panel_traces(top, base, P)]
+        return flatten(out) if FLAT else out
+
+    # --flat: each trace to the surface map (scene) or the base map (scene2), drawn flat (z a fixed level per layer,
+    # seen from above: the overlays above the base, the lines above all). A line goes to the map whose surface it
+    # follows (its z against the nearest node's surface and base elevation); walls, the bedrock and the FS | SSA
+    # curtain are left out
+    FLAT_MESH = {"surface Zs": ("scene", 0.0), "base Zb": ("scene2", 0.0), "water sheet (base)": ("scene2", 1.0),
+                 "basal T (base)": ("scene2", 2.0), "base mesh": ("scene2", 3.0)}
+
+    def flatten(trs):
+        from scipy.spatial import cKDTree
+        S_ = next((t_ for t_ in trs if getattr(t_, "name", None) == "surface Zs"), None)
+        B__ = next((t_ for t_ in trs if getattr(t_, "name", None) == "base Zb"), None)
+        kdS = (cKDTree(np.c_[np.asarray(S_.x, float), np.asarray(S_.y, float)]), np.asarray(S_.z, float)) if S_ is not None else None
+        kdB = (cKDTree(np.c_[np.asarray(B__.x, float), np.asarray(B__.y, float)]), np.asarray(B__.z, float)) if B__ is not None else None
+        out = []
+        for t_ in trs:
+            ty, nm = getattr(t_, "type", None), getattr(t_, "name", None) or ""
+            if ty == "mesh3d":
+                if nm not in FLAT_MESH:
+                    continue                              # walls, bedrock, the FS | SSA curtain
+                sc_, lev = FLAT_MESH[nm]
+                t_.update(scene=sc_, z=np.full(len(t_.x), lev, np.float32))
+                if nm == "base Zb":
+                    t_.update(colorbar=None)
+                out.append(t_)
+                continue
+            if ty != "scatter3d" or t_.z is None:
+                out.append(t_)
+                continue
+            z = list(t_.z)
+            pts = [(a, b, c) for a, b, c in zip(t_.x, t_.y, z) if a is not None and b is not None and c is not None]
+            sc_ = "scene"
+            if pts and kdS is not None and kdB is not None:
+                P_ = np.array(pts, float)
+                P_ = P_[np.isfinite(P_).all(1)]
+            if pts and kdS is not None and kdB is not None and len(P_):
+                dS = np.abs(P_[:, 2] - kdS[1][kdS[0].query(P_[:, :2])[1]])
+                dB = np.abs(P_[:, 2] - kdB[1][kdB[0].query(P_[:, :2])[1]])
+                sc_ = "scene2" if np.median(dB) < np.median(dS) else "scene"
+            t_.update(scene=sc_, z=[None if c is None else 5.0 for c in z])
+            out.append(t_)
+        return out
 
     def tiled(d):
         """TILE copies of a surface, copy c shifted by c W in y, as one node set: each seam row (y = W of one copy,
@@ -2213,8 +2261,19 @@ gdv.on('plotly_animated', function () { if (cur.f !== OWN) showField(); });
                                                y=[0.0, 1.0]))}
     if two:
         scenes["scene2"] = dict(scene, domain=dict(x=[0.345, 0.635] if three else [0.52, 0.98], y=[0.0, 1.0]))
+    if FLAT:                      # two maps, the surface above the base, seen from above (orthographic, x across)
+        cam = dict(projection=dict(type="orthographic"), eye=dict(x=0, y=0, z=2.0), up=dict(x=0, y=1, z=0),
+                   center=dict(x=0, y=0, z=0))
+        fl = dict(scene, zaxis=dict(visible=False, range=[-10, 10]), camera=cam,
+                  aspectratio=dict(x=asp["x"], y=asp["y"], z=0.01))
+        scenes = {"scene": dict(fl, domain=dict(x=[0.0, 0.95], y=[0.52, 1.0])),
+                  "scene2": dict(fl, domain=dict(x=[0.0, 0.95], y=[0.0, 0.48]))}
     if three:
         scenes["scene3"] = dict(scene, domain=dict(x=[0.69, 0.98], y=[0.0, 1.0]))
+    ann_flat = ([dict(text="surface", x=0.0, y=1.0, xref="paper", yref="paper", showarrow=False, font=dict(size=16),
+                      xanchor="left"),
+                 dict(text="base", x=0.0, y=0.48, xref="paper", yref="paper", showarrow=False, font=dict(size=16),
+                      xanchor="left")] if FLAT else [])
     ann = ([dict(text=t_, x=x_, y=1.0, xref="paper", yref="paper", showarrow=False, font=dict(size=16))
             for t_, x_ in (zip(("temperature" if sheetT else "velocity", "water sheet", "melt rate" if p3 == "melt" else "cold / temperate bed"), (0.145, 0.49, 0.835)) if three else
                            zip(("velocity", "water sheet" if sheet else "temperature"), (0.23, 0.75)))]
@@ -2236,11 +2295,11 @@ gdv.on('plotly_animated', function () { if (cur.f !== OWN) showField(); });
                               args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate",
                                                  transition=dict(duration=0))])])
     fig.update_layout(
-        title=f"{sys.argv[1] if len(sys.argv) > 1 else ''}: {data[0][0]}", **scenes, annotations=ann,
+        title=f"{sys.argv[1] if len(sys.argv) > 1 else ''}: {data[0][0]}", **scenes, annotations=ann + ann_flat,
         sliders=[dict(steps=steps, currentvalue=dict(prefix="state: "), pad=dict(t=30), x=0.1, len=0.9)],
         autosize=True, template="plotly_white", legend=dict(x=0, y=1), updatemenus=menus + [play],
         margin=dict(l=10, r=10, t=60, b=10))
-    out = os.path.splitext(sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "plot_state_3d")[0] + "_3d.html"
+    out = os.path.splitext(sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "plot_state_3d")[0] + ("_flat.html" if FLAT else "_3d.html")
     sync = ("""
 var gd = document.getElementsByClassName('plotly-graph-div')[0], busy = false;
 gd.on('plotly_relayout', function (e) {
@@ -2249,7 +2308,7 @@ gd.on('plotly_relayout', function (e) {
   sc.forEach(function (a) { if (e[a + '.camera']) sc.forEach(function (b) {
     if (b != a && gd.layout[b]) u[b + '.camera'] = e[a + '.camera']; }); });
   if (Object.keys(u).length) { busy = true; Plotly.relayout(gd, u).then(function () { busy = false; }); }
-});""" if two else None)
+});""" if (two or FLAT) else None)
     # a box for the sheet colours' maximum (m) on the page, when a sheet is drawn (overlay or the sheet panel): restyles
     # cmax of the traces tagged meta "hw", and again after every frame change (the frames carry their own cmax)
     hw_js = None
