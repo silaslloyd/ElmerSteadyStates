@@ -103,6 +103,7 @@ MESH_DIR = None          # --mesh-dir DIR: the footprint mesh (ElmerGrid directo
 FS_SSA = 0.0             # km: draw the full-Stokes | SSA boundary this far beyond the grounding line (--fs-ssa 10)
 WALLS = False            # walled sides: the distance to the grounding line not wrapped across y (--walls)
 SHEET = False            # --sheet: the second panel the water sheet (base only) instead of the temperature
+BEDT_RANGE = (None, None)   # --bedT-min / --bedT-max: the basal temperature overlay's colour range
 HW_MAX = None            # --hw-max H: a linear colour scale 0 .. H m; default: linear over the data's min .. max
 HW_LOG = False           # --hw-log: the signed log scale instead
 SHEET_LINES = True       # iso-h and flow lines on the sheet panel (--no-sheet-lines: none)
@@ -1062,7 +1063,7 @@ def _rdp(P, eps):
 def main():
     import plotly.graph_objects as go
     global SHEET, HW_MAX, HW_LOG, MASK_PANEL, MELT_MAX, SHEET_VEL, SHEET_LINES, HW_ISO, SHEET_STREAM_KM
-    global TEMP_ONLY, NO_CT
+    global TEMP_ONLY, NO_CT, BEDT_RANGE
     global X_WINDOW, TILE, TEMP, T_RANGE, SHOW_MESH, SHOW_BED, FS_SSA, WALLS, VMAX, VMAX_GL, MESH_DIR, SHOW_PARTS, SWITCH
     global MESH_TOGGLE, STREAM, STREAM_KM, PLAY_MS, COMPARE, CMP_FIELD, SECTOR, SECTOR_A, TRUE_ASPECT, Z_EXAGGERATION
     args = sys.argv[1:]
@@ -1158,6 +1159,13 @@ def main():
     if "--hw-log" in args:
         HW_LOG = True
         args.remove("--hw-log")
+    for o_, n_ in (("--bedT-min", 0), ("--bedT-max", 1)):
+        if o_ in args:
+            k = args.index(o_)
+            r_ = list(BEDT_RANGE)
+            r_[n_] = float(args[k + 1])
+            BEDT_RANGE = tuple(r_)
+            del args[k:k + 2]
     if "--hw-max" in args:
         k = args.index("--hw-max")
         HW_MAX = float(args[k + 1])
@@ -1373,6 +1381,20 @@ def main():
               f"all frames {np.nanmin(hv_):.3g} .. {np.nanmax(hv_):.3g} m"
               + (f"; with it the sheet's flow lines (orange, dot downstream; --sheet-stream-km {SHEET_STREAM_KM:g}, "
                  "--no-sheet-lines: none)" if SHEET_LINES else ""))
+    # the basal temperature as a toggled overlay on the base of the first panel, like the sheet ("bed T on/off"; hidden
+    # at first), 4 m below the base (below the sheet's overlay): grounded nodes' range unless --bedT-min / --bedT-max
+    bedT_ov = all(b is not None and "T" in b for _, _, b, _ in data)
+    if bedT_ov:
+        tv_ = np.concatenate([np.asarray(b["T"], float)[np.asarray(b["mask"], float) > -0.5] if "mask" in b
+                              else np.asarray(b["T"], float) for _, _, b, _ in data])
+        tv_ = tv_[np.isfinite(tv_)]
+        BT0 = BEDT_RANGE[0] if BEDT_RANGE[0] is not None else (float(np.percentile(tv_, 1)) if len(tv_) else -1.0)
+        BT1 = BEDT_RANGE[1] if BEDT_RANGE[1] is not None else (float(tv_.max()) if len(tv_) else 0.0)
+        if BT1 <= BT0:
+            BT1 = BT0 + 1e-3
+        print(f"basal temperature overlay on the base (buttons bed T off / on): colours {BT0:.3g} .. {BT1:.3g} "
+              f"(grounded: 1st percentile .. max; --bedT-min / --bedT-max); grounded all frames "
+              f"{tv_.min() if len(tv_) else float('nan'):.3g} .. {tv_.max() if len(tv_) else float('nan'):.3g}")
     if three and p3 == "ctm":
         for _, _, b, _ in data:                   # the bed's state: 1 temperate, -1 cold (grounded), 0 floating
             b["ctm"] = np.where(b["mask"] < -0.5, 0.0, np.where(np.nan_to_num(b["ct"], nan=-1.0) > 0, 1.0, -1.0))
@@ -1683,6 +1705,15 @@ def main():
                                            line=dict(color="#ff7f00", width=2), name="sheet flow lines",
                                            legendgroup="sheetflow", scene=sc, showlegend=False,
                                            connectgaps=False, hoverinfo="skip"))
+            if bedT_ov and sc == "scene" and "T" in B_:
+                tr.append(go.Mesh3d(x=B_["x"] / 1e3, y=B_["y"] / 1e3, z=B_["v"] - 4.0, i=i, j=j, k=k,
+                                    intensity=B_["T"], colorscale="RdYlBu_r", cmin=BT0, cmax=BT1, showscale=True,
+                                    colorbar=dict(title="basal T", x=-0.16, len=0.6),
+                                    lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0, roughness=1.0, fresnel=0.0),
+                                    customdata=np.stack([B_["T"], mask], 1), scene=sc, name="basal T (base)",
+                                    legendgroup="bedTov", visible=False, opacity=1.0, showlegend=False,
+                                    hovertemplate="x %{x:.2f} km, y %{y:.2f} km<br>T %{customdata[0]:.4g}"
+                                                  "<br>mask %{customdata[1]}<extra></extra>"))
             if "bed" in B_ and sc == "scene" and not bedmap_panel:
                 # the bedrock surface, 1 m under the bed: buttons "bed off / on" (shown at first with --bed)
                 tr.append(go.Mesh3d(x=B_["x"] / 1e3, y=B_["y"] / 1e3, z=B_["bed"] - 1.0, i=i, j=j,
@@ -2011,7 +2042,7 @@ gdv.on('plotly_animated', function () { if (cur.f !== OWN) showField(); });
 
     # the traces the page's buttons switch on and off: their frames never carry "visible", so stepping through the
     # states keeps whatever the buttons set (a frame with visible=False switched e.g. the sheet off at every step)
-    TOGGLED = {"sheetov", "sheetflow", "hwstream", "bedsurf", "stream", "ctmask"}
+    TOGGLED = {"sheetov", "bedTov", "sheetflow", "hwstream", "bedsurf", "stream", "ctmask"}
     ICE = {"surface Zs", "base Zb", "end wall", "side wall"}
 
     def toggled(t_):
@@ -2053,6 +2084,13 @@ gdv.on('plotly_animated', function () { if (cur.f !== OWN) showField(); });
                               buttons=[dict(label="sheet off", method="restyle", args=[{"visible": False}, sv_idx]),
                                        dict(label="sheet on", method="restyle", args=[{"visible": True}, sv_idx])])]
         print("  water sheet overlay toggle on the base (view from below to see it)")
+    bt_idx = [n for n, t_ in enumerate(first) if getattr(t_, "legendgroup", None) == "bedTov"]
+    if bt_idx:
+        menus = menus + [dict(type="buttons", direction="right", x=0.12, y=1.12, xanchor="left", yanchor="bottom",
+                              showactive=True, pad=dict(r=4, t=0), active=0,
+                              buttons=[dict(label="bed T off", method="restyle", args=[{"visible": False}, bt_idx]),
+                                       dict(label="bed T on", method="restyle", args=[{"visible": True}, bt_idx])])]
+        print("  basal temperature overlay toggle on the base (view from below to see it)")
     # the ice itself on the velocity panel (surface, base, walls): "ice on / ice off", e.g. to see the bed and the
     # sheet under it
     ice_idx = [n for n, t_ in enumerate(first) if getattr(t_, "type", None) == "mesh3d"
