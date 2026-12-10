@@ -72,7 +72,7 @@ def steps(log):
                 if cur is not None:
                     rows.append(cur)
                 m = re.search(r"Time:\s*(\d+)/", line)
-                cur = dict(step=int(m.group(1)) if m else -1, t=np.nan, its=[], pas=np.nan, reb=np.nan, cap=0, gf=[])
+                cur = dict(step=int(m.group(1)) if m else -1, t=np.nan, its=[], pas=np.nan, reb=np.nan, cap=0, gf=[], dzs=np.nan)
                 prev = 0
                 continue
             if cur is None:
@@ -97,6 +97,13 @@ def steps(log):
                 m = re.search(r"passive elements (\d+).*rebuilt on ranks: (\d+)", line)
                 if m:
                     cur["pas"], cur["reb"] = int(m.group(1)), int(m.group(2))
+                m = None
+            elif "step check t" in line and "max |dZs|" in line:
+                m = re.search(r"max \|dZs\|\s+([0-9.Ee+-]+)", line)
+                if m:
+                    cur["dzs"] = float(m.group(1))
+                m = None
+            if cur is not None and "FSSSALinsolve: solve" in line:
                 m = re.search(r"grounded/floating (\d+)", line)
                 if m:
                     cur["gf"].append(int(m.group(1)))
@@ -132,7 +139,7 @@ def main():
             print("   (no steps)")
             continue
         print(f"   {'steps':>11} {'Stokes s/step':>13} {'GCR per solve (mean, max)':>26} {'passive el.':>12} {'rebuilt ranks':>13}"
-              f" {'GL flips/solve':>14}")
+              f" {'GL flips/solve':>14} {'max|dZs| m/step':>15}")
         for i0 in range(0, len(rows), every):
             ch = rows[i0:i0 + every]
             t = [r["t"] for r in ch if np.isfinite(r["t"])]
@@ -140,10 +147,11 @@ def main():
             pas = [r["pas"] for r in ch if np.isfinite(r["pas"])]
             reb = [r["reb"] for r in ch if np.isfinite(r["reb"])]
             gf = [k for r in ch for k in r["gf"]]
+            dz = [r["dzs"] for r in ch if np.isfinite(r["dzs"])]
             print(f"   {ch[0]['step']:5d}-{ch[-1]['step']:<5d} {np.mean(t) if t else np.nan:13.1f} "
                   f"{(f'{np.mean(its):.0f}, {max(its)}' if its else '-'):>26} "
                   f"{(f'{np.mean(pas):.0f}' if pas else '-'):>12} {(f'{np.mean(reb):.0f}' if reb else '-'):>13}"
-                  f" {(f'{np.mean(gf):.0f}' if gf else '-'):>14}")
+                  f" {(f'{np.mean(gf):.0f}' if gf else '-'):>14} {(f'{np.mean(dz):.3f}' if dz else '-'):>15}")
 
 
 if __name__ == "__main__":
