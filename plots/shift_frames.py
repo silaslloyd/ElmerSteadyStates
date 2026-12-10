@@ -89,6 +89,7 @@ def main():
             # the velocity's y component is unchanged by a translation
             print(f"  {os.path.basename(p)} {side}: {nn} nodes -> {len(keep)} (pairs once) + {len(extra)} margin")
         out["shift_y0"] = np.array(Y0)
+        out["shift_width"] = np.array(W)
         dst = f"{outbase}_seg{n:03d}.npz"
         tmp = dst + ".part.npz"
         np.savez(tmp, **out)
