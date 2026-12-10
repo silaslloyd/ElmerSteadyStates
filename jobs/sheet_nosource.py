@@ -67,16 +67,16 @@ def main():
         ratio = np.abs(q1 / K1) / np.abs(dphi)
 
     print(f"{a.state}: patch {xg / 1e3 - d / 1e3:.2f} .. {xg / 1e3:.2f} km ({d / 1e3:.1f} km), {len(xb)} bins; "
-          f"sheet N0 {hp['N0']:g} Pa, hr {hp['hr']:g} m")
+          f"sheet N0 {hp['N0']:g} MPa, hr {hp['hr']:g} m (N and Phi0 in MPa: Elmer/Ice units)")
     print(f"  with melt: status {st1};  no source: status {st0}")
     print(f"  melt on the patch: mean {np.nanmean(mb):.3g} m/yr (as the state stores it), flux at the GL q {q1[-1]:.4g}")
-    print(f"{'x (km)':>8} {'h melt (m)':>11} {'h none (m)':>11} {'dh/h':>8} {'N melt (kPa)':>13} {'N none':>9} "
+    print(f"{'x (km)':>8} {'h melt (m)':>11} {'h none (m)':>11} {'dh/h':>8} {'N melt (MPa)':>13} {'N none':>9} "
           f"{'N analytic':>10} {'|q/K| / |Phi0prime|':>20}")
     step = max(1, int(round(a.every * 1e3 / dxb)))
     for i in list(range(0, len(xb), step)) + [len(xb) - 1]:
         dh = (h1[i] - h0[i]) / h0[i] if np.isfinite(h0[i]) and h0[i] > 0 else np.nan
-        print(f"{xb[i] / 1e3:8.2f} {h1[i]:11.4g} {h0[i]:11.4g} {dh:+8.3f} {N1[i] / 1e3:13.4g} {N0[i] / 1e3:9.4g} "
-              f"{Na[i] / 1e3:10.4g} {ratio[i]:20.3g}")
+        print(f"{xb[i] / 1e3:8.2f} {h1[i]:11.4g} {h0[i]:11.4g} {dh:+8.3f} {N1[i]:13.4g} {N0[i]:9.4g} "
+              f"{Na[i]:10.4g} {ratio[i]:20.3g}")
     both = np.isfinite(h1) & np.isfinite(h0) & (h0 > 0)
     if both.any():
         rel = np.abs(h1[both] - h0[both]) / h0[both]
