@@ -386,15 +386,18 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
     hmin, hmax, hc, g = opt["fine"], opt["h_max"], opt["coarse"], opt["grade"]
     count = lambda h: float(np.sum(area / (0.433 * h ** 2)))
 
-    def excess(cls, sc_):
+    def excess(cls, sc_, floor=0.0):
+        """min over the classes of (distance - band), each band scaled by sc_ (the budget's narrowing) but not below
+        floor (nor above its own width): the minimum band of still pieces is kept whatever the budget (it was halved
+        too, to 1 km, barely more than the trigger's 1 km safety distance: job 32775)"""
         e_ = np.full(nb, np.inf, np.float32)
         for D, v in cls:
-            np.minimum(e_, D - np.float32(sc_ * v), out=e_)
+            np.minimum(e_, D - np.float32(max(sc_ * v, min(floor, v))), out=e_)
         return e_.astype(float)
     eg = excess(cls_gl, 1.0)                                   # the grounding line's bands are never narrowed
 
     def build(sc, bct, graded=False):
-        ect = excess(cls_ct, bct / opt["ct_band"])            # the budget's narrowing scales the bands too
+        ect = excess(cls_ct, bct / opt["ct_band"], opt.get("band_min_ct", 2e3) if prev is not None else 0.0)
         hgl = hmin + g * np.maximum(eg, 0)
         hct = opt.get("fine_ct", hmin) + g * np.maximum(ect, 0)   # the margins: their own (finer) size
         hbg = np.clip(sc * h_res, hmin, hmax)
