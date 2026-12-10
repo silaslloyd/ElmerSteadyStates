@@ -114,6 +114,14 @@ partition() {   # $1 case dir (with footprint.msh), $2 config: add footprint/par
     fi
     [ -d $1/footprint/partitioning.$RANKS ] && return 0
     echo "$(date +%T) partitioning $1/footprint for $RANKS ranks"
+    if grep -q "^strip_cut_seed *=" $2; then    # a strip with jagged periodic sides: as ess setup does it (ess/case.py
+        # sector_partition on the map that straightens the sides; ElmerGrid -periodic alone pairs only straight sides:
+        # job 32770 died on it, "Allocation impossible in imatrix", 0 periodic mappings)
+        python3 -c "import sys, os; sys.path.insert(0, '.'); from ess.config import load_config as L; from ess.case import sector_partition as P
+c = L('$2')['case']; P('$1', 'footprint', $RANKS, 0.0, float(c['front_km']) * 1e3, c.get('elmergrid', 'ElmerGrid'), metisper=c.get('partitioner') == 'metisper', side_file=os.path.join('$1', 'strip_side1_footprint.txt'), strip_width=float(c['width']))" \
+            > ${L}_partition.log 2>&1 || { cat ${L}_partition.log; return 1; }
+        return 0
+    fi
     if grep -q "^sector_angle *=\|^sector_copies *=" $2; then    # a sector: ess/case.py sector_partition (pairs kept together)
         python3 -c "import sys; sys.path.insert(0, '.'); from ess.config import load_config as L; from ess.case import sector_partition as P
 c = L('$2')['case']; P('$1', 'footprint', $RANKS, float(c['sector_angle']), float(c['front_km']) * 1e3, metisper=c.get('partitioner') == 'metisper')" \
