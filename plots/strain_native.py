@@ -11,7 +11,8 @@ Default: the last frame, the whole x range, grounded ice only. The page holds ev
 (float32), so its size is about 36 maps x the nodes in the x window x ~5 bytes. --side: only the base or the surface
 maps; --bp: only the Blatter-Pattyn tests (dw/dx, dw/dy against the vertical shear and against the membrane terms,
 and the non-hydrostatic estimate). --parts: the partition (rank) boundaries on top, with an on/off switch: from the
-base VTU pieces (one per rank) of the run the frames came from (RUNDIR: another run directory on the same mesh).
+base VTU pieces (one per rank) of the run the frames came from (RUNDIR: another run directory, on this mesh or another one:
+then each node gets the rank of the nearest piece point).
 """
 import os
 import sys
@@ -251,6 +252,8 @@ def partition_lines(rundir, x, y, tri, ok, x0, x1):
         j = np.unique(j[dist < 1.0])
         keys.append(j.astype(np.int64) * len(srcs) + r)
     keys = np.unique(np.concatenate(keys))
+    if len(keys) < 0.9 * len(x):                           # another mesh: ranks by the nearest piece point, lines
+        return partition_lines_other(pv[-1], srcs, x, y, tri, ok)   # through the triangles where the ranks change
     node, rank = keys // len(srcs), keys % len(srcs)
     start = np.searchsorted(node, np.arange(len(x)))
     cnt = np.searchsorted(node, np.arange(len(x)), side="right") - start
@@ -276,6 +279,40 @@ def partition_lines(rundir, x, y, tri, ok, x0, x1):
             xs += [x[p1] / 1e3, x[p2] / 1e3, None]
             ys += [y[p1] / 1e3, y[p2] / 1e3, None]
     print(f"partitions: {len(srcs)} pieces of {os.path.basename(pv[-1])}, {len(xs) // 3} boundary edges")
+    return xs, ys
+
+
+def partition_lines_other(pvtu, srcs, x, y, tri, ok):
+    """the rank boundaries of another mesh's partitions drawn on this frame: each node the rank of the nearest piece
+    point; in each triangle whose nodes differ, a line between the midpoints of its edges whose ends differ (to the
+    centroid when all three differ)"""
+    from scipy.spatial import cKDTree
+    from plot_state_3d import read_vtu
+    P, R = [], []
+    for r, q in enumerate(srcs):
+        pts = read_vtu(os.path.join(os.path.dirname(pvtu), q))[0]
+        P.append(pts[:, :2])
+        R.append(np.full(len(pts), r))
+    rk = np.concatenate(R)[cKDTree(np.concatenate(P)).query(np.c_[x, y])[1]]
+    S = tri.simplices
+    xs, ys = [], []
+    for t_ in np.where(ok)[0]:
+        a = S[t_]
+        ra = rk[a]
+        if ra[0] == ra[1] == ra[2]:
+            continue
+        mids = [((x[a[i]] + x[a[j]]) / 2e3, (y[a[i]] + y[a[j]]) / 2e3) for i, j in ((0, 1), (1, 2), (2, 0))
+                if ra[i] != ra[j]]
+        if len(mids) == 2:
+            xs += [mids[0][0], mids[1][0], None]
+            ys += [mids[0][1], mids[1][1], None]
+        else:
+            cx, cy = x[a].mean() / 1e3, y[a].mean() / 1e3
+            for m in mids:
+                xs += [m[0], cx, None]
+                ys += [m[1], cy, None]
+    print(f"partitions: {len(srcs)} pieces of {os.path.basename(pvtu)} (another mesh: ranks by the nearest piece "
+          f"point), {len(xs) // 3} boundary segments")
     return xs, ys
 
 
