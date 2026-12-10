@@ -78,11 +78,31 @@ def figure(nrows, zoom, width=16.0):
     return fig, axs, cax, width * 130.0 / wkm
 
 
+# the colour scale's fine end (m): below the fine size (100 m) so 100 m and the remesh trigger's 1.3 x fine (130 m)
+# have colours of their own (it was 200: everything up to ~250 m one yellow)
+HMIN = 80.0
+HFINE = 130.0            # the remesh trigger's "fine": 1.3 x --fine (100 m); at or below it one colour of its own
+
+
+def size_cmap():
+    """element-size colours on LogNorm(HMIN, 6000): at or below HFINE (what the remesh trigger counts as fine) pink,
+    above it viridis_r from yellow (just above HFINE) to purple (6 km)"""
+    import matplotlib
+    from matplotlib.colors import ListedColormap
+    n = 512
+    v = HMIN * (6000.0 / HMIN) ** (np.arange(n) / (n - 1))
+    base = matplotlib.colormaps["viridis_r"]
+    f = np.clip((np.log(v) - np.log(HFINE)) / (np.log(6000.0) - np.log(HFINE)), 0, 1)
+    cols = base(f)
+    cols[v <= HFINE] = (1.0, 0.62, 0.77, 1.0)        # pink: the grounding line (red) and the transition (white) show on it
+    return ListedColormap(cols)
+
+
 def colorbar(fig, tc, cax):
     from matplotlib.ticker import FixedLocator, FuncFormatter
     cb = fig.colorbar(tc, cax=cax, orientation="horizontal")
-    cb.set_label("element size (m, mean edge)")
-    cb.ax.xaxis.set_major_locator(FixedLocator([250, 500, 1000, 2000, 5000]))
+    cb.set_label(f"element size (m, mean edge; pink: <= {HFINE:g} m, fine for the remesh trigger)")
+    cb.ax.xaxis.set_major_locator(FixedLocator([v for v in (100, 130, 250, 500, 1000, 2000, 5000) if v >= HMIN]))
     cb.ax.xaxis.set_minor_locator(FixedLocator([]))
     cb.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     return cb
@@ -97,7 +117,7 @@ def panel(ax, meshdir, zoom, norm, state=None, px_per_km=None):
     L = np.hypot(x[e[:, 0]] - x[e[:, 1]], y[e[:, 0]] - y[e[:, 1]]) * 1e3
     hs = np.mean([np.hypot(x[tri[:, a]] - x[tri[:, b]], y[tri[:, a]] - y[tri[:, b]]) for a, b in
                   ((0, 1), (1, 2), (2, 0))], 0) * 1e3
-    tc = ax.tripcolor(x, y, tri, facecolors=hs, cmap="viridis_r", norm=norm, edgecolors="none")
+    tc = ax.tripcolor(x, y, tri, facecolors=hs, cmap=size_cmap(), norm=norm, edgecolors="none")
     if zoom:              # clamped to the mesh (no empty margins)
         zoom = [max(zoom[0], x.min()), min(zoom[1], x.max()), max(zoom[2], y.min()), min(zoom[3], y.max())]
     else:
@@ -133,7 +153,7 @@ def make_pngs(meshdir, state, outdir, name, prev_mesh=None, prev_state=None):
     import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm
     os.makedirs(outdir, exist_ok=True)
-    norm = LogNorm(200, 6000)
+    norm = LogNorm(HMIN, 6000)
     out = []
     meshes = [(meshdir, state)] + ([(prev_mesh, prev_state)] if prev_mesh else [])
     z = full_zoom(meshdir)
@@ -214,7 +234,7 @@ def main():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm
-    norm = LogNorm(200, 6000)
+    norm = LogNorm(HMIN, 6000)
     meshes = [a.mesh] + ([a.compare] if a.compare else [])
     x0, x1, y0, y1 = extent(a.mesh)
     z = a.zoom or [x0, x1, y0, y1]
