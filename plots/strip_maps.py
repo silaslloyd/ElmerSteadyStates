@@ -3,12 +3,14 @@
 plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 
     python3 plots/strip_maps.py FRAMES_seg001.npz [FRAMES_seg002.npz ..] [--x XMIN XMAX] [--res KM] [--fs-ssa KM]
-        [--stream-km KM] [--sheet-km KM] [--true-aspect] [--bedT-min T] [--bedT-max T] [--hw-max H] [--vmax V] [--out FILE.html]
+        [--stream-km KM] [--sheet-km KM] [--ct-panel] [--bedT-min T] [--bedT-max T] [--hw-max H] [--vmax V] [--out FILE.html]
 
-Surface map: the surface speed (the 3D page's colours: 0 .. --vmax, default 100 m/yr). Base map, buttons: basal speed | basal T | water sheet | cold / temperate bed.
-Lines, each with on / off buttons: the grounding line (red, both maps), the cold/temperate boundary of the grounded bed
-(magenta, both), the full-Stokes | SSA boundary (--fs-ssa KM beyond the grounding line, violet, both; default 10, 0:
-none), streamlines of the surface velocity (white, surface map), the sheet's flow lines (orange, base map).
+One panel per field, stacked, all in true aspect (x and y on one scale): the surface speed, the basal speed (both in
+the 3D page's colours: 0 .. --vmax, default 100 m/yr), the basal temperature, the water sheet (--ct-panel: also the
+cold / temperate bed).
+Lines, each with on / off buttons: the grounding line (red, every panel), the cold/temperate boundary of the grounded bed
+(magenta, every panel), the full-Stokes | SSA boundary (--fs-ssa KM beyond the grounding line, violet, both; default 10, 0:
+none), streamlines of the surface velocity (white, surface panel), the sheet's flow lines (orange, water-sheet panel).
 The fields are sampled from the model's triangles onto a --res km grid (default 0.25; the page holds one float32 map
 per field and frame: about 2.7 MB per map for the whole 649 x 65 km strip at 0.25 km). Shifted frames
 (plots/shift_frames.py) work as any other. Default OUT: the first file's name with _maps.html.
@@ -48,8 +50,8 @@ def main():
     args, hwmax = opt(args, "--hw-max")
     args, out = opt(args, "--out", conv=str)
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
-    true_aspect = "--true-aspect" in args
-    args = [a for a in args if a != "--true-aspect"]
+    ct_panel = "--ct-panel" in args
+    args = [a for a in args if a not in ("--true-aspect", "--ct-panel")]
     if not args:
         raise SystemExit(__doc__)
     import matplotlib.tri as mtri
@@ -147,76 +149,76 @@ def main():
         style["cold / temperate bed"] = dict(colorscale=[[0, "#2166ac"], [0.333, "#2166ac"], [0.333, "#bbbbbb"],
                                                          [0.667, "#bbbbbb"], [0.667, "#b2182b"], [1, "#b2182b"]],
                                              zmin=-1.5, zmax=1.5, title="cold | floating | temperate")
-    LINES = {"grounding line": ("red", 3, (1, 2)), "cold/temperate": ("magenta", 2, (1, 2)),
-             "FS | SSA": ("#7b3fbf", 2, (1, 2)), "streamlines": ("white", 1, (1,)), "sheet flow": ("#ff7f00", 1, (2,))}
-    line_names = [n for n in LINES if any(n in fr[2] for fr in frames)]
+    # one panel per field, stacked: surface speed, basal speed, basal T, water sheet (and the cold/temperate bed with
+    # --ct-panel), all in true aspect (x and y on one scale)
+    pan = ["surface speed"] + [n for n in base_fields if n != "cold / temperate bed" or ct_panel]
+    npn = len(pan)
+    row_of = {n: r + 1 for r, n in enumerate(pan)}
+    allrows = tuple(range(1, npn + 1))
+    LINES = {"grounding line": ("red", 3, allrows), "cold/temperate": ("magenta", 2, allrows),
+             "FS | SSA": ("#7b3fbf", 2, allrows), "streamlines": ("white", 1, (1,)),
+             "sheet flow": ("#ff7f00", 1, (row_of["water sheet"],) if "water sheet" in row_of else ())}
+    line_names = [n for n in LINES if LINES[n][2] and any(n in fr[2] for fr in frames)]
+    ax = lambda r: ("x" if r == 1 else f"x{r}", "y" if r == 1 else f"y{r}")
+    gap = 0.12 / max(npn - 1, 1)
+    hpan = (1.0 - gap * (npn - 1)) / npn
 
     def frame_traces(m, L, full):
         tr = []
-        for name, row in [("surface speed", 1)] + [(n, 2) for n in base_fields]:
+        for name in pan:
+            r = row_of[name]
             st = style[name]
             z = m.get(name, np.full((len(gy), len(gx)), np.nan, np.float32))
             d = dict(type="heatmap", z=z)
             if full:
-                cy = 0.78 if row == 1 else 0.24
+                cy = 1.0 - (r - 1) * (hpan + gap) - hpan / 2
                 d.update(x=gx, y=gy, colorscale=st["colorscale"], zmin=st["zmin"], zmax=st["zmax"], name=name,
-                         colorbar=dict(title=st["title"], y=cy, len=0.42), xaxis="x" if row == 1 else "x2",
-                         yaxis="y" if row == 1 else "y2", visible=(row == 1 or name == base_fields[0]),
+                         colorbar=dict(title=st["title"], y=cy, len=hpan * 0.95), xaxis=ax(r)[0], yaxis=ax(r)[1],
                          hovertemplate=f"x %{{x:.2f}} km, y %{{y:.2f}} km<br>{name} %{{z:.4g}}<extra></extra>")
             tr.append(d)
         for name in line_names:
             col, wd, rows = LINES[name]
             xs, ys = L.get(name, ([], []))
-            for row in rows:
+            for r in rows:
                 d = dict(type="scatter", x=xs, y=ys)
                 if full:
                     d.update(mode="lines", line=dict(color=col, width=wd), name=name, hoverinfo="skip",
-                             xaxis="x" if row == 1 else "x2", yaxis="y" if row == 1 else "y2",
-                             showlegend=(row == rows[0]), legendgroup=name, connectgaps=False)
+                             xaxis=ax(r)[0], yaxis=ax(r)[1], showlegend=False, connectgaps=False)
                 tr.append(d)
         return tr
 
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
-                        subplot_titles=("surface", "base"))
+    fig = make_subplots(rows=npn, cols=1, shared_xaxes=True, vertical_spacing=gap, subplot_titles=pan)
     t0, m0, L0 = frames[-1]
     for d in frame_traces(m0, L0, True):
         fig.add_trace(go.Heatmap(**{k: v for k, v in d.items() if k != "type"}) if d["type"] == "heatmap"
                       else go.Scatter(**{k: v for k, v in d.items() if k != "type"}))
-    nh = 1 + len(base_fields)
-    gfr = [go.Frame(data=frame_traces(m, L, False), name=str(n)) for n, (t, m, L) in enumerate(frames)]
-    fig.frames = gfr
+    fig.frames = [go.Frame(data=frame_traces(m, L, False), name=str(n)) for n, (t, m, L) in enumerate(frames)]
     steps = [dict(method="animate", label=f"t {t:,.0f} yr", args=[[str(n)], dict(mode="immediate",
                   frame=dict(duration=0, redraw=True), transition=dict(duration=0))]) for n, (t, _, _) in enumerate(frames)]
-    # base field buttons: one heatmap visible
-    bidx = list(range(1, nh))
-    bbtn = [dict(label=n, method="restyle", args=[{"visible": [i == q for i in range(len(base_fields))]}, bidx])
-            for q, n in enumerate(base_fields)]
-    menus = [dict(type="buttons", direction="right", buttons=bbtn, x=0.0, y=0.47, xanchor="left", yanchor="bottom",
-                  pad=dict(r=4, t=0), showactive=True, active=0)]
-    # line toggles
-    idx = nh
+    menus = []
+    idx = npn
     for q, name in enumerate(line_names):
-        xb, yb = (q % 3) * 0.3, 1.04 + 0.055 * (q // 3)
         nr = len(LINES[name][2])
         ii = list(range(idx, idx + nr))
         idx += nr
-        menus.append(dict(type="buttons", direction="right", x=xb, y=yb, xanchor="left", yanchor="bottom",
-                          pad=dict(r=4, t=0), showactive=True, active=0,
+        menus.append(dict(type="buttons", direction="right", x=(q % 3) * 0.3, y=1.0 + 0.04 + 0.05 * (1 - q // 3),
+                          xanchor="left", yanchor="bottom", pad=dict(r=4, t=0), showactive=True, active=0,
                           buttons=[dict(label=f"{name} on", method="restyle", args=[{"visible": True}, ii]),
                                    dict(label=f"{name} off", method="restyle", args=[{"visible": False}, ii])]))
-    fig.update_layout(updatemenus=menus, template="plotly_white", margin=dict(l=60, r=20, t=110, b=40),
+    # true aspect: each panel's y on the x scale; the page tall enough for the panels at the window's width
+    ph = 1400 * (gy.max() - gy.min()) / max(x1 - x0, 1e-9) + 70
+    fig.update_layout(updatemenus=menus, template="plotly_white", margin=dict(l=60, r=20, t=130, b=40),
+                      height=int(npn * ph + 260),
                       sliders=[dict(steps=steps, active=len(frames) - 1, currentvalue=dict(prefix="state: "),
                                     pad=dict(t=40), x=0.0, len=1.0)],
                       showlegend=False, title=dict(text=f"{os.path.basename(args[0])}", x=0.99, xanchor="right"))
     fig.update_xaxes(range=[x0, x1])
-    fig.update_xaxes(title_text="x (km)", row=2, col=1)
+    fig.update_xaxes(title_text="x (km)", row=npn, col=1)
     fig.update_yaxes(title_text="y (km)", range=[gy.min(), gy.max()])
-    if true_aspect:
-        fig.update_yaxes(scaleanchor="x", scaleratio=1, row=1, col=1)
-        fig.update_yaxes(scaleanchor="x2", scaleratio=1, row=2, col=1)
+    for r in allrows:
+        fig.update_yaxes(scaleanchor=ax(r)[0], scaleratio=1, constrain="domain", row=r, col=1)
     out = out or os.path.splitext(args[0])[0] + "_maps.html"
-    fig.write_html(out, include_plotlyjs="cdn", config=dict(responsive=True), default_width="100%",
-                   default_height="95vh")
+    fig.write_html(out, include_plotlyjs="cdn", config=dict(responsive=True), default_width="100%")
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
 
 
