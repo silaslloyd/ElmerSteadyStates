@@ -2,7 +2,7 @@
 """The basal speed across a 3D strip at fixed x, one line per output frame (plotly HTML), from packed frames
 (plots/job_frames.py / vtu_frames.py).
 
-    python3 plots/basal_line.py OUT.html FRAMES_seg*.npz --x KM [KM ...] [--half KM] [--dy KM] [--field speed|vx|vy|z]
+    python3 plots/basal_line.py OUT.html FRAMES_seg*.npz --x KM [KM ...] [--half KM] [--dy KM] [--field speed|vx|vy|z|T]
 
 At each x: the speed |(vx, vy)| (m/yr) interpolated linearly in the triangles of the base nodes, every --dy km
 (default 0.05) across the strip (the finite element field itself, at any mesh resolution); one line per frame, coloured by time; a drop-down for x. A second panel
@@ -21,7 +21,7 @@ def main():
     ap.add_argument("--x", type=float, nargs="+", required=True)
     ap.add_argument("--half", type=float, default=0.25)
     ap.add_argument("--dy", type=float, default=0.05)
-    ap.add_argument("--field", default="speed", choices=("speed", "vx", "vy", "z"))
+    ap.add_argument("--field", default="speed", choices=("speed", "vx", "vy", "z", "T"))
     a = ap.parse_args()
     import plotly.graph_objects as go
     from plotly.colors import sample_colorscale
@@ -52,6 +52,8 @@ def main():
                 v = np.hypot(d["base_vx"][n], d["base_vy"][n])
             elif a.field == "z":
                 v = d["base_z"][n]
+            elif a.field == "T":
+                v = d["base_T"][n] - 273.15
             else:
                 v = d[f"base_{a.field}"][n]
             r = rows.setdefault(round(float(t), 1), {})
@@ -61,7 +63,7 @@ def main():
     times = sorted(rows)
     if not times:
         raise SystemExit("no frames")
-    unit = "m" if a.field == "z" else "m/yr"
+    unit = {"z": "m", "T": "C"}.get(a.field, "m/yr")
     fig = make_subplots(rows=2, cols=1, vertical_spacing=0.12,
                         subplot_titles=(f"basal {a.field} ({unit})", f"minus the mean across the strip ({unit})"))
     cols = sample_colorscale("Viridis", list(np.linspace(0, 1, len(times))))
