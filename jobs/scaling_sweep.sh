@@ -99,8 +99,9 @@ for p in $POINTS; do
         echo "$p: finished ($(tail -1 slurms/scaling_$SLURM_JOB_ID.out))"
         continue
     fi
-    # EXCLUDE=node[,node..]: keep the job off these nodes (sbatch --exclude)
-    j=$(sbatch --parsable $dep ${EXCLUDE:+--exclude=$EXCLUDE} --ntasks=$n --time=$tl --export=$BASE,GL_CONFIG=$cfg,RANKS=$n,$extra,TAG=${TAG:-_sweep} jobs/scaling_tests.cmd)
+    # EXCLUDE=node[,node..]: keep the job off these nodes (sbatch --exclude); NODES=k: exactly k nodes (sbatch --nodes;
+    # 896 ranks otherwise spread over 8 nodes, 112 each)
+    j=$(sbatch --parsable $dep ${EXCLUDE:+--exclude=$EXCLUDE} ${NODES:+--nodes=$NODES} --ntasks=$n --time=$tl --export=$BASE,GL_CONFIG=$cfg,RANKS=$n,$extra,TAG=${TAG:-_sweep} jobs/scaling_tests.cmd)
     echo "$p: $j ($cfg, $n ranks)"
     dep="--dependency=afterany:$j"
 done
