@@ -3,9 +3,9 @@
 plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 
     python3 plots/strip_maps.py FRAMES_seg001.npz [FRAMES_seg002.npz ..] [--x XMIN XMAX] [--res KM] [--fs-ssa KM]
-        [--stream-km KM] [--sheet-km KM] [--true-aspect] [--bedT-min T] [--bedT-max T] [--hw-max H] [--out FILE.html]
+        [--stream-km KM] [--sheet-km KM] [--true-aspect] [--bedT-min T] [--bedT-max T] [--hw-max H] [--vmax V] [--out FILE.html]
 
-Surface map: the surface speed. Base map, buttons: basal speed | basal T | water sheet | cold / temperate bed.
+Surface map: the surface speed (the 3D page's colours: 0 .. --vmax, default 100 m/yr). Base map, buttons: basal speed | basal T | water sheet | cold / temperate bed.
 Lines, each with on / off buttons: the grounding line (red, both maps), the cold/temperate boundary of the grounded bed
 (magenta, both), the full-Stokes | SSA boundary (--fs-ssa KM beyond the grounding line, violet, both; default 10, 0:
 none), streamlines of the surface velocity (white, surface map), the sheet's flow lines (orange, base map).
@@ -47,6 +47,7 @@ def main():
     args, bt1 = opt(args, "--bedT-max")
     args, hwmax = opt(args, "--hw-max")
     args, out = opt(args, "--out", conv=str)
+    args, vmax = opt(args, "--vmax", default=P3.VMAX)
     true_aspect = "--true-aspect" in args
     args = [a for a in args if a != "--true-aspect"]
     if not args:
@@ -129,11 +130,10 @@ def main():
     def pool(name, sel=None):
         v = np.concatenate([fr[1][name].ravel() for fr in frames if name in fr[1]])
         return v[np.isfinite(v)]
-    sp = pool("surface speed")
-    smax = float(np.percentile(sp, 99)) if sp.size else 1.0
+    smax = vmax                                    # as plot_state_3d.py: SPEED_CS, 0 .. 100 m/yr (--vmax)
     base_fields = [n for n in ("basal speed", "basal T", "water sheet", "cold / temperate bed") if n in frames[-1][1]]
-    style = {"surface speed": dict(colorscale="Viridis", zmin=0, zmax=smax, title="surface speed (m/yr)"),
-             "basal speed": dict(colorscale="Viridis", zmin=0, zmax=smax, title="basal speed (m/yr)")}
+    style = {"surface speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="surface speed (m/yr)"),
+             "basal speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="basal speed (m/yr)")}
     if "basal T" in base_fields:
         tv = pool("basal T")
         style["basal T"] = dict(colorscale="RdYlBu_r", zmin=bt0 if bt0 is not None else float(np.percentile(tv, 1)),
