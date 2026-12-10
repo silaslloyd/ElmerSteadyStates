@@ -5,10 +5,12 @@ one dropdown over every map of the base and of the surface ("base: e_xx", ..., "
 line in black, the cold/temperate transition on the grounded bed in magenta (when the frames hold ColdTempMask). What the maps are, and the approximations they test: see plots/base_strain.py.
 
     python3 plots/strain_native.py FRAMES.npz [--t YEARS | --frame K] [--x XMIN XMAX] [--shear-factor F]
-                                   [--keep-shelf] [--out FILE.html]
+                                   [--keep-shelf] [--side base|surface] [--bp] [--out FILE.html]
 
 Default: the last frame, the whole x range, grounded ice only. The page holds every map's nodal values once
-(float32), so its size is about 36 maps x the nodes in the x window x ~5 bytes.
+(float32), so its size is about 36 maps x the nodes in the x window x ~5 bytes. --side: only the base or the surface
+maps; --bp: only the Blatter-Pattyn tests (dw/dx, dw/dy against the vertical shear and against the membrane terms,
+and the non-hydrostatic estimate).
 """
 import os
 import sys
@@ -26,6 +28,11 @@ def main():
     args, xwin = opt(args, "--x", n=2)
     args, sf = opt(args, "--shear-factor", default=1.0)
     args, out = opt(args, "--out", conv=str)
+    args, side_sel = opt(args, "--side", conv=str)
+    bp_only = "--bp" in args
+    args = [a for a in args if a != "--bp"]
+    if side_sel not in (None, "base", "surface"):
+        raise SystemExit("--side base or surface")
     grounded_only = "--keep-shelf" not in args
     args = [a for a in args if a != "--keep-shelf"]
     if len(args) != 1:
@@ -52,13 +59,15 @@ def main():
 
     tri = Delaunay(np.c_[x, y])
     maps = []                                      # (label, nodal values, kind)
-    for side in ("base", "surface"):
+    for side in ((side_sel,) if side_sel else ("base", "surface")):
         for lab, f, kind in frame_fields(d, k, x, y, tri, sf, interp_top, grounded_only, side):
+            if bp_only and "Blatter-Pattyn" not in lab:
+                continue
             maps.append((f"{side}: {lab}", np.asarray(f, float), kind))
     # the drawn triangles: in the x window, all three nodes with values (grounded unless --keep-shelf)
     x0, x1 = (xwin if xwin else (x.min() / 1e3, x.max() / 1e3))
     T = tri.simplices
-    ok = np.isfinite(maps[0][1])[T].all(1)
+    ok = np.any([np.isfinite(m[1]) for m in maps], 0)[T].all(1)   # a value in any map (a ratio can be undefined)
     cx = x[T].mean(1) / 1e3
     ok &= (cx >= x0) & (cx <= x1)
     # Delaunay of the nodes bridges the jagged periodic sides with slivers: drop triangles much larger than the mesh's
@@ -74,7 +83,8 @@ def main():
 
     # colour ranges as base_strain.py: one per kind, pooled over the maps of that kind
     def pooled(kind):
-        z = np.concatenate([m[1][used] for m in maps if m[2] == kind])
+        z = [m[1][used] for m in maps if m[2] == kind]
+        z = np.concatenate(z) if z else np.zeros(0)
         return z[np.isfinite(z)]
     zs = pooled("signed")
     a_s = float(np.percentile(np.abs(zs), 99)) if zs.size else 1.0
@@ -187,7 +197,8 @@ def main():
                           showarrow=False, font=dict(size=11),
                           text="black: grounding line, magenta: cold/temperate transition | SIA: du/dz, dv/dz only | "
                                "SSA: e_xx, e_yy, e_xy | Blatter-Pattyn: all but dw/dx, dw/dy")])
-    out = out or os.path.splitext(path)[0] + f"_strain_native_t{t:.0f}.html"
+    tag = (f"_{side_sel}" if side_sel else "") + ("_bp" if bp_only else "")
+    out = out or os.path.splitext(path)[0] + f"_strain_native{tag}_t{t:.0f}.html"
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
 
