@@ -7,8 +7,8 @@ run directories' elmer.log and run.sif.
 Per run: the mesh, its footprint size (triangles; nodes per partition), the linear solver settings of the Stokes
 section (preconditioner, recompute, tolerance), then every N steps (default 10): the Stokes time per step, the GCR
 iterations of the step's solves (from the residual printout: each rounded down to the print interval), the
-passive (SSA) elements and the ranks that rebuilt their ILU factors (FSSSALinsolve), and how many solves ran into the
-iteration limit.
+passive (SSA) elements, the ranks that rebuilt their ILU factors and the bed nodes that changed grounded/floating per
+solve (FSSSALinsolve: the contact test flipping nodes).
 """
 import glob
 import os
@@ -72,7 +72,7 @@ def steps(log):
                 if cur is not None:
                     rows.append(cur)
                 m = re.search(r"Time:\s*(\d+)/", line)
-                cur = dict(step=int(m.group(1)) if m else -1, t=np.nan, its=[], pas=np.nan, reb=np.nan, cap=0)
+                cur = dict(step=int(m.group(1)) if m else -1, t=np.nan, its=[], pas=np.nan, reb=np.nan, cap=0, gf=[])
                 prev = 0
                 continue
             if cur is None:
@@ -97,6 +97,9 @@ def steps(log):
                 m = re.search(r"passive elements (\d+).*rebuilt on ranks: (\d+)", line)
                 if m:
                     cur["pas"], cur["reb"] = int(m.group(1)), int(m.group(2))
+                m = re.search(r"grounded/floating (\d+)", line)
+                if m:
+                    cur["gf"].append(int(m.group(1)))
     if cur is not None:
         rows.append(cur)
     return rows
@@ -128,16 +131,19 @@ def main():
         if not rows:
             print("   (no steps)")
             continue
-        print(f"   {'steps':>11} {'Stokes s/step':>13} {'GCR per solve (mean, max)':>26} {'passive el.':>12} {'rebuilt ranks':>13}")
+        print(f"   {'steps':>11} {'Stokes s/step':>13} {'GCR per solve (mean, max)':>26} {'passive el.':>12} {'rebuilt ranks':>13}"
+              f" {'GL flips/solve':>14}")
         for i0 in range(0, len(rows), every):
             ch = rows[i0:i0 + every]
             t = [r["t"] for r in ch if np.isfinite(r["t"])]
             its = [k for r in ch for k in r["its"]]
             pas = [r["pas"] for r in ch if np.isfinite(r["pas"])]
             reb = [r["reb"] for r in ch if np.isfinite(r["reb"])]
+            gf = [k for r in ch for k in r["gf"]]
             print(f"   {ch[0]['step']:5d}-{ch[-1]['step']:<5d} {np.mean(t) if t else np.nan:13.1f} "
                   f"{(f'{np.mean(its):.0f}, {max(its)}' if its else '-'):>26} "
-                  f"{(f'{np.mean(pas):.0f}' if pas else '-'):>12} {(f'{np.mean(reb):.0f}' if reb else '-'):>13}")
+                  f"{(f'{np.mean(pas):.0f}' if pas else '-'):>12} {(f'{np.mean(reb):.0f}' if reb else '-'):>13}"
+                  f" {(f'{np.mean(gf):.0f}' if gf else '-'):>14}")
 
 
 if __name__ == "__main__":
