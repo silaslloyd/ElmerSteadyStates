@@ -427,6 +427,17 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
         sc_max = hmax / max(float(h_res.min()), 1.0)
         while count(build(sc_max, bct)) > target and bct > hmin:
             bct *= 0.5                                       # even the coarsest background overshoots: narrower
+        if hmin < bct < opt["ct_band"]:
+            # halving overshot (job 32775 dry run: 757k triangles of a 1M budget): the widest band between bct and 2 bct
+            # that still fits with the coarsest background
+            lo, hi = bct, min(2.0 * bct, float(opt["ct_band"]))
+            for _ in range(12):
+                mid = np.sqrt(lo * hi)
+                if count(build(sc_max, mid)) <= target:
+                    lo = mid
+                else:
+                    hi = mid
+            bct = lo
         if count(build(sc_max, bct)) > target:
             sc, note = sc_max, f"the budget {target:.0f} is below the floor {count(build(sc_max, bct)):.0f}: using it"
         elif count(build(1.0, bct)) <= target:              # the budget is a cap: never finer than res_points
