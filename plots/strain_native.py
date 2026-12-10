@@ -5,12 +5,13 @@ one dropdown over every map of the base and of the surface ("base: e_xx", ..., "
 line in black, the cold/temperate transition on the grounded bed in magenta (when the frames hold ColdTempMask). What the maps are, and the approximations they test: see plots/base_strain.py.
 
     python3 plots/strain_native.py FRAMES.npz [--t YEARS | --frame K] [--x XMIN XMAX] [--shear-factor F]
-                                   [--keep-shelf] [--side base|surface] [--bp] [--out FILE.html]
+                                   [--keep-shelf] [--side base|surface] [--bp] [--parts [RUNDIR]] [--out FILE.html]
 
 Default: the last frame, the whole x range, grounded ice only. The page holds every map's nodal values once
 (float32), so its size is about 36 maps x the nodes in the x window x ~5 bytes. --side: only the base or the surface
 maps; --bp: only the Blatter-Pattyn tests (dw/dx, dw/dy against the vertical shear and against the membrane terms,
-and the non-hydrostatic estimate).
+and the non-hydrostatic estimate). --parts: the partition (rank) boundaries on top, with an on/off switch: from the
+base VTU pieces (one per rank) of the run the frames came from (RUNDIR: another run directory on the same mesh).
 """
 import os
 import sys
@@ -30,6 +31,16 @@ def main():
     args, out = opt(args, "--out", conv=str)
     args, side_sel = opt(args, "--side", conv=str)
     bp_only = "--bp" in args
+    parts_dir = None
+    if "--parts" in args:                          # --parts [RUNDIR]
+        k_ = args.index("--parts")
+        nxt = args[k_ + 1] if k_ + 1 < len(args) else None
+        if nxt is not None and os.path.isdir(nxt):
+            parts_dir = nxt
+            args = args[:k_] + args[k_ + 2:]
+        else:
+            parts_dir = ""
+            args = args[:k_] + args[k_ + 1:]
     args = [a for a in args if a != "--bp"]
     if side_sel not in (None, "base", "surface"):
         raise SystemExit("--side base or surface")
@@ -177,16 +188,31 @@ def main():
         plt.close("all")
     except Exception as e:
         print(f"no grounding line / transition drawn ({e})")
+    if parts_dir is not None:
+        try:
+            lines = partition_lines(parts_dir or str(d.ref["frame_run"]), x, y, tri, ok, x0, x1)
+        except Exception as e:
+            lines = None
+            print(f"no partition boundaries ({e})")
+        if lines is not None:
+            traces.append(go.Scatter3d(x=lines[0], y=lines[1], z=[0.0 if v is not None else None for v in lines[0]],
+                                       mode="lines", line=dict(color="#444", width=1.5), hoverinfo="skip",
+                                       name="partition boundaries"))
+            ip = len(traces) - 1
     buttons = []
     for lab, f, kind in maps:
         buttons.append(dict(label=lab, method="restyle", args=[restyle(lab, f, kind), [0]]))
     wx, wy = x1 - x0, (vy.max() - vy.min())
     fig = go.Figure(traces)
+    menus = [dict(buttons=buttons, direction="down", x=0, y=1.08, xanchor="left", yanchor="bottom", active=0)]
+    if parts_dir is not None and lines is not None:
+        menus.append(dict(type="buttons", direction="right", x=1, y=1.0, xanchor="right", yanchor="bottom", active=0,
+                          buttons=[dict(label="partitions on", method="restyle", args=[{"visible": [True]}, [ip]]),
+                                   dict(label="partitions off", method="restyle", args=[{"visible": [False]}, [ip]])]))
     fig.update_layout(
         title=f"{os.path.basename(path)}, t {t:,.0f} yr: strain rates on the model's nodes (dropdown: base / surface "
               f"maps; du/dz = {sf:g} x (u_s - u_b)/H)",
-        updatemenus=[dict(buttons=buttons, direction="down", x=0, y=1.08, xanchor="left", yanchor="bottom",
-                          active=0)],
+        updatemenus=menus,
         scene=dict(aspectmode="manual", aspectratio=dict(x=1.0, y=float(wy / wx), z=0.02),
                    xaxis=dict(title="x (km)", range=[x0, x1]), yaxis=dict(title="y (km)"),
                    zaxis=dict(visible=False),
@@ -201,6 +227,56 @@ def main():
     out = out or os.path.splitext(path)[0] + f"_strain_native{tag}_t{t:.0f}.html"
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
+
+
+def partition_lines(rundir, x, y, tri, ok, x0, x1):
+    """the boundaries between ranks as line segments (xs, ys in km, None-separated): each drawn triangle gets the rank
+    whose base VTU piece holds all three of its nodes; an edge between two triangles of different ranks is a boundary"""
+    import glob
+    import xml.etree.ElementTree as ET
+    from scipy.spatial import cKDTree
+    from plot_state_3d import read_vtu
+    pv = sorted(glob.glob(os.path.join(rundir, "base_t*.pvtu"))) or sorted(glob.glob(os.path.join(rundir, "basestart_t*.pvtu")))
+    if not pv:
+        raise SystemExit(f"{rundir}: no base_t*.pvtu")
+    root = ET.parse(pv[-1]).getroot()
+    srcs = [q.get("Source") for q in root.iter("Piece")]
+    kd = cKDTree(np.c_[x, y])
+    keys = []
+    for r, q in enumerate(srcs):
+        P = read_vtu(os.path.join(os.path.dirname(pv[-1]), q))[0]
+        if not len(P):
+            continue
+        dist, j = kd.query(P[:, :2])
+        j = np.unique(j[dist < 1.0])
+        keys.append(j.astype(np.int64) * len(srcs) + r)
+    keys = np.unique(np.concatenate(keys))
+    node, rank = keys // len(srcs), keys % len(srcs)
+    start = np.searchsorted(node, np.arange(len(x)))
+    cnt = np.searchsorted(node, np.arange(len(x)), side="right") - start
+    S = tri.simplices
+    trank = -np.ones(len(S), np.int64)
+    a = S[:, 0]
+    for m in range(int(cnt.max()) if len(cnt) else 0):    # each rank of the first node: in the other two nodes' too?
+        has = cnt[a] > m
+        rr = np.where(has, rank[np.minimum(start[a] + m, len(rank) - 1)], -1)
+        good = has & (trank < 0)
+        for c in (1, 2):
+            good &= np.isin(S[:, c].astype(np.int64) * len(srcs) + rr, keys)
+        trank[good] = rr[good]
+    nb = tri.neighbors
+    xs, ys = [], []
+    for e_ in range(3):                                    # the edge opposite vertex e_, to neighbour nb[:, e_]
+        o = nb[:, e_]
+        sel = ok & (o >= 0) & (trank >= 0)
+        sel[sel] &= ok[o[sel]] & (trank[o[sel]] >= 0) & (trank[o[sel]] != trank[sel])
+        sel &= np.arange(len(S)) < np.where(o >= 0, o, 0)  # each edge once
+        i1, i2 = S[sel, (e_ + 1) % 3], S[sel, (e_ + 2) % 3]
+        for p1, p2 in zip(i1, i2):
+            xs += [x[p1] / 1e3, x[p2] / 1e3, None]
+            ys += [y[p1] / 1e3, y[p2] / 1e3, None]
+    print(f"partitions: {len(srcs)} pieces of {os.path.basename(pv[-1])}, {len(xs) // 3} boundary edges")
+    return xs, ys
 
 
 if __name__ == "__main__":
