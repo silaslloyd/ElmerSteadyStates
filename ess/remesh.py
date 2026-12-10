@@ -303,8 +303,26 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
     # directional bands (opt["prev_state"]: the state this mesh was made from, the curves at the last remesh): how far
     # each piece of each curve moved since, and to which side; the band ahead of a moving piece reaches look x that
     # distance (plus the minimum band), behind it and along still pieces only the minimum band
-    band_gl = np.full(nb, float(opt["gl_band"]))
-    band_ct = np.full(nb, float(opt["ct_band"]))
+    # A node is fine when ANY piece's band reaches it (not only its nearest piece's: in a corner the nearest piece can
+    # be a still one with the minimum band while a moving arm's band ahead should reach the node; job 32775 m001: the
+    # arm of the transition moved into such a notch, 2.4 % of the curve on coarse mesh for 400 yr). Pieces grouped by
+    # band (10 % classes, each band rounded up to its class); per class the distance from every node to the class's
+    # pieces; the excess e(s) = min over classes (d_c - s b_c): fine where e < 0, the size grading from max(e, 0)
+    cls_gl = [(dgl.astype(np.float32), float(opt["gl_band"]))]
+    cls_ct = [(dct.astype(np.float32), float(opt["ct_band"]))]
+    xy = np.c_[x, y]
+
+    def excess_classes(P, bP, bN, pos_now):
+        out = []
+        for side, bb in ((pos_now, bP), (~pos_now, bN)):
+            if not side.any():
+                continue
+            q = np.exp(np.ceil(np.log(np.maximum(bb, 1.0)) / np.log(1.1) - 1e-9) * np.log(1.1))
+            for v in np.unique(q):
+                D = np.full(nb, np.inf, np.float32)
+                D[side] = cKDTree(wrap(P[q == v])[0]).query(xy[side])[0]
+                out.append((D, float(v)))
+        return out
     prev = opt.get("prev_state")
     if prev is not None:
         fp = {**prev.diag, **prev.frozen}
@@ -319,13 +337,15 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
         report_dir = []
 
         def bands(Pnow, ein, pos_now, pos_prev, ok_prev, bmin, bdef, label):
-            """per node the band of its nearest current curve piece: ahead / behind by the piece's motion"""
+            """per current curve piece its band for the nodes on the positive side and for those on the negative side:
+            ahead of a moving piece look x the distance moved (plus the minimum), behind it and along still pieces the
+            minimum, a new piece the default. Returns the excess classes (see excess_classes)"""
             if not len(Pnow):
-                return np.full(nb, float(bdef))
+                return [(np.full(nb, np.inf, np.float32), float(bdef))]
             mix0 = ok_prev[e[:, 0]] & ok_prev[e[:, 1]] & (pos_prev[e[:, 0]] != pos_prev[e[:, 1]])
             P0 = np.c_[0.5 * (x[e[mix0, 0]] + x[e[mix0, 1]]), 0.5 * (y[e[mix0, 0]] + y[e[mix0, 1]])]
             if not len(P0):
-                return np.full(nb, float(bdef))
+                return excess_classes(Pnow, np.full(len(Pnow), float(bdef)), np.full(len(Pnow), float(bdef)), pos_now)
             # each current piece (edge midpoint): how far the old curve is along the piece's normal (the curve's local
             # direction from the pieces within 3 km; the nearest old point's offset projected on the normal, so a
             # stream's sides that grew with its head count as still), on the old positive side or not
@@ -348,18 +368,17 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
             disp = np.maximum(dn - hn, 0.0) * side0                # signed: > 0 moved into the positive side
             new = d0 > jump                                        # no old curve near: a new piece, default band
             ahead_w = np.where(new, bdef, np.minimum(bmin + look * np.abs(disp), jump))
-            j = iw[cKDTree(Pw).query(np.c_[x, y])[1]]          # each node's nearest piece, across the seam too
-            node_pos = np.where(pos_now, 1.0, -1.0)
-            is_ahead = (np.sign(disp[j]) == node_pos) & (disp[j] != 0)
-            bnd = np.where(new[j], bdef, np.where(is_ahead, ahead_w[j], bmin))
+            # the band each piece gives the nodes on either side: the side it moves into gets the band ahead
+            bP = np.where(new, bdef, np.where(disp > 0, ahead_w, bmin))
+            bN = np.where(new, bdef, np.where(disp < 0, ahead_w, bmin))
             mv = np.abs(disp) > 0
             report_dir.append(f"{label}: {mv.sum()} of {len(Pnow)} pieces moved (median {np.median(np.abs(disp[mv])) / 1e3 if mv.any() else 0:.1f} km, "
                               f"max {np.abs(disp).max() / 1e3:.1f} km; {int(np.sum(disp > 0))} into the "
                               f"{'grounded' if label == 'grounding line' else 'temperate'} side), {int(new.sum())} new")
-            return bnd
-        band_gl = bands(glp[:mix.sum()], mix, grounded, g0, np.ones(nb, bool), opt.get("band_min_gl", 5e3),
+            return excess_classes(Pnow, bP, bN, pos_now)
+        cls_gl = bands(glp[:mix.sum()], mix, grounded, g0, np.ones(nb, bool), opt.get("band_min_gl", 5e3),
                         opt["gl_band"], "grounding line")
-        band_ct = bands(ctp, tr, tempe, t0, g0 & grounded, opt.get("band_min_ct", 2e3), opt["ct_band"],
+        cls_ct = bands(ctp, tr, tempe, t0, g0 & grounded, opt.get("band_min_ct", 2e3), opt["ct_band"],
                         "cold/temperate transition")
         for r_ in report_dir:
             log.info(f"remesh: directional: {r_}")
@@ -367,14 +386,21 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
     hmin, hmax, hc, g = opt["fine"], opt["h_max"], opt["coarse"], opt["grade"]
     count = lambda h: float(np.sum(area / (0.433 * h ** 2)))
 
+    def excess(cls, sc_):
+        e_ = np.full(nb, np.inf, np.float32)
+        for D, v in cls:
+            np.minimum(e_, D - np.float32(sc_ * v), out=e_)
+        return e_.astype(float)
+    eg = excess(cls_gl, 1.0)                                   # the grounding line's bands are never narrowed
+
     def build(sc, bct, graded=False):
-        bct_n = band_ct * (bct / opt["ct_band"])               # the budget's narrowing scales the bands too
-        hgl = hmin + g * np.maximum(dgl - band_gl, 0)
-        hct = opt.get("fine_ct", hmin) + g * np.maximum(dct - bct_n, 0)   # the margins: their own (finer) size
+        ect = excess(cls_ct, bct / opt["ct_band"])            # the budget's narrowing scales the bands too
+        hgl = hmin + g * np.maximum(eg, 0)
+        hct = opt.get("fine_ct", hmin) + g * np.maximum(ect, 0)   # the margins: their own (finer) size
         hbg = np.clip(sc * h_res, hmin, hmax)
         # the grounded bed away from both curves, cold (frozen) or temperate (the streams' interiors: fast, little
         # deformation), at least opt["coarse"]: only the boundaries are fine
-        far = grounded & (dgl > band_gl) & (dct > bct_n)
+        far = grounded & (eg > 0) & (ect > 0)
         hbg[far] = np.maximum(hbg[far], min(hc, hmax))
         # and coarser still far from both (default 5 km beyond 200 km): the interior away from any margin
         far2 = grounded & (np.minimum(dgl, dct) > opt.get("far", np.inf))
@@ -382,7 +408,7 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
         # floating ice outside the grounding-line band at least opt["shelf_h"] (--shelf-h): the shelf beyond the
         # full-Stokes strip is SSA, nothing there needs the background's resolution
         if opt.get("shelf_h"):
-            fl = ~grounded & (dgl > band_gl)
+            fl = ~grounded & (eg > 0)
             hbg[fl] = np.maximum(hbg[fl], min(opt["shelf_h"], hmax))
         h_ = np.minimum(np.minimum(hgl, hct), hbg)
         return grade(h_, x, y, tri, g, pairs) if graded else h_
