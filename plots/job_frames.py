@@ -14,9 +14,9 @@ earlier segments ran (their logs' last "MAIN: Time") plus T0 (--t0, default 0).
 Several jobs (a run restarted from a checkpoint): in the order given; a job's frames after the next job's start are
 left out (the restart replaced them).
 --every N: every N-th regular output, counted across all segments (and the very last); each segment's first step on
-its new mesh (basestart, see ess/elmer.py) is always kept. Default 1: every output. --every-yr Y instead: the
-outputs at multiples of Y yr of model time (e.g. 1000: 1000, 2000, ..), whatever the segments, and nothing else (no
-first steps on new meshes, not the last output). --last N: only the
+its new mesh (basestart, see ess/elmer.py) is always kept. Default 1: every output. --every-yr Y instead: for each
+multiple of Y yr of model time (e.g. 1000: 1000, 2000, ..) the output nearest it (within Y/2; restarted runs write
+off the multiples), whatever the segments, and nothing else (no first steps on new meshes, not the last output). --last N: only the
 last N outputs (and the first step of a mesh only when its segment holds one of them).
 The new segments are written under temporary names and replace the old OUTBASE_seg*.npz (all of them, also another
 job's) only at the end, so a glob never mixes sets and a download during packing still gets the old, complete set.
@@ -26,6 +26,8 @@ import os
 import re
 import subprocess
 import sys
+
+import numpy as np
 
 
 def start_time(d):
@@ -104,17 +106,37 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     counts = [len(glob.glob(os.path.join(d, "base_t*.pvtu"))) for _, d, _, _ in segs]
     total = sum(counts)
-    g0, made = 0, []
-    for k, ((ji, d, ts, ln), nv) in enumerate(zip(segs, counts), 1):
-        if every_yr:                               # by model time: output n at ts + its step x dt
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            from vtu_frames import output_steps, run_timing
+    pick = {}                                      # --every-yr: (segment, output) -> kept
+    if every_yr:
+        # every output's model time (ts + its step x dt); for each multiple m of Y the output nearest m (within Y/2;
+        # one output never stands for two multiples): runs restarted at odd times (step-check dt changes, remeshes)
+        # write at times off the multiples, e.g. 27631 for 27500. Not the very last output, nor a mesh's first step.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from vtu_frames import output_steps, run_timing
+        cand = []                                  # (time, segment index, output index)
+        for k, ((ji, d, ts, ln), nv) in enumerate(zip(segs, counts)):
+            tmax = cut.get(ji)
+            if tmax is not None and ts >= tmax - 1e-9:
+                continue
             ev, dt_, of_ = run_timing(d)
             sched = output_steps(d)
             stp = (lambda q: sched[q - 1]) if sched else (lambda q: of_ + 1 + (q - 1) * ev)
-            tt = [ts + stp(n + 1) * dt_ for n in range(nv)]
-            # only the multiples of Y: not the very last output, nor (below) a mesh's first step
-            keep = [n for n in range(nv) if abs(tt[n] / every_yr - round(tt[n] / every_yr)) < 1e-6]
+            for n in range(nv):
+                tn = ts + stp(n + 1) * dt_
+                if tmax is None or tn <= tmax + 1e-6:
+                    cand.append((tn, k, n))
+        if cand:
+            tc = np.array([c[0] for c in cand])
+            for m in np.arange(np.ceil(tc.min() / every_yr), np.floor(tc.max() / every_yr) + 1) * every_yr:
+                i = int(np.argmin(np.abs(tc - m)))
+                if abs(tc[i] - m) <= every_yr / 2 and (cand[i][1], cand[i][2]) not in pick:
+                    pick[(cand[i][1], cand[i][2])] = (m, tc[i])
+        for (k, n), (m, tn) in sorted(pick.items()):
+            print(f"  {m:g} yr: segment {k + 1} output {n + 1} (t {tn:g} yr)")
+    g0, made = 0, []
+    for k, ((ji, d, ts, ln), nv) in enumerate(zip(segs, counts), 1):
+        if every_yr:
+            keep = [n for n in range(nv) if (k - 1, n) in pick]
         else:
             keep = [n for n in range(nv) if (g0 + n) % every == 0 or g0 + n == total - 1]
         if last is not None:
