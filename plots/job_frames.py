@@ -15,7 +15,8 @@ Several jobs (a run restarted from a checkpoint): in the order given; a job's fr
 left out (the restart replaced them).
 --every N: every N-th regular output, counted across all segments (and the very last); each segment's first step on
 its new mesh (basestart, see ess/elmer.py) is always kept. Default 1: every output. --every-yr Y instead: the
-outputs at multiples of Y yr of model time (e.g. 1000: 1000, 2000, ..), whatever the segments. --last N: only the
+outputs at multiples of Y yr of model time (e.g. 1000: 1000, 2000, ..), whatever the segments, and nothing else (no
+first steps on new meshes, not the last output). --last N: only the
 last N outputs (and the first step of a mesh only when its segment holds one of them).
 The new segments are written under temporary names and replace the old OUTBASE_seg*.npz (all of them, also another
 job's) only at the end, so a glob never mixes sets and a download during packing still gets the old, complete set.
@@ -112,8 +113,8 @@ def main():
             sched = output_steps(d)
             stp = (lambda q: sched[q - 1]) if sched else (lambda q: of_ + 1 + (q - 1) * ev)
             tt = [ts + stp(n + 1) * dt_ for n in range(nv)]
-            keep = [n for n in range(nv) if abs(tt[n] / every_yr - round(tt[n] / every_yr)) < 1e-6
-                    or g0 + n == total - 1]
+            # only the multiples of Y: not the very last output, nor (below) a mesh's first step
+            keep = [n for n in range(nv) if abs(tt[n] / every_yr - round(tt[n] / every_yr)) < 1e-6]
         else:
             keep = [n for n in range(nv) if (g0 + n) % every == 0 or g0 + n == total - 1]
         if last is not None:
@@ -125,14 +126,15 @@ def main():
             continue
         print(f"segment {k}: {os.path.basename(d)}: {nv} outputs ({len(keep)} kept), t {ts:g} .. {ts + ln:g} yr")
         has_start = bool(glob.glob(os.path.join(d, "basestart_t*.pvtu")))   # the first step on its mesh (always packed)
-        if keep or (has_start and last is None):     # --last: segments without kept outputs left out
+        if keep or (has_start and last is None and not every_yr):   # --last / --every-yr: segments without kept
+            #                                                           outputs left out
             out = f"{outbase}_seg{len(made) + 1:03d}.npz.part.npz"   # renamed when all are done (a download
                                                                       # meanwhile still finds the old set)
             # up to and including the next job's start: that job continues from this output (its own first frame
             # is a step later), so the output at the restart time is this job's
             extra = ["--tmax", repr(tmax + 1e-6)] if tmax is not None else []
             r = subprocess.run([sys.executable, os.path.join(here, "vtu_frames.py"), d, out, "--t0", repr(ts),
-                                "--keep", ",".join(map(str, keep))] + extra + rest)
+                                "--keep", ",".join(map(str, keep))] + (["--no-start"] if every_yr else []) + extra + rest)
             if r.returncode == 0:
                 made.append(out)
     final = [m[:-len(".part.npz")] for m in made]

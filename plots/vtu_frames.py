@@ -127,7 +127,8 @@ def main():
     args = [a for a in args if a != "--uncompressed"]
     t0, tmax, keep_every, keep_yr = 0.0, None, 1, None
     last_only = "--last" in args                  # --last: only the newest output
-    args = [a for a in args if a != "--last"]
+    no_start = "--no-start" in args               # --no-start: not the first step on the mesh (basestart) either
+    args = [a for a in args if a not in ("--last", "--no-start")]
     keep_idx = None                               # --keep i,j,..: only these outputs (0-based, in time order)
     if "--keep" in args:
         k = args.index("--keep")
@@ -158,7 +159,7 @@ def main():
     steps = vtu_steps(rundir)
     # the run's first step on a new mesh (basestart_t*.pvtu: ess writes it when that step is no regular output), always
     # the first frame (not subject to --every / --keep): every mesh shows at once
-    start = sorted(glob.glob(os.path.join(rundir, "basestart_t*.pvtu")))[:1]
+    start = [] if no_start else sorted(glob.glob(os.path.join(rundir, "basestart_t*.pvtu")))[:1]
     if not steps and not start:
         raise SystemExit(f"{rundir}: no base_t*.pvtu (a run with VTU_EVERY?)")
     every, dt, offset = run_timing(rundir)
