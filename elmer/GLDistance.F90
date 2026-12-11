@@ -1730,7 +1730,18 @@ INTEGER FUNCTION FSSSAAfterLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   REAL(KIND=dp) :: b(n), x(n), Norm
   INTEGER :: k
   LOGICAL :: Found
-  INTEGER, EXTERNAL :: ResidualMap
+  ! an explicit interface: A is a POINTER dummy of ResidualMap, so it must be passed as the pointer itself (with an
+  ! implicit interface the matrix was passed in its place and ResidualMap read garbage: job 32784, signal 11)
+  INTERFACE
+    INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
+      USE Types
+      TYPE(Model_t) :: Model
+      TYPE(Solver_t), TARGET :: Solver
+      TYPE(Matrix_t), POINTER :: A
+      INTEGER :: n, DOFs
+      REAL(KIND=dp) :: b(n), x(n), Norm
+    END FUNCTION ResidualMap
+  END INTERFACE
 !------------------------------------------------------------------------------
   FSSSAAfterLinsolve = 0
   ! ESS_RESIDUAL_MAP: where the solve left its error (ResidualMap.F90, in this library), before the passive
