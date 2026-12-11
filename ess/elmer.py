@@ -595,7 +595,13 @@ class ElmerModel(Model):
         1e-7 let GCR accept the old temperature unchanged for hundreds of steps on the gl549 strip (changes ~4e-8 of T
         per 10 yr step: RELC exactly 0, job 32744), and 1e-10 makes the heat solve far slower."""
         if os.environ.get("ESS_HEAT_RESIDUAL_MODE") == "1":
-            return "\n  Linear System Residual Mode = Logical True   ! ESS_HEAT_RESIDUAL_MODE"
+            # NOT with the melt from the heat solver's loads (getmeltrate, the sheet): Elmer computes the nodal loads
+            # inside SolveLinearSystem from the vector it solved for, dx, and only adds x0 afterwards (ComputeChange),
+            # so "Temperature Loads" became A dx - b: a wrong melt and a struggling sheet (job 32786, SolveCore.F90 /
+            # SolverBasics.F90). Refused until the loads are recomputed from x0 + dx.
+            raise ValueError("ESS_HEAT_RESIDUAL_MODE (HEAT_RESIDUAL=1): Elmer computes the heat solver's nodal loads "
+                             "from the correction dx in residual mode, and the melt rate is taken from those loads: "
+                             "use a heat tolerance above the precision floor instead (e.g. HEAT_TOL=1e-9)")
         return ""
 
     def _linear_block(self, kind, which) -> str:
