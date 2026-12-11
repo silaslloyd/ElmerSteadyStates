@@ -3,14 +3,17 @@
 plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 
     python3 plots/strip_maps.py FRAMES_seg001.npz [FRAMES_seg002.npz ..] [--x XMIN XMAX] [--res KM] [--fs-ssa KM]
-        [--stream-km KM] [--sheet-km KM] [--ct-panel] [--bedT-min T] [--bedT-max T] [--hw-max H] [--vmax V] [--out FILE.html]
+        [--stream-km KM] [--sheet-km KM] [--ct-panel] [--surface-panel] [--bedT-min T] [--bedT-max T] [--hw-max H]
+        [--melt-max M] [--vmax V] [--out FILE.html]
 
-One panel per field, stacked, all in true aspect (x and y on one scale): the surface speed, the basal speed (both in
-the 3D page's colours: 0 .. --vmax, default 100 m/yr), the basal temperature, the water sheet (--ct-panel: also the
-cold / temperate bed).
+One panel per field, stacked, all in true aspect (x and y on one scale): the basal speed (the 3D page's colours: 0 ..
+--vmax, default 100 m/yr), the basal temperature, the water sheet, the melt rate (grounded; as the 3D page: red
+freeze-on, white 0, blue melt, its 2nd .. 98th percentile on the grounded temperate bed, or -M .. M with --melt-max);
+--surface-panel: the surface speed on top as well; --ct-panel: the cold / temperate bed at the bottom as well.
 Lines, each with on / off buttons: the grounding line (red, every panel), the cold/temperate boundary of the grounded bed
 (magenta, every panel), the full-Stokes | SSA boundary (--fs-ssa KM beyond the grounding line, violet, both; default 10, 0:
-none), streamlines of the surface velocity (white, surface panel), the sheet's flow lines (orange, water-sheet panel).
+none), streamlines of the basal velocity (white, basal-speed panel; of the surface velocity on the surface panel with
+--surface-panel), the sheet's flow lines (orange, water-sheet panel).
 The fields are sampled from the model's triangles onto a --res km grid (default 0.25; the page holds one float32 map
 per field and frame: about 2.7 MB per map for the whole 649 x 65 km strip at 0.25 km). Shifted frames
 (plots/shift_frames.py) work as any other. Default OUT: the first file's name with _maps.html.
@@ -49,9 +52,11 @@ def main():
     args, bt1 = opt(args, "--bedT-max")
     args, hwmax = opt(args, "--hw-max")
     args, out = opt(args, "--out", conv=str)
+    args, meltmax = opt(args, "--melt-max")
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
     ct_panel = "--ct-panel" in args
-    args = [a for a in args if a not in ("--true-aspect", "--ct-panel")]
+    surf_panel = "--surface-panel" in args
+    args = [a for a in args if a not in ("--true-aspect", "--ct-panel", "--surface-panel")]
     if not args:
         raise SystemExit(__doc__)
     import matplotlib.tri as mtri
@@ -90,6 +95,7 @@ def main():
         return f
 
     frames = []
+    melt_pool = []
     for t, f, k in items:
         top, base, _ = P3.frame_surfaces(f"{f}#{k}")
         st, sb = sampler(top), sampler(base)
@@ -100,6 +106,10 @@ def main():
             m["basal T"] = sb(base["T"])
         if "hw" in base:
             m["water sheet"] = sb(np.where(grounded, base["hw"], np.nan))
+        if "melt" in base:
+            m["melt rate"] = sb(np.where(grounded, base["melt"], np.nan))
+            if "ct" in base and "mask" in base:      # the colour range from the grounded temperate bed
+                melt_pool.append(base["melt"][(base["mask"] > 0.5) & (np.nan_to_num(base["ct"], nan=-1.0) > 0)])
         if "ct" in base and "mask" in base:
             m["cold / temperate bed"] = sb(np.where(base["mask"] < -0.5, 0.0,
                                                     np.where(np.nan_to_num(base["ct"], nan=-1.0) > 0, 1.0, -1.0)))
@@ -115,7 +125,7 @@ def main():
                 L["FS | SSA"] = lines_xy(*P3.contour(base["x"], base["y"], np.where(base["mask"] < -0.5, dist, 0.0),
                                                      fsssa, [])[:2])
         try:
-            sx, sy, _ = P3.streamlines(top, skm, W, periodic=True)
+            sx, sy, _ = P3.streamlines(top if surf_panel else base, skm, W, periodic=True)
             L["streamlines"] = lines_xy(sx, sy)
         except Exception as e:
             print(f"  no streamlines ({e})")
@@ -133,7 +143,8 @@ def main():
         v = np.concatenate([fr[1][name].ravel() for fr in frames if name in fr[1]])
         return v[np.isfinite(v)]
     smax = vmax                                    # as plot_state_3d.py: SPEED_CS, 0 .. 100 m/yr (--vmax)
-    base_fields = [n for n in ("basal speed", "basal T", "water sheet", "cold / temperate bed") if n in frames[-1][1]]
+    base_fields = [n for n in ("basal speed", "basal T", "water sheet", "melt rate", "cold / temperate bed")
+                   if n in frames[-1][1]]
     style = {"surface speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="surface speed (m/yr)"),
              "basal speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="basal speed (m/yr)")}
     if "basal T" in base_fields:
@@ -145,18 +156,33 @@ def main():
         style["water sheet"] = dict(colorscale="Blues", zmin=0,
                                     zmax=hwmax if hwmax else max(float(np.percentile(hv[hv > 0], 99)) if (hv > 0).any() else 1e-3, 1e-3),
                                     title="water sheet (m)")
+    if "melt rate" in base_fields:
+        mt = np.concatenate(melt_pool) if melt_pool and sum(len(a) for a in melt_pool) else pool("melt rate")
+        mt = mt[np.isfinite(mt)]
+        if meltmax:
+            lo_, hi_ = -meltmax, meltmax
+        else:
+            lo_ = min(float(np.percentile(mt, 2)), 0.0) if mt.size else -1e-6
+            hi_ = max(float(np.percentile(mt, 98)), 0.0) if mt.size else 1e-6
+            if hi_ - lo_ <= 0:
+                lo_, hi_ = -1e-6, 1e-6
+        z0 = -lo_ / (hi_ - lo_)
+        cs_ = [[0.0, "#b2182b"], [z0, "#ffffff"], [1.0, "#08306b"]] if 0 < z0 < 1 else \
+            ([[0.0, "#ffffff"], [1.0, "#08306b"]] if z0 <= 0 else [[0.0, "#b2182b"], [1.0, "#ffffff"]])
+        style["melt rate"] = dict(colorscale=cs_, zmin=lo_, zmax=hi_, title="melt rate (m/yr)")
+        print(f"melt rate colours {lo_:.3g} .. {hi_:.3g} m/yr (red freeze-on, white 0, blue melt)")
     if "cold / temperate bed" in base_fields:
         style["cold / temperate bed"] = dict(colorscale=[[0, "#2166ac"], [0.333, "#2166ac"], [0.333, "#bbbbbb"],
                                                          [0.667, "#bbbbbb"], [0.667, "#b2182b"], [1, "#b2182b"]],
                                              zmin=-1.5, zmax=1.5, title="cold | floating | temperate")
-    # one panel per field, stacked: surface speed, basal speed, basal T, water sheet (and the cold/temperate bed with
-    # --ct-panel), all in true aspect (x and y on one scale)
-    pan = ["surface speed"] + [n for n in base_fields if n != "cold / temperate bed" or ct_panel]
+    # one panel per field, stacked: basal speed, basal T, water sheet, melt rate (the surface speed on top with
+    # --surface-panel, the cold/temperate bed at the bottom with --ct-panel), all in true aspect
+    pan = (["surface speed"] if surf_panel else []) + [n for n in base_fields if n != "cold / temperate bed" or ct_panel]
     npn = len(pan)
     row_of = {n: r + 1 for r, n in enumerate(pan)}
     allrows = tuple(range(1, npn + 1))
     LINES = {"grounding line": ("red", 3, allrows), "cold/temperate": ("magenta", 2, allrows),
-             "FS | SSA": ("#7b3fbf", 2, allrows), "streamlines": ("white", 1, (1,)),
+             "FS | SSA": ("#7b3fbf", 2, allrows), "streamlines": ("white", 1, (1,)),   # the top panel: surface or basal speed
              "sheet flow": ("#ff7f00", 1, (row_of["water sheet"],) if "water sheet" in row_of else ())}
     line_names = [n for n in LINES if LINES[n][2] and any(n in fr[2] for fr in frames)]
     ax = lambda r: ("x" if r == 1 else f"x{r}", "y" if r == 1 else f"y{r}")
