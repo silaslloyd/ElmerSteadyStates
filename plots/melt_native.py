@@ -2,10 +2,10 @@
 """The melt rate of ONE frame at full resolution, as a PNG: the model's own base nodes, linear on their Delaunay
 triangles (no regridding), true aspect. The colours as the 3D and strip_maps pages: red freeze-on, white 0, blue melt,
 over the 2nd .. 98th percentile on the grounded temperate bed (--melt-max M: -M .. M m/yr); floating ice grey (triangles with a node at GroundedMask -1). The
-grounding line red, the cold/temperate transition of the grounded bed magenta.
+grounding line red, the cold/temperate transition of the grounded bed magenta (--no-ct-line: not drawn).
 
     python3 plots/melt_native.py FRAMES.npz OUT.png [--t YEARS | --frame K] [--x XMIN XMAX] [--px-per-km P]
-                                 [--melt-max M]
+                                 [--melt-max M] [--no-ct-line]
 
 Default: the last frame of the file, the whole x range, 10 pixels per km (6,490 x 650 for the whole 649 x 65 km strip:
 the 100 m elements one pixel each; zoom in the viewer, or --x and a larger --px-per-km for a closer look).
@@ -35,6 +35,8 @@ def main():
     args, xwin = opt(args, "--x", n=2)
     args, ppk = opt(args, "--px-per-km", default=10.0)
     args, mmax = opt(args, "--melt-max")
+    no_ct = "--no-ct-line" in args
+    args = [a for a in args if a != "--no-ct-line"]
     if len(args) != 2:
         sys.exit(__doc__)
     path, out = args
@@ -100,7 +102,7 @@ def main():
     if gm is not None:
         seg = P3.contour(x, y, gm, 0.0, zs)          # GroundedMask 0: the grounding line
         ax.plot(np.array(seg[0], float), np.array(seg[1], float), color="red", lw=1.0)
-    if ct is not None:
+    if ct is not None and not no_ct:
         c2 = np.where(gm > -0.5, np.nan_to_num(ct, nan=-1.0), np.nan) if gm is not None else ct
         seg = P3.contour(x, y, c2, 0.0, zs)
         ax.plot(np.array(seg[0], float), np.array(seg[1], float), color="magenta", lw=0.8)
@@ -110,7 +112,7 @@ def main():
     ax.set_xlabel("x (km)")
     ax.set_ylabel("y (km)")
     ax.set_title(f"melt rate (m/yr), t {t:.0f} yr, {os.path.basename(path)} frame {k}: red freeze-on, white 0, "
-                 f"blue melt; grey floating; red line grounding line, magenta cold/temperate")
+                 f"blue melt; grey floating; red line grounding line" + ("" if no_ct else ", magenta cold/temperate"))
     cax = fig.add_axes([(left + wpx + 20) / W, bottom / H, 20 / W, hpx / H])
     fig.colorbar(tc, cax=cax, label="m/yr")
     fig.savefig(out, dpi=dpi)
