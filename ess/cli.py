@@ -426,7 +426,7 @@ def _dt_change(args, model, out, t_abs, dc):
     a2 = copy.copy(args)
     a2.state, a2.warm_start, a2.steps, a2.dt = start, start, left, dtn
     a2.time_offset = t_abs
-    return cmd_run(a2)
+    return _Next(a2)
 
 
 def _auto_remesh(args, cfg, model, out, t_abs, rm, dc=None):
@@ -462,7 +462,8 @@ def _auto_remesh(args, cfg, model, out, t_abs, rm, dc=None):
     a2.time_offset = t_abs
     a2.remesh_count = nrem + 1
     log.info(f"run: continuing on {name} from {start} (MESH_DB={name}), {left} steps")
-    return cmd_run(a2)
+    del src, layout, x, frozen, diag                 # the old and new states (GB each): not kept for the next run
+    return _Next(a2)
 
 
 def sea_level_schedule(spec):
@@ -473,7 +474,27 @@ def sea_level_schedule(spec):
     return pts
 
 
+class _Next:
+    """what a run hands on when it ends early (a remesh, a time step change): the arguments of the next run"""
+    __slots__ = ("args",)
+
+    def __init__(self, args):
+        self.args = args
+
+
 def cmd_run(args):
+    """one run, then the runs it hands on to (remeshes, time step changes) one after another IN A LOOP: each run's
+    states (several GB each on a 1M-element strip) are freed before the next starts. (It called itself before: every
+    finished run's states stayed in memory, and job 32780's driver was killed, out of memory, at its sixth mesh.)"""
+    import gc
+    r = _cmd_run_once(args)
+    while isinstance(r, _Next):
+        gc.collect()
+        r = _cmd_run_once(r.args)
+    return r
+
+
+def _cmd_run_once(args):
     if getattr(args, "sea_level", None):
         os.environ["ESS_SEA_LEVEL_PARAM"] = "1"
     if getattr(args, "remesh_auto", False):
@@ -511,7 +532,8 @@ def cmd_run(args):
         a2.time_offset = t_off
         a2.remesh_count = getattr(args, "remesh_count", 0)
         log.info(f"run: starting on {name} from {start} (MESH_DB={name})")
-        return cmd_run(a2)
+        del layout, x_, frozen_, diag_, saved
+        return _Next(a2)
     if getattr(args, "until", None) is not None:   # run to a model time, not a number of steps
         import math
         dt_ = model_dt(cfg, args)
