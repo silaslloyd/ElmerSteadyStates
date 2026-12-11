@@ -951,6 +951,8 @@ End
             text = self._sector(text)
         if self.fnoise:
             text = self._friction_noise(text)
+        if os.environ.get("ESS_RESIDUAL_MAP") == "1":
+            text = self._residual_map(text)
         every = os.environ.get("ESS_VTU_EVERY")
         if every and int(every) > 0:
             text = self._vtu_every(text, int(every))
@@ -1027,6 +1029,42 @@ End
         log.info(f"sector: {nsub} Lua expressions of Coordinate 1 now of the radius")
         return text
 
+    def _residual_map(self, text):
+        """ESS_RESIDUAL_MAP=1 (jobs RESIDUAL_MAP=1): after every Stokes and heat linear solve, r = b - A x (elmer/
+        ResidualMap.F90, built into GLDistance.so): the global |r|/|b| per solve, the ranks holding the most of it
+        (their share, centre and the node with the largest |r|) when a solve is far from converged, and the fields
+        "Stokes Residual" and "Heat Residual" (|r| per node, momentum rows) in the base VTU. The Stokes solver's After
+        Linsolve is GLDistance's FSSSAAfterLinsolve when the passive shelf is SSA: it calls ResidualMap first."""
+        lib = os.path.join(os.path.dirname(self.ess_lib), "GLDistance")
+
+        def add(text, pat, var, label):
+            m = re.search(pat, text)
+            if not m:
+                log.warning(f"ESS_RESIDUAL_MAP: no {label} solver in the sif")
+                return text
+            i0 = max(text.rfind("\nSolver ", 0, m.start()), 0)
+            i1 = text.index("\nEnd", m.start())
+            sec = text[i0:i1]
+            ks = [int(k) for k in re.findall(r"Exported Variable (\d+)", sec)]
+            k = max(ks) + 1 if ks else 1
+            sec += (f'\n  Exported Variable {k} = -dofs 1 "{var}"   ! ESS_RESIDUAL_MAP'
+                    f'\n  Residual Map Variable = String "{var}"')
+            if re.search(r"\n *After Linsolve *=", sec):
+                if "FSSSAAfterLinsolve" not in sec:
+                    log.warning(f"ESS_RESIDUAL_MAP: the {label} solver has another After Linsolve: no residual map")
+                    return text
+                sec += "\n  Residual Map = Logical True   ! FSSSAAfterLinsolve calls ResidualMap first"
+            else:
+                sec += f'\n  After Linsolve = File "{lib}" "ResidualMap"   ! ESS_RESIDUAL_MAP'
+            log.info(f"ESS_RESIDUAL_MAP: {label}: the residual map after each linear solve (field {var!r})")
+            return text[:i0] + sec + text[i1:]
+        # the Stokes section by its solver, the heat section by its equation; the Stokes After Linsolve (if any) is
+        # added by _fs_ssa before this
+        text = add(text, r'Procedure = [^\n]*"IncompressibleNSSolver"', "Stokes Residual", "Stokes")
+        if not self.stokes_only:
+            text = add(text, r'Equation = String "Homologous Temperature Equation"', "Heat Residual", "heat")
+        return text
+
     def _vtu_every(self, text, every):
         """ESS_VTU_EVERY=N (testing, e.g. jobs/scaling_tests.cmd VTU_EVERY=1): every N time steps a VTU of the ice
         base (base_t*.pvtu: velocity, grounded mask, bedrock, distance to the grounding line) and of the surface
@@ -1044,6 +1082,8 @@ End
             if self.thermal == "elmerstreams":
                 base += ["Effective Pressure Output", "Phi0 Output", "Szz Output", "zb"]
         sc = ["CFL", "Step Change"] if self.step_check else []
+        if os.environ.get("ESS_RESIDUAL_MAP") == "1":     # where the linear solves left their error (ResidualMap)
+            base += ["Stokes Residual"] + ([] if self.stokes_only else ["Heat Residual"])
         # ESS_VTU_FIRST = "F:N0" (jobs VTU_FIRST): every F steps over the first N0 steps, then every `every`: the
         # run's single timestep interval split in two (same dt; Elmer's Exec Intervals are per timestep interval and
         # count the global step: Offset F-1 gives F, 2F, .., N0, then every-1 gives 2 every, 3 every, ..)

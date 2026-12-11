@@ -31,6 +31,7 @@ sys.path.insert(0, HERE)
 from plot_state_3d import read_vtu, vtu_steps  # noqa: E402
 
 EXTRA = {"coldtempmask": "ct", "water sheet thickness": "hw", "melt rate": "melt", "cfl": "cfl", "step change": "dz",
+         "stokes residual": "rs", "heat residual": "rh",
          "groundedmask": "mask", "bedrock": "bed", "temperature": "T",
          "phi0 output": "phi0", "effective pressure output": "N",
          "zb": "zbv"}   # the Zb variable itself (the base's z is the mesh coordinate; plots/float_check.py compares)   # the sheet's potential (MPa): its flow lines

@@ -1729,8 +1729,13 @@ INTEGER FUNCTION FSSSAAfterLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER :: n, DOFs
   REAL(KIND=dp) :: b(n), x(n), Norm
   INTEGER :: k
+  LOGICAL :: Found
+  INTEGER, EXTERNAL :: ResidualMap
 !------------------------------------------------------------------------------
   FSSSAAfterLinsolve = 0
+  ! ESS_RESIDUAL_MAP: where the solve left its error (ResidualMap.F90, in this library), before the passive
+  ! shelf's plug flow overwrites x there
+  IF ( ListGetLogical( Solver % Values, 'Residual Map', Found ) ) k = ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   DO k = 1, nplug
     IF ( plugIdx(k) >= 1 .AND. plugIdx(k) <= n ) x( plugIdx(k) ) = plugVal(k)
   END DO
