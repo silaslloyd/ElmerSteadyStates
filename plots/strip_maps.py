@@ -4,7 +4,7 @@ plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 
     python3 plots/strip_maps.py FRAMES_seg001.npz [FRAMES_seg002.npz ..] [--x XMIN XMAX] [--res KM] [--fs-ssa KM]
         [--stream-km KM] [--sheet-km KM] [--ct-panel] [--surface-panel] [--bedT-min T] [--bedT-max T] [--hw-max H]
-        [--melt-max M] [--vmax V] [--out FILE.html]
+        [--melt-max M] [--vmax V] [--t YEARS] [--out FILE.html]
 
 One panel per field, stacked, all in true aspect (x and y on one scale): the basal speed (the 3D page's colours: 0 ..
 --vmax, default 100 m/yr), the basal temperature, the water sheet, the melt rate (grounded; as the 3D page: red
@@ -16,7 +16,7 @@ none), streamlines of the basal velocity (white, basal-speed panel; of the surfa
 --surface-panel), the sheet's flow lines (orange, water-sheet panel).
 The fields are sampled from the model's triangles onto a --res km grid (default 0.25; the page holds one float32 map
 per field and frame: about 2.7 MB per map for the whole 649 x 65 km strip at 0.25 km). Shifted frames
-(plots/shift_frames.py) work as any other. Default OUT: the first file's name with _maps.html.
+(plots/shift_frames.py) work as any other. --t YEARS: only the frame nearest that time (one state per page). Default OUT: the first file's name with _maps.html.
 """
 import os
 import sys
@@ -53,6 +53,7 @@ def main():
     args, hwmax = opt(args, "--hw-max")
     args, out = opt(args, "--out", conv=str)
     args, meltmax = opt(args, "--melt-max")
+    args, tsel = opt(args, "--t")
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
     ct_panel = "--ct-panel" in args
     surf_panel = "--surface-panel" in args
@@ -68,6 +69,8 @@ def main():
         for k, t in enumerate(P3._frames(f)["frame_times"]):
             items.append((float(t), f, k))
     items.sort()
+    if tsel is not None:                           # --t YEARS: only the frame nearest that time (a page of one state)
+        items = [min(items, key=lambda it: abs(it[0] - tsel))]
     print(f"{len(items)} frames, t {items[0][0]:g} .. {items[-1][0]:g} yr")
     # the grid: the window in x, all frames' y range
     allx = np.concatenate([P3._frames(f)["base_x"] for f in args]).astype(float)
