@@ -4,7 +4,7 @@ plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 
     python3 plots/strip_maps.py FRAMES_seg001.npz [FRAMES_seg002.npz ..] [--x XMIN XMAX] [--res KM] [--fs-ssa KM]
         [--stream-km KM] [--sheet-km KM] [--ct-panel] [--surface-panel] [--bedT-min T] [--bedT-max T] [--hw-max H]
-        [--melt-max M] [--vmax V] [--t YEARS] [--out FILE.html]
+        [--melt-max M] [--vmax V] [--t YEARS] [--cache DIR] [--out FILE.html]
 
 One panel per field, stacked, all in true aspect (x and y on one scale): the basal speed (the 3D page's colours: 0 ..
 --vmax, default 100 m/yr), the basal temperature, the water sheet, the melt rate (grounded; as the 3D page: red
@@ -17,7 +17,10 @@ none), streamlines of the basal velocity (white, basal-speed panel; of the surfa
 --surface-panel), the sheet's flow lines (orange, water-sheet panel).
 The fields are sampled from the model's triangles onto a --res km grid (default 0.25; the page holds one float32 map
 per field and frame: about 2.7 MB per map for the whole 649 x 65 km strip at 0.25 km). Shifted frames
-(plots/shift_frames.py) work as any other. --t YEARS: only the frame nearest that time (one state per page). Default OUT: the first file's name with _maps.html.
+(plots/shift_frames.py) work as any other. --t YEARS: only the frame nearest that time (one state per page).
+--cache DIR: each frame's sampled maps and lines kept in DIR (one file per frame, keyed by the frame's content and
+these options), so a page remade with a few new frames samples only those (the colour ranges are still over all
+frames). A frame shifted by another --y0 is another frame: keep the shift fixed (plots/k_maps.sh). Default OUT: the first file's name with _maps.html.
 """
 import os
 import sys
@@ -56,6 +59,7 @@ def main():
     args, meltmax = opt(args, "--melt-max")
     args, tsel = opt(args, "--t")
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
+    args, cache = opt(args, "--cache", conv=str)
     ct_panel = "--ct-panel" in args
     surf_panel = "--surface-panel" in args
     zs_panel = "--zs-anomaly" in args
@@ -101,7 +105,38 @@ def main():
 
     frames = []
     melt_pool = []
+    if cache:
+        import hashlib
+        import pickle
+        os.makedirs(cache, exist_ok=True)
+        # everything a frame's maps and lines depend on besides the frame itself
+        opts_key = repr((round(float(gx[0]), 6), round(float(gx[-1]), 6), len(gx), round(float(gy[0]), 6),
+                         round(float(gy[-1]), 6), len(gy), fsssa, skm, hkm, surf_panel, zs_panel, round(W, 3)))
+        nhit = 0
     for t, f, k in items:
+        ckey = None
+        if cache:
+            # the frame's content (not its file: the packs are rewritten on every update), so a frame already drawn
+            # with these options is read back instead of sampled again
+            F = P3._frames(f)
+            h = hashlib.sha1(opts_key.encode() + np.float64(t).tobytes())
+            for n in ("base_x", "base_y", "shift_y0"):
+                if n in F:
+                    h.update(np.ascontiguousarray(F[n]).tobytes())
+            for n in ("base_T", "top_z", "base_melt"):
+                if n in F:
+                    h.update(np.ascontiguousarray(F[n][k]).tobytes())
+            ckey = os.path.join(cache, h.hexdigest()[:20] + ".pkl")
+            if os.path.exists(ckey):
+                with open(ckey, "rb") as fh:
+                    m, L, mp = pickle.load(fh)
+                if mp is not None:
+                    melt_pool.append(mp)
+                frames.append((t, m, L))
+                nhit += 1
+                print(f"  t {t:g} yr: from the cache")
+                continue
+        mp = None
         top, base, _ = P3.frame_surfaces(f"{f}#{k}")
         st, sb = sampler(top), sampler(base)
         m = {"surface speed": st(np.hypot(top["vx"], top["vy"]))}
@@ -118,7 +153,8 @@ def main():
         if "melt" in base:
             m["melt rate"] = sb(np.where(grounded, base["melt"], np.nan))
             if "ct" in base and "mask" in base:      # the colour range from the grounded temperate bed
-                melt_pool.append(base["melt"][(base["mask"] > 0.5) & (np.nan_to_num(base["ct"], nan=-1.0) > 0)])
+                mp = base["melt"][(base["mask"] > 0.5) & (np.nan_to_num(base["ct"], nan=-1.0) > 0)]
+                melt_pool.append(mp)
         if "ct" in base and "mask" in base:
             m["cold / temperate bed"] = sb(np.where(base["mask"] < -0.5, 0.0,
                                                     np.where(np.nan_to_num(base["ct"], nan=-1.0) > 0, 1.0, -1.0)))
@@ -145,7 +181,13 @@ def main():
             except Exception as e:
                 print(f"  no sheet flow lines ({e})")
         frames.append((t, m, L))
+        if ckey:
+            with open(ckey + ".tmp", "wb") as fh:
+                pickle.dump((m, L, mp), fh, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(ckey + ".tmp", ckey)
         print(f"  t {t:g} yr: {', '.join(m)}; lines: {', '.join(L)}")
+    if cache:
+        print(f"{nhit} of {len(items)} frames from the cache {cache}")
 
     # colour ranges over all frames
     def pool(name, sel=None):
