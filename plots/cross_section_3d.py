@@ -8,7 +8,7 @@ interpolated linearly to the section line (x = X, y over the strip); each sectio
 onto a common z grid (blank outside the ice). Ice nodes: those with a velocity (Velocity 1 lives on the ice only).
 
     python3 plots/cross_section_3d.py STATE.npz --x 980 1045 [--ny 400] [--nz 200] [--bed-m 100] [--rock]
-                                     [--out PAGE.html]
+                                     [--flow-density D] [--no-flowlines] [--out PAGE.html]
 
 The temperature also in the top --bed-m m (default 100; 0: none) of the bed below the ice base (bedrock / filler);
 --rock: the whole bed. The ice surface and base drawn black. Colours: parula for the velocities, blue (cold) to red (warm) for T;
@@ -16,6 +16,9 @@ each field's range its min .. max on the section (--clip P: the P .. 100-P perce
 Temperature contours over every field (labelled; every --t-step K, default 1 K, 2 K over a 20 K range), the -0.5 C
 contour dashed white; a checkbox hides them.
 Velocity in m/yr, temperature in degrees C (T - 273.15).
+Flowlines in the section plane (y-z): streamlines of (v, w), the cross-flow circulation (u, out of the plane, left
+out), in true proportions (y in km, z in m, so a line's slope is w / v as in the ice); arrows show the direction; a
+checkbox hides them. --flow-density D (default 1.5, matplotlib's streamplot density); --no-flowlines: none.
 """
 import os
 import sys
@@ -40,6 +43,41 @@ def rec_of(s, name):
     raise SystemExit(f"no field {name!r} in the state (diagnostics: {sorted(s.diag)})")
 
 
+def yz_flowlines(yline, zg, Gv, Gw, density):
+    """streamlines of (v, w) on the section grid (y in km, z in m; Gv, Gw (nz, ny) in m/yr, NaN outside the ice):
+    matplotlib's streamplot (its seeding and spacing), the lines joined into one polyline list with None between
+    lines; "s": the marker size per point (an arrow head every ~25 points along each line, 0 elsewhere)"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    out = dict(y=[], z=[], s=[])
+    ok = np.isfinite(Gv) & np.isfinite(Gw)
+    if ok.sum() < 4 or not np.any(np.hypot(Gv[ok] / 1e3, Gw[ok]) > 0):
+        return out
+    U = np.ma.masked_where(~ok, np.where(ok, Gv / 1e3, 0.0))      # dy/dt in km/yr: the paths in true proportion
+    V = np.ma.masked_where(~ok, np.where(ok, Gw, 0.0))            # dz/dt in m/yr
+    fig, ax = plt.subplots()
+    sp = ax.streamplot(yline, zg, U, V, density=density)
+    segs = [np.asarray(sg) for sg in sp.lines.get_segments() if len(sg) >= 2]
+    plt.close(fig)
+    lines = []                                   # older matplotlib: two-point segments; join those that continue
+    for sg in segs:
+        if lines and np.allclose(lines[-1][-1], sg[0]):
+            lines[-1].extend(sg[1:].tolist())
+        else:
+            lines.append(sg.tolist())
+    for ln in lines:
+        p = np.asarray(ln)
+        if len(p) < 3:
+            continue
+        out["y"] += [round(float(v), 3) for v in p[:, 0]] + [None]
+        out["z"] += [round(float(v), 2) for v in p[:, 1]] + [None]
+        sz = np.zeros(len(p) + 1, int)
+        sz[np.arange(len(p) // 2 % 25 or 1, len(p) - 1, 25)] = 8
+        out["s"] += sz.tolist()
+    return out
+
+
 def main():
     a = sys.argv[1:]
 
@@ -60,6 +98,9 @@ def main():
     t_step = opt("--t-step", default=None)       # temperature contour spacing (K)
     clip = float(opt("--clip", default=0.0))       # colour range from the P .. 100-P percentiles (0: min .. max)
     bed_m = float(opt("--bed-m", default=100.0))   # how deep into the bed (below the ice base) the temperature goes
+    flow_density = float(opt("--flow-density", default=1.5))   # streamplot density of the y-z flowlines
+    flowlines = "--no-flowlines" not in a
+    a = [t for t in a if t != "--no-flowlines"]
     rock = "--rock" in a                            # the whole bed
     a = [t for t in a if t != "--rock"]
     if len(a) != 1 or not xs:
@@ -146,6 +187,7 @@ def main():
                          if np.isfinite(vl["u (m/yr)"][j]).any() else np.nan for j in range(ny)])
         data[f"{x0:g}|base"] = [None if not np.isfinite(v) else round(float(v), 2) for v in zbase]
         data[f"{x0:g}|top"] = [None if not np.isfinite(v) else round(float(v), 2) for v in ztop]
+        grids = {}
         for nm, _ in fields:
             G = np.full((nz, ny), np.nan)
             for j in range(ny):
@@ -168,10 +210,13 @@ def main():
                 lo, hi = float(fin.min()), float(fin.max())
             if hi <= lo:
                 hi = lo + 1e-9
+            grids[nm] = G
             data[f"{x0:g}|{nm}"] = dict(y=[round(float(v), 2) for v in zg],
                                         z=[[None if not np.isfinite(v) else round(float(v), 4) for v in row]
                                            for row in G], zmin=lo, zmax=hi,
                                         cs=cscale(colors[nm]))   # explicit lists: plotly.js lacks some names
+        if flowlines:
+            data[f"{x0:g}|flow"] = yz_flowlines(yline, zg, grids["v (m/yr)"], grids["w (m/yr)"], flow_density)
         print(f"x = {x0:g} km: ice base {np.nanmin(zbase):.0f} .. {np.nanmax(zbase):.0f} m, top {np.nanmax(zl):.0f} m, u {np.nanmin(vl['u (m/yr)']):.1f} .. "
               f"{np.nanmax(vl['u (m/yr)']):.1f} m/yr, T {np.nanmin(vl['T (deg C)']):.2f} .. "
               f"{np.nanmax(vl['T (deg C)']):.2f} C")
@@ -201,6 +246,16 @@ def main():
                              name="ice surface", hoverinfo="skip"))
     fig.add_trace(go.Scatter(x=yline, y=data[f"{xs[0]:g}|base"], mode="lines", line=dict(color="black", width=1.5),
                              name="ice base", hoverinfo="skip"))
+    if flowlines:                                # trace 5: the y-z flowlines, arrow heads pointing along them
+        f0 = data[f"{xs[0]:g}|flow"]
+        kw = dict(x=f0["y"], y=f0["z"], line=dict(color="#222222", width=0.9), name="y-z flowlines",
+                  hoverinfo="skip", connectgaps=False)
+        try:                                     # plotly >= 5.11 (marker angleref): arrows along the lines
+            tr = go.Scatter(mode="lines+markers", marker=dict(symbol="arrow", angleref="previous", size=f0["s"],
+                                                              color="#222222", line=dict(width=0)), **kw)
+        except ValueError:                       # older plotly: the lines alone
+            tr = go.Scatter(mode="lines", **kw)
+        fig.add_trace(tr)
     head = f"{os.path.basename(path)}, t = {t:g} yr"
     fig.update_layout(title=f"{head}: x = {xs[0]:g} km, {fields[0][0]}", template="plotly_white", height=700,
                       showlegend=False,
@@ -209,11 +264,12 @@ def main():
     opts_f = "".join(f'<option value="{nm}">{nm}</option>' for nm, _ in fields)
     post = """
 var gd = document.getElementById('{plot_id}');
-var D = %s, HEAD = %s;
+var D = %s, HEAD = %s, FLOW = %s;
 var bar = document.createElement('div');
 bar.style.cssText = 'font: 14px sans-serif; margin: 8px 0 0 80px;';
 bar.innerHTML = 'section <select id="xs_x">%s</select> &nbsp; field <select id="xs_f">%s</select> &nbsp; ' +
-  '<label><input type="checkbox" id="xs_c" checked> temperature contours</label>';
+  '<label><input type="checkbox" id="xs_c" checked> temperature contours</label>' +
+  (FLOW ? ' &nbsp; <label><input type="checkbox" id="xs_s" checked> y-z flowlines</label>' : '');
 gd.parentNode.insertBefore(bar, gd);
 function show() {
   var x = document.getElementById('xs_x').value, f = document.getElementById('xs_f').value, d = D[x + '|' + f];
@@ -222,6 +278,10 @@ function show() {
   var t = D[x + '|T (deg C)'];
   Plotly.restyle(gd, {z: [t.z, t.z], y: [t.y, t.y]}, [1, 2]);
   Plotly.restyle(gd, {y: [D[x + '|top'], D[x + '|base']]}, [3, 4]);
+  if (FLOW) {
+    var s = D[x + '|flow'];
+    Plotly.restyle(gd, {x: [s.y], y: [s.z], 'marker.size': [s.s]}, [5]);
+  }
   Plotly.relayout(gd, {'title.text': HEAD + ': x = ' + x + ' km, ' + f});
 }
 document.getElementById('xs_x').onchange = show;
@@ -229,7 +289,10 @@ document.getElementById('xs_f').onchange = show;
 document.getElementById('xs_c').onchange = function () {
   Plotly.restyle(gd, {visible: this.checked}, [1, 2]);
 };
-""" % (json.dumps(data, separators=(",", ":")), json.dumps(head), opts_x, opts_f)
+if (FLOW) document.getElementById('xs_s').onchange = function () {
+  Plotly.restyle(gd, {visible: this.checked}, [5]);
+};
+""" % (json.dumps(data, separators=(",", ":")), json.dumps(head), json.dumps(flowlines), opts_x, opts_f)
     out = out or os.path.splitext(path)[0] + "_xsec_" + "_".join(f"{x0:g}" for x0 in xs) + ".html"
     fig.write_html(out, include_plotlyjs="cdn", post_script=post)
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
