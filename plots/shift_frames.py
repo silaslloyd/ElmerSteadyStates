@@ -66,6 +66,8 @@ def main():
     files = [dict(np.load(p, allow_pickle=True)) for p in ins]
     Y0 = cold_ridge_y0(files[-1], sub, W) if y0 == "auto" else y0 * 1e3
     print(f"shift: y' = (y - {Y0 / 1e3:.3f} km) mod {W / 1e3:g} km (--y0 {Y0 / 1e3:.3f} to repeat it)")
+    import glob
+    written = []
     for n, (p, F) in enumerate(zip(ins, files), 1):
         out = dict(F)
         for side in ("base", "top"):
@@ -94,7 +96,12 @@ def main():
         tmp = dst + ".part.npz"
         np.savez(tmp, **out)
         os.replace(tmp, dst)
+        written.append(dst)
         print(f"-> {dst} ({os.path.getsize(dst) / 1e6:.0f} MB)")
+    for old in glob.glob(f"{outbase}_seg*.npz"):  # an earlier, longer set's files beyond these: not mixed in
+        if old not in written and not old.endswith(".part.npz"):
+            os.remove(old)
+            print(f"   removed the old {old}")
 
 
 if __name__ == "__main__":
