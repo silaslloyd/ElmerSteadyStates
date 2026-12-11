@@ -14,7 +14,8 @@ across y at each x (red higher, blue lower); --ct-panel: the cold / temperate be
 Lines, each with on / off buttons: the grounding line (red, every panel), the cold/temperate boundary of the grounded bed
 (magenta, every panel), the full-Stokes | SSA boundary (--fs-ssa KM beyond the grounding line, violet, both; default 10, 0:
 none), streamlines of the basal velocity (white, basal-speed panel; of the surface velocity on the surface panel with
---surface-panel), the sheet's flow lines (orange, water-sheet panel).
+--surface-panel), the sheet's flow lines (orange, water-sheet panel; arrowheads every --sheet-arrow-km along them, default 4, 0: none,
+pointing downstream).
 The fields are sampled from the model's triangles onto a --res km grid (default 0.25; the page holds one float32 map
 per field and frame: about 2.7 MB per map for the whole 649 x 65 km strip at 0.25 km). Shifted frames
 (plots/shift_frames.py) work as any other. --t YEARS: only the frame nearest that time (one state per page).
@@ -45,6 +46,30 @@ def lines_xy(xs, ys):
     return [None if v is None else float(v) for v in xs], [None if v is None else float(v) for v in ys]
 
 
+def arrow_points(xs, ys, every):
+    """arrowheads along polylines (None between lines, each traced upstream to downstream): every `every` km along
+    each, a pair (a point just behind, the head), as plotly markers with angleref "previous" (the head pointed from
+    the point behind it); the points behind get size 0. Returns x, y, sizes."""
+    ax_, ay_, sz = [], [], []
+    seg = []
+    for x, y in list(zip(xs, ys)) + [(None, None)]:
+        if x is not None and y is not None:
+            seg.append((x, y))
+            continue
+        if len(seg) > 1:
+            P = np.asarray(seg, float)
+            d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+            if d[-1] > 0.3 * every:
+                for s_ in np.arange(min(every / 2, d[-1] / 2), d[-1], every):
+                    hx, hy = np.interp(s_, d, P[:, 0]), np.interp(s_, d, P[:, 1])
+                    bx, by = np.interp(s_ - 0.05, d, P[:, 0]), np.interp(s_ - 0.05, d, P[:, 1])
+                    ax_ += [float(bx), float(hx)]
+                    ay_ += [float(by), float(hy)]
+                    sz += [0, 1]
+        seg = []
+    return ax_, ay_, sz
+
+
 def main():
     args = sys.argv[1:]
     args, xwin = opt(args, "--x", n=2)
@@ -60,6 +85,7 @@ def main():
     args, tsel = opt(args, "--t")
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
     args, cache = opt(args, "--cache", conv=str)
+    args, arrow_km = opt(args, "--sheet-arrow-km", default=4.0)
     ct_panel = "--ct-panel" in args
     surf_panel = "--surface-panel" in args
     zs_panel = "--zs-anomaly" in args
@@ -268,6 +294,15 @@ def main():
                     d.update(mode="lines", line=dict(color=col, width=wd), name=name, hoverinfo="skip",
                              xaxis=ax(r)[0], yaxis=ax(r)[1], showlegend=False, connectgaps=False)
                 tr.append(d)
+                if name == "sheet flow":          # its direction: arrowheads along the lines
+                    axx, ayy, sz = arrow_points(xs, ys, arrow_km) if arrow_km > 0 else ([], [], [])
+                    d = dict(type="scatter", x=axx, y=ayy, marker=dict(size=[9 * v for v in sz]))
+                    if full:
+                        d.update(mode="markers", name=name, hoverinfo="skip", xaxis=ax(r)[0], yaxis=ax(r)[1],
+                                 showlegend=False,
+                                 marker=dict(size=[9 * v for v in sz], symbol="arrow", angleref="previous",
+                                             color=col, line=dict(width=0)))
+                    tr.append(d)
         return tr
 
     fig = make_subplots(rows=npn, cols=1, shared_xaxes=True, vertical_spacing=gap, subplot_titles=pan)
@@ -281,7 +316,7 @@ def main():
     menus = []
     idx = npn
     for q, name in enumerate(line_names):
-        nr = len(LINES[name][2])
+        nr = len(LINES[name][2]) * (2 if name == "sheet flow" else 1)     # the sheet flow: its lines and arrows
         ii = list(range(idx, idx + nr))
         idx += nr
         menus.append(dict(type="buttons", direction="right", x=(q % 3) * 0.3, y=1.0 + 0.04 + 0.05 * (1 - q // 3),
