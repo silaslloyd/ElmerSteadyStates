@@ -601,7 +601,7 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
         cache = {}
     res = {d0: {} for d0 in d0s}
     nostate = 0
-    for f, d in sorted({(ri["f"], ri["d"]) for ri in rowinfo if ri["d"] is not None}):
+    for f, d in sorted({(ri["f"], ri["d"]) for ri in rowinfo if ri["d"] is not None and ri["cold"] == 0}):   # thermally forbidden points stay red: not solved
         sp = state_path(f, d)
         if not os.path.exists(sp):
             nostate += 1
@@ -627,7 +627,7 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
         sts = {}
         for ok, st in res[d0].values():
             sts[st] = sts.get(st, 0) + 1
-        print(f"hydrology re-solved with D0 = {d0:g} ({sheet}): " + ", ".join(f"{k} {n}" for k, n in sorted(sts.items()))
+        print(f"hydrology re-solved with D0 = {d0:g} on the thermally allowed points ({sheet}): " + ", ".join(f"{k} {n}" for k, n in sorted(sts.items()))
               + (f"; {nostate} rows without a state file left out" if nostate else ""))
     return res
 
