@@ -3,7 +3,7 @@
 with a time slider and play / pause buttons. 2D (tau, u; log-log) or --3d (u, tau and x, y or T_b - T_m).
 
     python3 plots/tau_u_anim.py FRAMES_seg*.npz [--every-yr 1000] [--tmin T] [--tmax T] [--n 8000] [--x XMIN XMAX]
-                                [--3d [--z x|y|T]] [--color T|x|y] [--fixed] [--config CONFIG.toml] [--seed 0] [--ms 400]
+                                [--3d [--z x|y|T]] [--color T|x|y] [--fixed [--substeps K]] [--config CONFIG.toml] [--seed 0] [--ms 400]
                                 [--out FILE.html]
 
 FRAMES: the job_frames / vtu_frames packs (e.g. work/coarse_rect_gl549/ks_old_seg*.npz ks_new_seg*.npz). For each multiple
@@ -14,7 +14,10 @@ so each frame samples its own nodes). Axis and colour ranges fixed over all fram
 bins of log u (per frame), the temperate law tau = fcoeff u and lines of constant friction heat (fixed). --fixed: the same N bed positions in
 every frame (chosen at random on the first frame's grounded bed; u and T linearly interpolated from each frame's mesh onto
 them; a position under floating ice at some time is left out of that frame), so each point follows one place on the
-bed. --ms: frame duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
+bed; positions are kept in the same order with NaN where not grounded, so point i is the same place in every
+frame. In 2D plotly then slides each point between frames when playing. --substeps K (with --fixed): K frames
+interpolated in time between consecutive outputs (u and tau linear in log, T linear) for a smooth 3D animation (plotly
+does not tween 3D). --ms: frame duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
 numbers).
 """
 import glob
@@ -54,6 +57,7 @@ def main():
     a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
     a, seed = opt(a, "--seed", conv=int, default=0)
     a, ms = opt(a, "--ms", conv=int, default=400)
+    a, substeps = opt(a, "--substeps", conv=int, default=0)   # --fixed: frames interpolated in time between the outputs
     a, out = opt(a, "--out", conv=str)
     three = "--3d" in a
     fixed = "--fixed" in a                       # the same bed positions in every frame (fields interpolated onto them)
@@ -133,9 +137,10 @@ def main():
         if cap > 0:
             fac = np.minimum(fac, cap)
         tau = fco * fac * u * 1e3
-        if fixed:                                 # positions under floating ice (or off the mesh) at this time: left out
-            sel = (mask >= -1e-6) & np.isfinite(tau) & (u > 0)
-            idx = np.flatnonzero(sel)
+        if fixed:                                 # all positions, in the same order every frame (point i = the same place);
+            sel = (mask >= -1e-6) & np.isfinite(tau) & (u > 0)    # under floating ice / off the mesh: NaN (not drawn)
+            u, tau, Tr = np.where(sel, u, np.nan), np.where(sel, tau, np.nan), np.where(sel, Tr, np.nan)
+            idx = np.arange(len(u))
         else:
             sel = (mask >= 0) & np.isfinite(tau) & (u > 0)
             if xwin:
@@ -144,26 +149,47 @@ def main():
             if len(idx) > n:
                 idx = rng.choice(idx, n, replace=False)
         d = dict(t=m, tt=t, u=u[idx], tau=tau[idx], T=Tr[idx], x=x[idx], y=y[idx])
-        lu = np.log10(np.maximum(d["u"], 1e-6))
+        okm = np.isfinite(d["u"]) & np.isfinite(d["tau"])
+        lu = np.log10(np.maximum(d["u"][okm], 1e-6))
+        tu = d["tau"][okm]
         edges = np.linspace(lu.min(), lu.max(), 31)
         bc, med = [], []
         for i in range(30):
             m_ = (lu >= edges[i]) & ((lu < edges[i + 1]) if i < 29 else (lu <= edges[i + 1]))
             if m_.sum() >= 10:
                 bc.append(10 ** (0.5 * (edges[i] + edges[i + 1])))
-                med.append(float(np.median(d["tau"][m_])))
+                med.append(float(np.median(tu[m_])))
         d["bc"], d["med"] = np.array(bc), np.array(med)
-        temp = d["T"] >= -1e-3
-        print(f"  {m:g} yr ({os.path.basename(f)} #{k}, t {t:g}): {sel.sum()} grounded nodes, {len(idx)} sampled, "
-              f"temperate {100 * temp.mean():.0f}%")
+        temp = d["T"][np.isfinite(d["T"])] >= -1e-3
+        print(f"  {m:g} yr ({os.path.basename(f)} #{k}, t {t:g}): {sel.sum()} {'of the fixed positions grounded' if fixed else 'grounded nodes'}"
+              f"{'' if fixed else f', {len(idx)} sampled'}, temperate {100 * temp.mean():.0f}%")
         data.append(d)
 
+    if substeps > 0:
+        if not fixed:
+            raise SystemExit("--substeps needs --fixed (the same points in every frame)")
+        dense = []
+        for d0_, d1_ in zip(data[:-1], data[1:]):
+            dense.append(d0_)
+            for j in range(1, substeps + 1):
+                w = j / (substeps + 1.0)
+                lg = lambda v0, v1: np.exp((1 - w) * np.log(v0) + w * np.log(v1))       # u, tau: linear in log
+                di = dict(t=(1 - w) * d0_["t"] + w * d1_["t"], tt=None, x=d0_["x"], y=d0_["y"],
+                          u=lg(d0_["u"], d1_["u"]), tau=lg(d0_["tau"], d1_["tau"]), T=(1 - w) * d0_["T"] + w * d1_["T"])
+                di["bc"] = (1 - w) * d0_["bc"] + w * d1_["bc"] if len(d0_["bc"]) == len(d1_["bc"]) else d0_["bc"]
+                di["med"] = (1 - w) * d0_["med"] + w * d1_["med"] if len(d0_["med"]) == len(d1_["med"]) else d0_["med"]
+                dense.append(di)
+        dense.append(data[-1])
+        print(f"{substeps} frames interpolated between each pair of outputs: {len(dense)} frames")
+        data = dense
     allu = np.concatenate([d["u"] for d in data])
+    allu = allu[np.isfinite(allu)]
     allt = np.concatenate([d["tau"] for d in data])
+    allt = allt[np.isfinite(allt)]
     ulo, uhi = np.percentile(allu, 0.2) / 2, allu.max() * 1.5
     tlo, thi = max(np.percentile(allt, 0.5) / 3, 1e-3), np.percentile(allt, 99.8) * 2
-    rngs = {"x": (min(d["x"].min() for d in data), max(d["x"].max() for d in data)),
-            "y": (min(d["y"].min() for d in data), max(d["y"].max() for d in data)), "T": (-2.0, 0.0)}
+    rngs = {"x": (min(np.nanmin(d["x"]) for d in data), max(np.nanmax(d["x"]) for d in data)),
+            "y": (min(np.nanmin(d["y"]) for d in data), max(np.nanmax(d["y"]) for d in data)), "T": (-2.0, 0.0)}
     cols = {"x": ("Viridis", "x (km)"), "y": ("Twilight", "y (km)"), "T": ("RdBu", "T_b - T_m (K)")}
 
     def cval(d):
@@ -189,8 +215,8 @@ def main():
             traces.append(go.Scatter3d(x=ug, y=fco * ug * 1e3, z=zlaw, mode="lines", line=dict(color="#1f78b4", width=5),
                                        name="temperate law tau = fcoeff u"))
         fig = go.Figure(data=traces)
-        frames = [go.Frame(name=f"{d['t']:g}", data=[pts(d)], traces=[0],
-                           layout=dict(title=f"tau_b, |u_b| and {zsel}: t = {d['t']:g} yr")) for d in data]
+        frames = [go.Frame(name=f"{d['t']:.0f}", data=[pts(d)], traces=[0],
+                           layout=dict(title=f"tau_b, |u_b| and {zsel}: t = {d['t']:.0f} yr")) for d in data]
         zr = {"x": rngs["x"], "y": rngs["y"], "T": (-2.0, 0.05)}[zsel]
         fig.update_layout(scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)]),
                                      yaxis=dict(type="log", title="tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)]),
@@ -213,21 +239,23 @@ def main():
             traces.append(go.Scatter(x=ug, y=qq * 1e-3 * YR / ug / 1e3, mode="lines", line=dict(color="grey", width=1, dash="dot"),
                                      name=f"tau u = {qq} mW/m2"))
         fig = go.Figure(data=traces)
-        frames = [go.Frame(name=f"{d['t']:g}", data=[pts(d), medtr(d)], traces=[0, 1],
-                           layout=dict(title=f"tau_b against |u_b|: t = {d['t']:g} yr")) for d in data]
+        frames = [go.Frame(name=f"{d['t']:.0f}", data=[pts(d), medtr(d)], traces=[0, 1],
+                           layout=dict(title=f"tau_b against |u_b|: t = {d['t']:.0f} yr")) for d in data]
         fig.update_xaxes(type="log", title="basal speed |u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)])
         fig.update_yaxes(type="log", title="basal shear stress tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)])
         fig.update_layout(height=820)
     fig.frames = frames
-    steps = [dict(method="animate", label=f"{d['t']:g}",
-                  args=[[f"{d['t']:g}"], dict(mode="immediate", frame=dict(duration=0, redraw=three), transition=dict(duration=0))])
+    tw = int(0.9 * ms) if (fixed and not three) else 0          # 2D + fixed points: plotly slides each point between frames
+    steps = [dict(method="animate", label=f"{d['t']:.0f}",
+                  args=[[f"{d['t']:.0f}"], dict(mode="immediate", frame=dict(duration=tw, redraw=three),
+                                                 transition=dict(duration=tw, easing="linear"))])
              for d in data]
     fig.update_layout(
-        title=f"tau_b against |u_b|: t = {d0['t']:g} yr", template="plotly_white",
+        title=f"tau_b against |u_b|: t = {d0['t']:.0f} yr", template="plotly_white",
         legend=dict(orientation="h", x=0, y=-0.22), margin=dict(b=160),
         updatemenus=[dict(type="buttons", direction="left", x=0.0, xanchor="left", y=-0.08, yanchor="top", showactive=False,
                           buttons=[dict(label="play", method="animate",
-                                        args=[None, dict(frame=dict(duration=ms, redraw=three), transition=dict(duration=0),
+                                        args=[None, dict(frame=dict(duration=ms, redraw=three), transition=dict(duration=tw, easing="linear"),
                                                          fromcurrent=True, mode="immediate")]),
                                    dict(label="pause", method="animate",
                                         args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])])],
