@@ -6,7 +6,10 @@ or Kyrke-Smith et al. (2014) do?
     python3 plots/tau_u_scatter.py FRAMES_seg*.npz --t YEARS [--n 5000] [--x XMIN XMAX] [--config CONFIG.toml]
                                     [--seed 0] [--3d] [--out FILE.html]
 
---3d: a 3D scatter instead: |u_b|, tau_b (log) and T_b - T_m, coloured by x along the flow, with the temperate law at T = T_m
+--3d [--z taud|ratio|H|x|y|T]: a 3D scatter instead: |u_b|, tau_b (log) and the third quantity, coloured by T_b - T_m.
+  taud (default): the driving stress rho_i g H |grad s| (surface gradient of a linear interpolant on the surface nodes,
+  H = surface - base of the same column); ratio: tau_b / tau_d (1 = the bed carries the local driving stress; grey
+  plane). T is the sliding law itself (the points lie in a plane: tau_b is computed from u and T).
 
 FRAMES: packs of plots/job_frames.py / vtu_frames.py (base_x, base_y, base_vx/vy/vz, base_T, base_mask, frame_times);
 the frame nearest --t over all the packs is used. Grounded nodes: base_mask >= 0 (0 = the grounding line);
@@ -51,8 +54,9 @@ def main():
     a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
     a, seed = opt(a, "--seed", conv=int, default=0)
     a, out = opt(a, "--out", conv=str)
-    three = "--3d" in a                          # a 3D scatter: u, tau, T_b - T_m (colour: x along the flow)
+    three = "--3d" in a                          # a 3D scatter: u, tau and a third quantity (--z), coloured by T_b - T_m
     a = [v for v in a if v != "--3d"]
+    a, zsel = opt(a, "--z", conv=str, default="taud")
     files = [f for p in a for f in (sorted(glob.glob(p)) or [p])]
     if not files or t_want is None:
         raise SystemExit(__doc__)
@@ -94,6 +98,20 @@ def main():
     if cap > 0:
         fac = np.minimum(fac, cap)
     tau = fco * fac * u * 1e3                                                        # kPa
+    # the driving stress rho_i g H |grad s| at the bed nodes: the surface of the same column (the mesh is extruded: a base
+    # node and its surface node share x, y), its gradient from a linear interpolant on the surface nodes
+    taud = H = None
+    zb, zs_top = g("base_z"), g("top_z")
+    if zb is not None and zs_top is not None:
+        from matplotlib.tri import LinearTriInterpolator, Triangulation
+        tx_, ty_ = z["top_x"], z["top_y"]
+        tri = Triangulation(tx_ / 1e3, ty_ / 1e3)
+        itp = LinearTriInterpolator(tri, zs_top)
+        zs_b = np.asarray(itp(x, y).filled(np.nan), float)
+        gx_, gy_ = itp.gradient(x, y)
+        grad = np.hypot(np.asarray(gx_.filled(np.nan)), np.asarray(gy_.filled(np.nan))) / 1e3     # m/m (coords in km)
+        H = zs_b - zb
+        taud = 920.0 * 9.81 * H * grad / 1e3                                # kPa
     sel = (mask >= 0) & np.isfinite(tau) & (u > 0)
     if xwin:
         sel &= (x >= xwin[0]) & (x <= xwin[1])
@@ -103,6 +121,8 @@ def main():
         idx = rng.choice(idx, n, replace=False)
     print(f"{sel.sum()} grounded bed nodes{' in the x window' if xwin else ''}; {len(idx)} sampled")
     us, ts_, Ts, xs, ys = u[idx], tau[idx], Tr[idx], x[idx], y[idx]
+    tds = taud[idx] if taud is not None else None
+    Hs = H[idx] if H is not None else None
     q = ts_ * 1e3 * us / YR * 1e3                                                     # frictional heat, mW/m^2
     temp = Ts >= -1e-3
     print(f"temperate {temp.sum()} ({100 * temp.mean():.0f}%), u {np.percentile(us, 5):.3g} .. {np.percentile(us, 95):.3g} m/yr "
@@ -129,22 +149,38 @@ def main():
 
     import plotly.graph_objects as go
     if three:
+        zopt = {"taud": (tds, "driving stress tau_d = rho g H |grad s| (kPa)", "log"),
+                "ratio": (None if tds is None else ts_ / np.where(tds > 0, tds, np.nan), "tau_b / tau_d", "log"),
+                "H": (Hs, "ice thickness H (m)", "linear"),
+                "x": (xs, "x (km)", "linear"), "y": (ys, "y (km)", "linear"),
+                "T": (Ts, "T_b - T_m (K)", "linear")}
+        if zsel not in zopt or zopt[zsel][0] is None:
+            raise SystemExit(f"--z {zsel}: one of {', '.join(k for k, v in zopt.items() if v[0] is not None)}")
+        zv, ztitle, ztype = zopt[zsel]
+        ok3 = np.isfinite(zv) & ((zv > 0) if ztype == "log" else True)
+        if zsel in ("taud", "ratio"):
+            print(f"{zsel}: median {np.nanmedian(zv):.3g}, 5-95% {np.nanpercentile(zv, 5):.3g} .. {np.nanpercentile(zv, 95):.3g}"
+                  f"; {(~ok3).sum()} nodes without a value left out")
         fig = go.Figure()
-        fig.add_trace(go.Scatter3d(x=us, y=ts_, z=Ts, mode="markers", name=f"bed nodes ({len(idx)})",
-                                   marker=dict(size=2, color=xs, colorscale="Viridis", colorbar=dict(title="x (km)"), opacity=0.8),
+        fig.add_trace(go.Scatter3d(x=us[ok3], y=ts_[ok3], z=zv[ok3], mode="markers", name=f"bed nodes ({ok3.sum()})",
+                                   marker=dict(size=2, color=np.maximum(Ts[ok3], -2.0), colorscale="RdBu", cmin=-2.0, cmax=0.0,
+                                               colorbar=dict(title="T_b - T_m (K)"), opacity=0.8),
                                    hovertext=[f"x {a_:.1f} km, y {b_:.1f} km<br>u {c_:.3g} m/yr, tau {d_:.3g} kPa<br>"
-                                              f"T_b - T_m {e_:.3f} K" for a_, b_, c_, d_, e_ in zip(xs, ys, us, ts_, Ts)],
+                                              f"T_b - T_m {e_:.3f} K, {zsel} {f_:.3g}"
+                                              for a_, b_, c_, d_, e_, f_ in zip(xs[ok3], ys[ok3], us[ok3], ts_[ok3], Ts[ok3], zv[ok3])],
                                    hoverinfo="text"))
-        ug = np.logspace(np.log10(max(us.min(), 1e-4)), np.log10(us.max() * 1.5), 100)
-        fig.add_trace(go.Scatter3d(x=ug, y=fco * ug * 1e3, z=np.zeros_like(ug), mode="lines",
-                                   name="temperate law tau = fcoeff u (T = T_m)", line=dict(color="#1f78b4", width=5)))
-        fig.update_layout(title=f"tau_b, |u_b| and T_b - T_m at {len(idx)} grounded bed nodes, t = {t:g} yr ({os.path.basename(f)})",
+        if zsel == "ratio":
+            ug = np.logspace(np.log10(max(us.min(), 1e-4)), np.log10(us.max() * 1.5), 2)
+            fig.add_trace(go.Mesh3d(x=[ug[0], ug[1], ug[1], ug[0]], y=[ts_.min(), ts_.min(), ts_.max(), ts_.max()],
+                                    z=[1, 1, 1, 1], i=[0, 0], j=[1, 2], k=[2, 3], opacity=0.15, color="grey",
+                                    name="tau_b = tau_d", showlegend=True))
+        fig.update_layout(title=f"tau_b, |u_b| and {zsel} at {ok3.sum()} grounded bed nodes, t = {t:g} yr ({os.path.basename(f)})",
                           template="plotly_white", height=850,
                           scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)"),
                                      yaxis=dict(type="log", title="tau_b (kPa)"),
-                                     zaxis=dict(title="T_b - T_m (K)"),
+                                     zaxis=dict(type=ztype, title=ztitle),
                                      camera=dict(eye=dict(x=1.6, y=-1.6, z=0.9))))
-        out = out or os.path.join(os.path.dirname(f), f"tau_u_T_t{int(round(t))}.html")
+        out = out or os.path.join(os.path.dirname(f), f"tau_u_{zsel}_t{int(round(t))}.html")
         fig.write_html(out, include_plotlyjs="cdn")
         print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
         return
