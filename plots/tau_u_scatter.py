@@ -214,20 +214,22 @@ def main():
         print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
         return
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=us, y=ts_, mode="markers", name=f"bed nodes ({len(idx)})",
-                               marker=dict(size=4, opacity=0.7, **cdict),
+    # many points: WebGL for every trace (all in the same WebGL layer, so the lines stay on top of the points)
+    SC = go.Scattergl if len(idx) > 30000 else go.Scatter
+    fig.add_trace(SC(x=us, y=ts_, mode="markers", name=f"bed nodes ({len(idx)})",
+                               marker=dict(size=4 if len(idx) <= 30000 else 2, opacity=0.7 if len(idx) <= 30000 else 0.5, **cdict),
                                hovertext=[f"x {a_:.1f} km, y {b_:.1f} km<br>u {c_:.3g} m/yr, tau {d_:.3g} kPa<br>"
                                           f"T_b - T_m {e_:.3f} K, friction heat {h_:.3g} mW/m2"
                                           for a_, b_, c_, d_, e_, h_ in zip(xs, ys, us, ts_, Ts, q)],
                                hoverinfo="text"))
     if len(med):
-        fig.add_trace(go.Scatter(x=bc, y=med, mode="lines+markers", name="median tau_b in bins of log u",
+        fig.add_trace(SC(x=bc, y=med, mode="lines+markers", name="median tau_b in bins of log u",
                                  line=dict(color="black", width=3), marker=dict(size=6)))
     ug = np.logspace(np.log10(max(us.min(), 1e-4)), np.log10(us.max() * 1.5), 200)
-    fig.add_trace(go.Scatter(x=ug, y=fco * ug * 1e3, mode="lines", name=f"temperate law tau = fcoeff u",
+    fig.add_trace(SC(x=ug, y=fco * ug * 1e3, mode="lines", name=f"temperate law tau = fcoeff u",
                              line=dict(color="#1f78b4", width=2, dash="dash")))
     for qq in (10, 30, 100):
-        fig.add_trace(go.Scatter(x=ug, y=qq * 1e-3 * YR / ug / 1e3, mode="lines", name=f"tau u = {qq} mW/m2",
+        fig.add_trace(SC(x=ug, y=qq * 1e-3 * YR / ug / 1e3, mode="lines", name=f"tau u = {qq} mW/m2",
                                  line=dict(color="grey", width=1, dash="dot")))
     lo, hi = max(np.percentile(ts_, 0.5) / 3, 1e-3), np.percentile(ts_, 99.5) * 3
     fig.update_xaxes(type="log", title="basal speed |u_b| (m/yr)")
