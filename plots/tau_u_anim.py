@@ -504,6 +504,35 @@ def main():
                                         args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])])],
         sliders=[dict(active=0, x=0.12, len=0.88, y=-0.06, yanchor="top", currentvalue=dict(prefix="t = ", suffix=" yr"),
                       steps=steps)])
+    # view buttons: log / linear axes; for the 3D scatter also a 2D view (looking down the third axis, orthographic, so it
+    # drops out: tau against u) and back to 3D
+    lr_u, lr_t = [np.log10(ulo), np.log10(uhi)], [np.log10(tlo), np.log10(thi)]
+    menus = list(fig.layout.updatemenus)
+    if three and not surface:
+        ax = "scene."
+        scale_btns = [dict(label="log", method="relayout",
+                           args=[{"scene.xaxis.type": "log", "scene.yaxis.type": "log", "scene.xaxis.range": lr_u,
+                                  "scene.yaxis.range": lr_t}]),
+                      dict(label="linear", method="relayout",
+                           args=[{"scene.xaxis.type": "linear", "scene.yaxis.type": "linear",
+                                  "scene.xaxis.autorange": True, "scene.yaxis.autorange": True}])]
+        menus.append(dict(type="buttons", direction="left", x=0.0, xanchor="left", y=1.06, yanchor="bottom", showactive=True,
+                          buttons=scale_btns))
+        menus.append(dict(type="buttons", direction="left", x=0.25, xanchor="left", y=1.06, yanchor="bottom", showactive=True,
+                          buttons=[dict(label="3D", method="relayout",
+                                        args=[{"scene.camera": dict(eye=dict(x=1.6, y=-1.6, z=0.9), up=dict(x=0, y=0, z=1),
+                                                                    projection=dict(type="perspective"))}]),
+                                   dict(label=f"2D (u-tau, no {zsel})", method="relayout",
+                                        args=[{"scene.camera": dict(eye=dict(x=0, y=0, z=2.5), up=dict(x=0, y=1, z=0),
+                                                                    center=dict(x=0, y=0, z=0), projection=dict(type="orthographic"))}])]))
+    elif not three:
+        menus.append(dict(type="buttons", direction="left", x=0.0, xanchor="left", y=1.06, yanchor="bottom", showactive=True,
+                          buttons=[dict(label="log", method="relayout",
+                                        args=[{"xaxis.type": "log", "yaxis.type": "log", "xaxis.range": lr_u, "yaxis.range": lr_t}]),
+                                   dict(label="linear", method="relayout",
+                                        args=[{"xaxis.type": "linear", "yaxis.type": "linear",
+                                               "xaxis.autorange": True, "yaxis.autorange": True}])]))
+    fig.update_layout(updatemenus=menus, margin=dict(t=110, b=160))
     fig.write_html(out, include_plotlyjs="cdn", auto_play=False)
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
 
