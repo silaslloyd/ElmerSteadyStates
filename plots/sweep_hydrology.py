@@ -12,7 +12,7 @@ m: the melt rate (Temperature Loads, as plots/plot_melt.py), Phi0 = Stokes press
 Status: ok; dry (h reaches 0 before the head: the patch cannot carry its water upstream); flood (h > h_max).
 
     python3 plots/sweep_hydrology.py STATE.npz [STATE2.npz ...] [--config configs/flowline_rect_coarse.toml]
-                                     [--D0 1e7] [--N0 1] [--hr 0.1] [--eps 0.001] [--k0 1.3333] [--h-max 1000]
+                                     [--D0 1e7 [1e4 ..]] [--N0 1] [--hr 0.1] [--eps 0.001] [--k0 1.3333] [--h-max 1000]
                                      [--dx 250] [--x XMIN XMAX] [--h-log] [--verbose] [--out FILE.html]
 
 Parameters: Marine_Term's (elmer/ess_hydro.lua), the config's [hydrology] overriding, the options overriding both.
@@ -43,7 +43,17 @@ def main():
     args = sys.argv[1:]
     args, cfgf = opt(args, "--config", conv=str, default=os.path.join(ROOT, "configs", "flowline_rect_coarse.toml"))
     over = {}
-    for o, k in (("--D0", "D0"), ("--N0", "N0"), ("--hr", "hr"), ("--eps", "eps"), ("--k0", "k0"), ("--h-max", "h_max")):
+    d0s = [None]                                  # --D0 V1 [V2 ..]: one set of lines per value, all on one page
+    if "--D0" in args:
+        k = args.index("--D0")
+        j = k + 1
+        while j < len(args) and not args[j].startswith("--"):
+            j += 1
+        d0s = [float(a) for a in args[k + 1:j]]
+        args = args[:k] + args[j:]
+        if not d0s:
+            raise SystemExit("--D0 needs at least one value")
+    for o, k in ( ("--N0", "N0"), ("--hr", "hr"), ("--eps", "eps"), ("--k0", "k0"), ("--h-max", "h_max")):
         args, v = opt(args, o)
         if v is not None:
             over[k] = v
@@ -69,14 +79,19 @@ def main():
     hp = {**cs_sheet_params(cfg), **over}
     pf = os.path.join(ROOT, (cfg.get("case", {}).get("parameters") or "case/parameters_fine2x.lua"))
     P = eval_lua_parameters(pf)
-    print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items()) + f"; rho_i, L, rho_w, g from {pf}")
+    hp0 = hp
+    print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items() if not (k == "D0" and d0s[0] is not None))
+          + (f", D0 {' '.join(f'{v:g}' for v in d0s)}" if d0s[0] is not None else "") + f"; rho_i, L, rho_w, g from {pf}")
     import plotly.graph_objects as go
     from plotly.colors import sample_colorscale
     from plotly.subplots import make_subplots
     res = []
     sys.path.insert(0, HERE)
     from state_pick import prefer_fine
-    for path in prefer_fine(args):          # one state per sweep length d: the finest mesh's
+    runs = [(path, d0) for d0 in d0s for path in prefer_fine(args)]   # one state per sweep length d: the finest mesh's
+    for path, d0 in runs:
+        hp = hp0 if d0 is None else {**hp0, "D0": d0}
+        tag = "" if d0 is None or len(d0s) == 1 else f"D0 {d0:g}, "
         s = load_state(path)
         g, xpos, grounded = _bed(s.frozen, s.diag)
         ct = s.frozen[find_name(s.frozen, "ColdTempMask")]
@@ -112,15 +127,17 @@ def main():
         lab0 = (f"d = {float(s.meta['sweep_d']) / 1e3:.1f} km"
                 + (f", it {int(s.meta['newton_it'])}" if "newton_it" in s.meta else "")
                 if "sweep_d" in s.meta else os.path.basename(path))
+        lab0 = tag + lab0
         lab = f"{lab0} ({st})"
         hmin_x = float(ux[np.isfinite(hc)].min()) if np.isfinite(hc).any() else xg / 1e3
         print(f"{lab0}: patch {(xg - d) / 1e3:.2f} .. {xg / 1e3:.2f} km, status {st}: h at the head {row['h_head']:.4g} m, "
               f"h min {row['h_min']:.4g} m, q at the grounding line {row['q_gl']:.4g} m^2/yr, q min {row['q_min']:.4g}"
               + (f"; dry upstream of x = {hmin_x:.2f} km" if st == "dry" else ""))
-        res.append(dict(d=s.meta.get("sweep_d"), lab=lab, x=ux, h=hc, q=qc, m=mc, N=Nc, st=st, xdry=hmin_x, xg=xg / 1e3))
+        res.append(dict(d0=d0, d=s.meta.get("sweep_d"), lab=lab, x=ux, h=hc, q=qc, m=mc, N=Nc, st=st, xdry=hmin_x, xg=xg / 1e3))
     if not res:
         raise SystemExit("no state with a temperate patch and the diagnostics")
-    res.sort(key=lambda r: (r["d"] is not None, -(float(r["d"]) if r["d"] is not None else 0)))
+    res.sort(key=lambda r: (r["d0"] or 0, r["d"] is not None, -(float(r["d"]) if r["d"] is not None else 0)))
+    hp = hp0 if len(d0s) > 1 or d0s[0] is None else {**hp0, "D0": d0s[0]}
     cols = sample_colorscale("Plasma", [0.05 + 0.85 * k / max(len(res) - 1, 1) for k in range(len(res))])
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.03,
                         subplot_titles=("melt rate m (m/yr; < 0 refreezing)", "water flux q = int m dx from the patch head (m^2/yr)",
@@ -154,7 +171,8 @@ def main():
     if xwin:
         fig.update_xaxes(range=xwin)
     fig.update_layout(title="steady CS water sheet on the temperate patch, integrated from the grounding line upstream ("
-                            + ", ".join(f"{k} {v:g}" for k, v in hp.items()) + ")",
+                            + ", ".join(f"{k} {v:g}" for k, v in hp.items() if not (k == "D0" and len(d0s) > 1))
+                            + (f", D0 {' / '.join(f'{v:g}' for v in d0s)}" if len(d0s) > 1 else "") + ")",
                       template="plotly_white", height=1200, hovermode="closest",
                       legend=dict(title="state (status)"))
     out = out or os.path.splitext(args[0])[0] + "_hydro.html"
