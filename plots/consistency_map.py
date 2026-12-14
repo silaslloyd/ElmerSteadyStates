@@ -1000,6 +1000,20 @@ def main():
             c_ = hcols[n_ % len(hcols)]
             if closed:
                 print(f"D0 = {d0:g}: no consistent point at Tsurf " + ", ".join(f"{t:.2f}" for t in closed) + " K (the window is shut there)")
+            # every re-solved point as an open marker, coloured by its sheet status with this D0 (the filled points stay the sweeps' own D0)
+            stcol = {"ok": "#1a9a2a", "dry": "#ff8c00", "flood": "#2166ac", "fail": "#555555"}
+            sym = ["circle-open", "square-open", "diamond-open", "triangle-up-open"][n_ % 4]
+            for stn, scol in stcol.items():
+                pts = [(ri["x"], ri["ts"]) for ri in rowinfo if ri["cold"] == 0 and res[d0].get((ri["f"], ri["d"]), (None, None))[1] == stn]
+                if pts:
+                    fig.add_trace(go.Scatter(x=[q[0] for q in pts], y=[q[1] for q in pts], mode="markers",
+                                             name=f"D0 = {d0:g}: sheet {stn} ({len(pts)})",
+                                             marker=dict(symbol=sym, size=14, color=scol, line=dict(width=2.5)),
+                                             hovertext=[f"D0 = {d0:g}: sheet {stn}<br>Tsurf {q[1]:.2f} K" for q in pts], hoverinfo="text"))
+            if closed:
+                fig.add_trace(go.Scatter(x=[(xgl or 548.93) * 0.98] * len(closed), y=closed, mode="markers", name=f"D0 = {d0:g}: no consistent point at this Tsurf",
+                                         marker=dict(color=c_, size=11, symbol="x"), hovertext=[f"D0 = {d0:g}: every point at {t:.2f} K hydrologically forbidden" for t in closed],
+                                         hoverinfo="text"))
             if not he:
                 print(f"D0 = {d0:g}: no bracketed hydrological edge")
                 continue
@@ -1015,10 +1029,6 @@ def main():
                 bx += [he[t][0], he[t][1], None]; by += [t, t, None]
             fig.add_trace(go.Scatter(x=bx, y=by, mode="lines+markers", line=dict(color=c_, width=1.2), marker=dict(color=c_, size=6, symbol="line-ns-open"),
                                      name=f"D0 = {d0:g}: bracket (last forbidden .. first consistent point)", hoverinfo="skip"))
-            if closed:
-                fig.add_trace(go.Scatter(x=[(xgl or 548.93) * 0.98] * len(closed), y=closed, mode="markers", name=f"D0 = {d0:g}: no consistent point at this Tsurf",
-                                         marker=dict(color=c_, size=11, symbol="x"), hovertext=[f"D0 = {d0:g}: every point at {t:.2f} K hydrologically forbidden" for t in closed],
-                                         hoverinfo="text"))
     for k, (xs, ys, tx, label) in cls.items():
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=f"{label} ({counts[k]})", text=tx, hoverinfo="text",
                                  marker=dict(color=k, size=9, line=dict(color="black", width=0.5))))
