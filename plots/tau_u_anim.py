@@ -3,7 +3,7 @@
 with a time slider and play / pause buttons. 2D (tau, u; log-log) or --3d (u, tau and x, y or T_b - T_m).
 
     python3 plots/tau_u_anim.py FRAMES_seg*.npz [--every-yr 1000] [--tmin T] [--tmax T] [--n 8000] [--x XMIN XMAX]
-                                [--3d [--z x|y|T]] [--color T|x|y] [--fixed [--substeps K] [--traj M]] [--config CONFIG.toml] [--seed 0] [--ms 400]
+                                [--3d [--z x|y|T]] [--color T|x|y] [--fixed [--substeps K] [--traj M] [--surface [--surface-points]]] [--config CONFIG.toml] [--seed 0] [--ms 400]
                                 [--out FILE.html]
 
 FRAMES: the job_frames / vtu_frames packs (e.g. work/coarse_rect_gl549/ks_old_seg*.npz ks_new_seg*.npz). For each multiple
@@ -22,6 +22,9 @@ straight segments. --traj M (with --fixed, default 150, 0: none): the paths of M
 in at least half the frames), the whole run as faint grey lines and, growing frame by frame, the path up to the
 current time (3D: coloured by T_b - T_m; 2D: dark); each path is a smooth curve in time through the outputs (PCHIP,
 --traj-res points per interval, default 12). --ms: frame duration when playing (ms).
+--surface (with --3d --fixed): the fixed positions triangulated once in bed coordinates (x, y) and drawn as one
+surface whose vertices move to (u_b, tau_b, z) each frame with the same triangles (coloured by T_b - T_m); positions not
+grounded in every output are left out; log10 axes with decade ticks. --surface-points: the positions on it too.
 Sampling: uniform in bed area by default (--fixed: random positions over the grounded bed; otherwise the node nearest each
 of uniformly random positions, i.e. nodes weighted by their Voronoi area), so the refined mesh bands are not over-represented; --by-node: nodes picked uniformly (follows the mesh
 density).
@@ -99,6 +102,9 @@ def main():
     by_node = "--by-node" in a                   # sample mesh nodes uniformly (old: follows the mesh density)
     a = [v for v in a if v not in ("--no-cache", "--by-node")]
     three = "--3d" in a
+    surface = "--surface" in a                   # --3d --fixed: the fixed positions as one surface (triangulated once, in x-y)
+    show_pts = "--surface-points" in a           # with --surface: the points too
+    a = [v for v in a if v not in ("--surface", "--surface-points")]
     fixed = "--fixed" in a                       # the same bed positions in every frame (fields interpolated onto them)
     a = [v for v in a if v not in ("--3d", "--fixed")]
     a, zsel = opt(a, "--z", conv=str, default="x")
@@ -348,7 +354,75 @@ def main():
         Z_ = np.vstack([tj["Z"][cut], nan]).T.ravel()
         C_ = np.vstack([np.maximum(tj["T"][cut], -2.0), nan]).T.ravel()
         return r4(X_), r4(Y_), r4(Z_), np.nan_to_num(C_, nan=-1.0)
-    if three:
+    if three and surface:
+        if not fixed:
+            raise SystemExit("--surface needs --fixed (the same positions, so the same triangles, in every frame)")
+        # the fixed positions triangulated ONCE in bed coordinates (x, y); each frame moves the vertices to (u, tau, z)
+        # with the same triangles, so the bed's connections are kept. Positions not grounded in every output are left
+        # out (so the triangles never change). Axes: log10 u and log10 tau on linear axes (decade ticks), since
+        # plotly's log axes do not carry a mesh.
+        from matplotlib.tri import Triangulation
+        Ub = np.array([dd["u"] for dd in base]); Ab = np.array([dd["tau"] for dd in base])
+        keep = np.all(np.isfinite(Ub) & np.isfinite(Ab), axis=0)
+        px, py = np.asarray(base[0]["x"])[keep], np.asarray(base[0]["y"])[keep]
+        tri = Triangulation(px, py)
+        tr_ = tri.triangles
+        el = np.max(np.c_[np.hypot(px[tr_[:, 0]] - px[tr_[:, 1]], py[tr_[:, 0]] - py[tr_[:, 1]]),
+                          np.hypot(px[tr_[:, 1]] - px[tr_[:, 2]], py[tr_[:, 1]] - py[tr_[:, 2]]),
+                          np.hypot(px[tr_[:, 2]] - px[tr_[:, 0]], py[tr_[:, 2]] - py[tr_[:, 0]])], axis=1)
+        tr_ = tr_[el < 4.0 * np.median(el)]      # drop the long slivers Delaunay adds along the strip's edges
+        print(f"surface: {keep.sum()} of {len(keep)} positions grounded in every output, {len(tr_)} triangles")
+        L = lambda v: np.log10(np.asarray(v, float)[keep])
+        zof = lambda d: np.asarray(d["T"] if zsel == "T" else d[zsel], float)[keep]
+
+        def mesh(d, first=False):
+            kw = dict(x=r4(L(d["u"])), y=r4(L(d["tau"])), z=r4(zof(d)), intensity=r4(np.maximum(np.asarray(d["T"])[keep], -2.0)))
+            if first:
+                kw.update(i=tr_[:, 0], j=tr_[:, 1], k=tr_[:, 2], colorscale="RdBu", cmin=-2.0, cmax=0.0,
+                          colorbar=dict(title="T_b - T_m (K)"), name="bed surface", showscale=True, flatshading=False,
+                          lighting=dict(ambient=0.7, diffuse=0.5, specular=0.1), hoverinfo="skip")
+            return go.Mesh3d(**kw)
+
+        def pts_l(d):
+            return go.Scatter3d(x=r4(np.log10(d["u"])), y=r4(np.log10(d["tau"])), z=r4(np.asarray(d["T"] if zsel == "T" else d[zsel])),
+                                mode="markers", marker=dict(size=1.5, color="black", opacity=0.4), name="positions", hoverinfo="skip")
+        traces = [mesh(d0, True)]
+        upd = [0]
+        if show_pts:
+            traces.append(pts_l(d0)); upd.append(len(traces) - 1)
+        if zsel == "T":
+            ug = np.logspace(np.log10(ulo), np.log10(uhi), 60)
+            traces.append(go.Scatter3d(x=np.log10(ug), y=np.log10(fco * ug * 1e3), z=np.zeros_like(ug), mode="lines",
+                                       line=dict(color="#1f78b4", width=5), name="temperate law tau = fcoeff u"))
+        if tj is not None:
+            def lpaths(t_):
+                X_, Y_, Z_, C_ = paths(t_, True)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    return r4(np.log10(X_)), r4(np.log10(Y_)), Z_, C_
+            X_, Y_, Z_, C_ = lpaths(np.inf)
+            traces.append(go.Scatter3d(x=X_, y=Y_, z=Z_, mode="lines", line=dict(color="rgba(60,60,60,0.35)", width=1),
+                                       name=f"trajectories ({tj['U'].shape[1]} points, whole run)", hoverinfo="skip"))
+
+            def trail_l(t_):
+                X_, Y_, Z_, C_ = lpaths(t_)
+                return go.Scatter3d(x=X_, y=Y_, z=Z_, mode="lines", name="trajectories up to t", hoverinfo="skip",
+                                    line=dict(color="black", width=3))
+            traces.append(trail_l(d0["t"])); upd.append(len(traces) - 1)
+        fig = go.Figure(data=traces)
+        frames = [go.Frame(name=f"{d['t']:.0f}", data=[mesh(d)] + ([pts_l(d)] if show_pts else []) + ([trail_l(d["t"])] if tj is not None else []),
+                           traces=upd, layout=dict(title=f"bed surface in (u_b, tau_b, {zsel}): t = {d['t']:.0f} yr"))
+                  for d in data]
+        dec = lambda lo_, hi_: list(range(int(np.floor(np.log10(lo_))), int(np.ceil(np.log10(hi_))) + 1))
+        du, dt_ = dec(ulo, uhi), dec(tlo, thi)
+        zr = {"x": rngs["x"], "y": rngs["y"], "T": (-2.0, 0.05)}[zsel]
+        fig.update_layout(scene=dict(xaxis=dict(title="|u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)], tickvals=du,
+                                                ticktext=[f"{10.0 ** e:g}" for e in du]),
+                                     yaxis=dict(title="tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)], tickvals=dt_,
+                                                ticktext=[f"{10.0 ** e:g}" for e in dt_]),
+                                     zaxis=dict(title={"x": "x (km)", "y": "y (km)", "T": "T_b - T_m (K)"}[zsel], range=list(zr)),
+                                     camera=dict(eye=dict(x=1.6, y=-1.6, z=0.9)), aspectmode="cube"),
+                          height=900)
+    elif three:
         def pts(d):
             return go.Scatter3d(x=r4(d["u"]), y=r4(d["tau"]), z=r4(d[zsel] if zsel != "T" else d["T"]), mode="markers",
                                 marker=marker(d, 2), customdata=custom(d), hovertemplate=hov, name="bed nodes")
