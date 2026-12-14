@@ -998,6 +998,12 @@ def main():
         for n_, d0 in enumerate(hydro_d0s):
             he, closed = hydro_edge(rowinfo, res[d0])
             c_ = hcols[n_ % len(hcols)]
+            sts_ok = {}
+            for ri in rowinfo:
+                if ri["cold"] == 0 and (ri["f"], ri["d"]) in res[d0]:
+                    st_ = res[d0][(ri["f"], ri["d"])][1]
+                    sts_ok[st_] = sts_ok.get(st_, 0) + 1
+            print(f"D0 = {d0:g}, thermally allowed points only (the ones drawn): " + ", ".join(f"{k} {n}" for k, n in sorted(sts_ok.items())))
             if closed:
                 print(f"D0 = {d0:g}: no consistent point at Tsurf " + ", ".join(f"{t:.2f}" for t in closed) + " K (the window is shut there)")
             # every re-solved point as an open marker, coloured by its sheet status with this D0 (the filled points stay the sweeps' own D0)
