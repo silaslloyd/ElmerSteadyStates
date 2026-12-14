@@ -22,6 +22,9 @@ straight segments. --traj M (with --fixed, default 150, 0: none): the paths of M
 in at least half the frames), the whole run as faint grey lines and, growing frame by frame, the path up to the
 current time (3D: coloured by T_b - T_m; 2D: dark); each path is a smooth curve in time through the outputs (PCHIP,
 --traj-res points per interval, default 12). --ms: frame duration when playing (ms).
+Sampling: uniform in bed area by default (--fixed: random positions over the grounded bed; otherwise the node nearest each
+of uniformly random positions, i.e. nodes weighted by their Voronoi area), so the refined mesh bands are not over-represented; --by-node: nodes picked uniformly (follows the mesh
+density).
 Cache: the per-output samples are kept in OUT's name + _cache.npz (--cache FILE elsewhere, --no-cache: off); a rerun
 recomputes only new outputs (or those whose pack changed) and keeps the --fixed positions. Other --n / --seed / --fixed /
 --x: the cache is rebuilt. Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
@@ -93,7 +96,8 @@ def main():
     a, out = opt(a, "--out", conv=str)
     a, cachef_opt = opt(a, "--cache", conv=str)
     use_cache = "--no-cache" not in a
-    a = [v for v in a if v != "--no-cache"]
+    by_node = "--by-node" in a                   # sample mesh nodes uniformly (old: follows the mesh density)
+    a = [v for v in a if v not in ("--no-cache", "--by-node")]
     three = "--3d" in a
     fixed = "--fixed" in a                       # the same bed positions in every frame (fields interpolated onto them)
     a = [v for v in a if v not in ("--3d", "--fixed")]
@@ -146,7 +150,7 @@ def main():
     # are new or whose pack changed; with --fixed the positions are kept. The cache is valid for the same sampling options.
     out = out or os.path.join(os.path.dirname(files[0]), f"tau_u_anim{'_3d_' + zsel if three else ''}_c{csel}{'_fixed' if fixed else ''}.html")
     cachef = cachef_opt or (os.path.splitext(out)[0] + "_cache.npz")
-    ckey = repr((n, seed, fixed, tuple(xwin) if xwin else None, round(fco, 12), dT, cap))
+    ckey = repr((n, seed, fixed, tuple(xwin) if xwin else None, round(fco, 12), dT, cap, by_node))
     cache = {}
     fx = fy = None                                # --fixed: the sampled positions (km), chosen on the first frame
     if use_cache and os.path.exists(cachef):
@@ -186,10 +190,6 @@ def main():
         vx, vy, vz, T, mask = (g(nm) for nm in NEED)
         u = np.sqrt(vx ** 2 + vy ** 2 + (vz if vz is not None else 0.0) ** 2)
         if fixed:
-            if fx is None:
-                s0 = np.flatnonzero((mask >= 0) & (u > 0) & ((x >= xwin[0]) & (x <= xwin[1]) if xwin else True))
-                s0 = rng.choice(s0, min(n, len(s0)), replace=False)
-                fx, fy = x[s0], y[s0]
             if f not in tricache:                 # one mesh per pack (a remesh starts a new segment / pack)
                 from matplotlib.tri import Triangulation
                 tricache.clear()
@@ -197,6 +197,23 @@ def main():
                 tricache[f] = (tri, tri.get_trifinder())
             from matplotlib.tri import LinearTriInterpolator
             tri, tf_ = tricache[f]
+            if fx is None:
+                okn = (mask >= 0) & (u > 0) & ((x >= xwin[0]) & (x <= xwin[1]) if xwin else True)
+                if by_node:
+                    s0 = rng.choice(np.flatnonzero(okn), min(n, int(okn.sum())), replace=False)
+                    fx, fy = x[s0], y[s0]
+                else:                             # uniform in area: random (x, y) over the grounded bed of this frame
+                    x0_, x1_ = (xwin if xwin else (x[okn].min(), x[okn].max()))
+                    y0_, y1_ = y.min(), y.max()
+                    gm = LinearTriInterpolator(tri, mask, trifinder=tf_)
+                    got_x, got_y, tries = [], [], 0
+                    while sum(len(v) for v in got_x) < n and tries < 50:
+                        cx = rng.uniform(x0_, x1_, 4 * n); cy = rng.uniform(y0_, y1_, 4 * n)
+                        mv = np.asarray(gm(cx, cy).filled(np.nan))
+                        keep = np.isfinite(mv) & (mv >= -1e-6)
+                        got_x.append(cx[keep]); got_y.append(cy[keep]); tries += 1
+                    fx, fy = np.concatenate(got_x)[:n], np.concatenate(got_y)[:n]
+                print(f"--fixed: {len(fx)} positions, {'random nodes' if by_node else 'uniform in area over the grounded bed'}")
             ip = lambda v: np.asarray(LinearTriInterpolator(tri, v, trifinder=tf_)(fx, fy).filled(np.nan), float)
             u, T, mask = ip(u), ip(T), ip(mask)
             x, y = fx, fy
@@ -215,7 +232,22 @@ def main():
                 sel &= (x >= xwin[0]) & (x <= xwin[1])
             idx = np.flatnonzero(sel)
             if len(idx) > n:
-                idx = rng.choice(idx, n, replace=False)
+                if by_node:
+                    idx = rng.choice(idx, n, replace=False)
+                else:                             # uniform in area: random positions, each taking its nearest selected node
+                    from scipy.spatial import cKDTree      # (a node is picked with probability ~ its Voronoi area)
+                    kd = cKDTree(np.c_[x[idx], y[idx]])
+                    x0_, x1_ = x[idx].min(), x[idx].max()
+                    y0_, y1_ = y[idx].min(), y[idx].max()
+                    chosen, tries = set(), 0
+                    while len(chosen) < n and tries < 50:
+                        _, j_ = kd.query(np.c_[rng.uniform(x0_, x1_, 2 * n), rng.uniform(y0_, y1_, 2 * n)])
+                        for jj in j_:
+                            if len(chosen) >= n:
+                                break
+                            chosen.add(int(jj))
+                        tries += 1
+                    idx = idx[np.array(sorted(chosen))]
         d = dict(t=m, tt=t, u=u[idx], tau=tau[idx], T=Tr[idx], x=x[idx], y=y[idx])
         okm = np.isfinite(d["u"]) & np.isfinite(d["tau"])
         lu = np.log10(np.maximum(d["u"][okm], 1e-6))
