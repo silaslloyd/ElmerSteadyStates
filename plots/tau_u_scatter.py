@@ -6,7 +6,9 @@ or Kyrke-Smith et al. (2014) do?
     python3 plots/tau_u_scatter.py FRAMES_seg*.npz --t YEARS [--n 5000] [--x XMIN XMAX] [--config CONFIG.toml]
                                     [--seed 0] [--3d] [--out FILE.html]
 
---3d [--z taud|ratio|H|x|y|T]: a 3D scatter instead: |u_b|, tau_b (log) and the third quantity, coloured by T_b - T_m.
+--color T|x|y: the point colour (default T_b - T_m).
+--3d [--z x|y|taud|ratio|H|T]: a 3D scatter instead: |u_b|, tau_b (log) and the third quantity (default x: the bed
+  itself as the parameter, so the (u, tau) cloud opens into the curved sheet it is).
   taud (default): the driving stress rho_i g H |grad s| (surface gradient of a linear interpolant on the surface nodes,
   H = surface - base of the same column); ratio: tau_b / tau_d (1 = the bed carries the local driving stress; grey
   plane). T is the sliding law itself (the points lie in a plane: tau_b is computed from u and T).
@@ -56,7 +58,8 @@ def main():
     a, out = opt(a, "--out", conv=str)
     three = "--3d" in a                          # a 3D scatter: u, tau and a third quantity (--z), coloured by T_b - T_m
     a = [v for v in a if v != "--3d"]
-    a, zsel = opt(a, "--z", conv=str, default="taud")
+    a, zsel = opt(a, "--z", conv=str, default="x")
+    a, csel = opt(a, "--color", conv=str, default="T")   # point colour: T (T_b - T_m), x, y
     files = [f for p in a for f in (sorted(glob.glob(p)) or [p])]
     if not files or t_want is None:
         raise SystemExit(__doc__)
@@ -123,6 +126,14 @@ def main():
     us, ts_, Ts, xs, ys = u[idx], tau[idx], Tr[idx], x[idx], y[idx]
     tds = taud[idx] if taud is not None else None
     Hs = H[idx] if H is not None else None
+    if csel == "x":
+        cdict = dict(color=xs, colorscale="Viridis", colorbar=dict(title="x (km)"))
+    elif csel == "y":
+        cdict = dict(color=ys, colorscale="Twilight", colorbar=dict(title="y (km)"))
+    elif csel == "T":
+        cdict = dict(color=np.maximum(Ts, -2.0), colorscale="RdBu", cmin=-2.0, cmax=0.0, colorbar=dict(title="T_b - T_m (K)"))
+    else:
+        raise SystemExit("--color T | x | y")
     q = ts_ * 1e3 * us / YR * 1e3                                                     # frictional heat, mW/m^2
     temp = Ts >= -1e-3
     print(f"temperate {temp.sum()} ({100 * temp.mean():.0f}%), u {np.percentile(us, 5):.3g} .. {np.percentile(us, 95):.3g} m/yr "
@@ -163,8 +174,8 @@ def main():
                   f"; {(~ok3).sum()} nodes without a value left out")
         fig = go.Figure()
         fig.add_trace(go.Scatter3d(x=us[ok3], y=ts_[ok3], z=zv[ok3], mode="markers", name=f"bed nodes ({ok3.sum()})",
-                                   marker=dict(size=2, color=np.maximum(Ts[ok3], -2.0), colorscale="RdBu", cmin=-2.0, cmax=0.0,
-                                               colorbar=dict(title="T_b - T_m (K)"), opacity=0.8),
+                                   marker=dict(size=2, opacity=0.8, **{k_: (v_[ok3] if k_ == "color" else v_)
+                                                                                  for k_, v_ in cdict.items()}),
                                    hovertext=[f"x {a_:.1f} km, y {b_:.1f} km<br>u {c_:.3g} m/yr, tau {d_:.3g} kPa<br>"
                                               f"T_b - T_m {e_:.3f} K, {zsel} {f_:.3g}"
                                               for a_, b_, c_, d_, e_, f_ in zip(xs[ok3], ys[ok3], us[ok3], ts_[ok3], Ts[ok3], zv[ok3])],
@@ -175,19 +186,18 @@ def main():
                                     z=[1, 1, 1, 1], i=[0, 0], j=[1, 2], k=[2, 3], opacity=0.15, color="grey",
                                     name="tau_b = tau_d", showlegend=True))
         fig.update_layout(title=f"tau_b, |u_b| and {zsel} at {ok3.sum()} grounded bed nodes, t = {t:g} yr ({os.path.basename(f)})",
-                          template="plotly_white", height=850,
+                          template="plotly_white", height=850, legend=dict(orientation="h", x=0, y=-0.05),
                           scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)"),
                                      yaxis=dict(type="log", title="tau_b (kPa)"),
                                      zaxis=dict(type=ztype, title=ztitle),
                                      camera=dict(eye=dict(x=1.6, y=-1.6, z=0.9))))
-        out = out or os.path.join(os.path.dirname(f), f"tau_u_{zsel}_t{int(round(t))}.html")
+        out = out or os.path.join(os.path.dirname(f), f"tau_u_{zsel}_c{csel}_t{int(round(t))}.html")
         fig.write_html(out, include_plotlyjs="cdn")
         print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
         return
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=us, y=ts_, mode="markers", name=f"bed nodes ({len(idx)})",
-                               marker=dict(size=4, color=np.maximum(Ts, -2.0), colorscale="RdBu", cmin=-2.0, cmax=0.0,
-                                           colorbar=dict(title="T_b - T_m (K)"), opacity=0.7),
+                               marker=dict(size=4, opacity=0.7, **cdict),
                                hovertext=[f"x {a_:.1f} km, y {b_:.1f} km<br>u {c_:.3g} m/yr, tau {d_:.3g} kPa<br>"
                                           f"T_b - T_m {e_:.3f} K, friction heat {h_:.3g} mW/m2"
                                           for a_, b_, c_, d_, e_, h_ in zip(xs, ys, us, ts_, Ts, q)],
@@ -205,7 +215,7 @@ def main():
     fig.update_xaxes(type="log", title="basal speed |u_b| (m/yr)")
     fig.update_yaxes(type="log", title="basal shear stress tau_b (kPa)", range=[np.log10(lo), np.log10(hi)])
     fig.update_layout(title=f"tau_b against |u_b| at {len(idx)} grounded bed nodes, t = {t:g} yr ({os.path.basename(f)})",
-                      template="plotly_white", height=750,
+                      template="plotly_white", height=800, legend=dict(orientation="h", x=0, y=-0.15),
                       updatemenus=[dict(type="buttons", direction="right", x=1.0, xanchor="right", y=1.08,
                                         buttons=[dict(label="log-log", method="relayout",
                                                       args=[{"xaxis.type": "log", "yaxis.type": "log",
