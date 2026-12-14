@@ -3,7 +3,7 @@
 with a time slider and play / pause buttons. 2D (tau, u; log-log) or --3d (u, tau and x, y or T_b - T_m).
 
     python3 plots/tau_u_anim.py FRAMES_seg*.npz [--every-yr 1000] [--tmin T] [--tmax T] [--n 8000] [--x XMIN XMAX]
-                                [--3d [--z x|y|T]] [--color T|x|y] [--fixed [--substeps K]] [--config CONFIG.toml] [--seed 0] [--ms 400]
+                                [--3d [--z x|y|T]] [--color T|x|y] [--fixed [--substeps K] [--traj M]] [--config CONFIG.toml] [--seed 0] [--ms 400]
                                 [--out FILE.html]
 
 FRAMES: the job_frames / vtu_frames packs (e.g. work/coarse_rect_gl549/ks_old_seg*.npz ks_new_seg*.npz). For each multiple
@@ -17,7 +17,9 @@ them; a position under floating ice at some time is left out of that frame), so 
 bed; positions are kept in the same order with NaN where not grounded, so point i is the same place in every
 frame. In 2D plotly then slides each point between frames when playing. --substeps K (with --fixed): K frames
 interpolated in time between consecutive outputs (u and tau linear in log, T linear) for a smooth 3D animation (plotly
-does not tween 3D). --ms: frame duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
+does not tween 3D). --traj M (with --fixed, default 150, 0: none): the paths of M of the fixed points (those grounded
+in at least half the frames), the whole run as faint grey lines and, growing frame by frame, the path up to the
+current time (3D: coloured by T_b - T_m; 2D: dark). --ms: frame duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
 numbers).
 """
 import glob
@@ -57,7 +59,8 @@ def main():
     a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
     a, seed = opt(a, "--seed", conv=int, default=0)
     a, ms = opt(a, "--ms", conv=int, default=400)
-    a, substeps = opt(a, "--substeps", conv=int, default=0)   # --fixed: frames interpolated in time between the outputs
+    a, substeps = opt(a, "--substeps", conv=int, default=0)
+    a, ntraj = opt(a, "--traj", conv=int, default=150)        # --fixed: trajectories of this many points (0: none)   # --fixed: frames interpolated in time between the outputs
     a, out = opt(a, "--out", conv=str)
     three = "--3d" in a
     fixed = "--fixed" in a                       # the same bed positions in every frame (fields interpolated onto them)
@@ -204,6 +207,26 @@ def main():
 
     import plotly.graph_objects as go
     d0 = data[0]
+    # trajectories (--fixed): ntraj of the fixed points, those grounded in most frames first; paths as one trace with NaN breaks
+    tj = None
+    if fixed and ntraj > 0:
+        U = np.array([d["u"] for d in data]); TA = np.array([d["tau"] for d in data]); TT = np.array([d["T"] for d in data])
+        ZZ = TT if zsel == "T" else np.broadcast_to(np.asarray(d0[zsel]), U.shape)
+        valid = np.isfinite(U).sum(0)
+        cand_ = np.flatnonzero(valid >= max(2, int(0.5 * len(data))))
+        sel_ = rng.choice(cand_, min(ntraj, len(cand_)), replace=False) if len(cand_) else np.array([], int)
+        tj = dict(U=U[:, sel_], TA=TA[:, sel_], Z=ZZ[:, sel_], T=TT[:, sel_])
+        print(f"trajectories: {len(sel_)} points")
+
+    def paths(upto, three_):
+        """the trajectories over frames 0 .. upto, joined into one trace's arrays (NaN between points)"""
+        cut = slice(0, upto + 1)
+        nan = np.full((1, tj["U"].shape[1]), np.nan)
+        X_ = np.vstack([tj["U"][cut], nan]).T.ravel()
+        Y_ = np.vstack([tj["TA"][cut], nan]).T.ravel()
+        Z_ = np.vstack([tj["Z"][cut], nan]).T.ravel()
+        C_ = np.vstack([np.maximum(tj["T"][cut], -2.0), nan]).T.ravel()
+        return r4(X_), r4(Y_), r4(Z_), np.nan_to_num(C_, nan=-1.0)
     if three:
         def pts(d):
             return go.Scatter3d(x=r4(d["u"]), y=r4(d["tau"]), z=r4(d[zsel] if zsel != "T" else d["T"]), mode="markers",
@@ -214,9 +237,21 @@ def main():
         if zlaw is not None:
             traces.append(go.Scatter3d(x=ug, y=fco * ug * 1e3, z=zlaw, mode="lines", line=dict(color="#1f78b4", width=5),
                                        name="temperate law tau = fcoeff u"))
+        upd = [0]
+        if tj is not None:
+            X_, Y_, Z_, C_ = paths(len(data) - 1, True)
+            traces.append(go.Scatter3d(x=X_, y=Y_, z=Z_, mode="lines", line=dict(color="rgba(120,120,120,0.25)", width=1),
+                                       name=f"trajectories ({tj['U'].shape[1]} points, whole run)", hoverinfo="skip"))
+
+            def trail(k_):
+                X_, Y_, Z_, C_ = paths(k_, True)
+                return go.Scatter3d(x=X_, y=Y_, z=Z_, mode="lines", name="trajectories up to t", hoverinfo="skip",
+                                    line=dict(color=C_, colorscale="RdBu", cmin=-2.0, cmax=0.0, width=3))
+            traces.append(trail(0))
+            upd.append(len(traces) - 1)
         fig = go.Figure(data=traces)
-        frames = [go.Frame(name=f"{d['t']:.0f}", data=[pts(d)], traces=[0],
-                           layout=dict(title=f"tau_b, |u_b| and {zsel}: t = {d['t']:.0f} yr")) for d in data]
+        frames = [go.Frame(name=f"{d['t']:.0f}", data=[pts(d)] + ([trail(k_)] if tj is not None else []), traces=upd,
+                           layout=dict(title=f"tau_b, |u_b| and {zsel}: t = {d['t']:.0f} yr")) for k_, d in enumerate(data)]
         zr = {"x": rngs["x"], "y": rngs["y"], "T": (-2.0, 0.05)}[zsel]
         fig.update_layout(scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)]),
                                      yaxis=dict(type="log", title="tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)]),
@@ -238,9 +273,22 @@ def main():
         for qq in (10, 30, 100):
             traces.append(go.Scatter(x=ug, y=qq * 1e-3 * YR / ug / 1e3, mode="lines", line=dict(color="grey", width=1, dash="dot"),
                                      name=f"tau u = {qq} mW/m2"))
+        upd = [0, 1]
+        if tj is not None:
+            X_, Y_, _, _ = paths(len(data) - 1, False)
+            traces.append(go.Scatter(x=X_, y=Y_, mode="lines", line=dict(color="rgba(120,120,120,0.3)", width=1),
+                                     name=f"trajectories ({tj['U'].shape[1]} points, whole run)", hoverinfo="skip"))
+
+            def trail(k_):
+                X_, Y_, _, _ = paths(k_, False)
+                return go.Scatter(x=X_, y=Y_, mode="lines", line=dict(color="rgba(30,30,30,0.8)", width=1.5),
+                                  name="trajectories up to t", hoverinfo="skip")
+            traces.append(trail(0))
+            upd.append(len(traces) - 1)
         fig = go.Figure(data=traces)
-        frames = [go.Frame(name=f"{d['t']:.0f}", data=[pts(d), medtr(d)], traces=[0, 1],
-                           layout=dict(title=f"tau_b against |u_b|: t = {d['t']:.0f} yr")) for d in data]
+        frames = [go.Frame(name=f"{d['t']:.0f}", data=[pts(d), medtr(d)] + ([trail(k_)] if tj is not None else []),
+                           traces=upd, layout=dict(title=f"tau_b against |u_b|: t = {d['t']:.0f} yr"))
+                  for k_, d in enumerate(data)]
         fig.update_xaxes(type="log", title="basal speed |u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)])
         fig.update_yaxes(type="log", title="basal shear stress tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)])
         fig.update_layout(height=820)
