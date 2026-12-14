@@ -21,7 +21,10 @@ does not tween 3D); the frames lie on smooth curves in time (PCHIP through all t
 straight segments. --traj M (with --fixed, default 150, 0: none): the paths of M of the fixed points (those grounded
 in at least half the frames), the whole run as faint grey lines and, growing frame by frame, the path up to the
 current time (3D: coloured by T_b - T_m; 2D: dark); each path is a smooth curve in time through the outputs (PCHIP,
---traj-res points per interval, default 12). --ms: frame duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
+--traj-res points per interval, default 12). --ms: frame duration when playing (ms).
+Cache: the per-output samples are kept in OUT's name + _cache.npz (--cache FILE elsewhere, --no-cache: off); a rerun
+recomputes only new outputs (or those whose pack changed) and keeps the --fixed positions. Other --n / --seed / --fixed /
+--x: the cache is rebuilt. Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
 numbers).
 """
 import glob
@@ -88,6 +91,9 @@ def main():
     a, ntraj = opt(a, "--traj", conv=int, default=150)        # --fixed: trajectories of this many points (0: none)
     a, tres = opt(a, "--traj-res", conv=int, default=12)      # trajectory points per interval between outputs   # --fixed: frames interpolated in time between the outputs
     a, out = opt(a, "--out", conv=str)
+    a, cachef_opt = opt(a, "--cache", conv=str)
+    use_cache = "--no-cache" not in a
+    a = [v for v in a if v != "--no-cache"]
     three = "--3d" in a
     fixed = "--fixed" in a                       # the same bed positions in every frame (fields interpolated onto them)
     a = [v for v in a if v not in ("--3d", "--fixed")]
@@ -136,17 +142,48 @@ def main():
     print(f"{len(picks)} frames: {picks[0][0]:g} .. {picks[-1][0]:g} yr every {every:g}")
 
     rng = np.random.default_rng(seed)
+    # the per-output results cached beside the page (--cache FILE; --no-cache): a rerun recomputes only the outputs that
+    # are new or whose pack changed; with --fixed the positions are kept. The cache is valid for the same sampling options.
+    out = out or os.path.join(os.path.dirname(files[0]), f"tau_u_anim{'_3d_' + zsel if three else ''}_c{csel}{'_fixed' if fixed else ''}.html")
+    cachef = cachef_opt or (os.path.splitext(out)[0] + "_cache.npz")
+    ckey = repr((n, seed, fixed, tuple(xwin) if xwin else None, round(fco, 12), dT, cap))
+    cache = {}
+    fx = fy = None                                # --fixed: the sampled positions (km), chosen on the first frame
+    if use_cache and os.path.exists(cachef):
+        try:
+            with np.load(cachef, allow_pickle=False) as c:
+                if str(c["key"]) == ckey:
+                    for nm in c.files:
+                        if nm.startswith("e_"):
+                            tag = nm[2:].split("__")[0]
+                            cache.setdefault(tag, {})[nm[2:].split("__")[1]] = c[nm]
+                    if fixed and "fx" in c.files:
+                        fx, fy = c["fx"], c["fy"]
+                else:
+                    print(f"cache {cachef}: other options, not used")
+        except Exception as e:                   # noqa: BLE001
+            print(f"cache {cachef} not read ({e})")
     data = []
     zcache, tricache = {}, {}
-    fx = fy = None                                # --fixed: the sampled positions (km), chosen on the first frame
+    NEED = ("base_vx", "base_vy", "base_vz", "base_T", "base_mask")
+    n_new = 0
     for m, (t, f, k) in picks:
-        if f not in zcache:
+        tag = f"{os.path.basename(f)}#{k}"
+        src = f"{os.path.abspath(f)}|{os.path.getmtime(f):.0f}|{k}"
+        ce = cache.get(tag)
+        if ce is not None and str(ce.get("src")) == src:
+            d = {nm: (ce[nm] if nm != "src" else None) for nm in ("u", "tau", "T", "x", "y", "bc", "med")}
+            d.update(t=m, tt=t)
+            data.append(d)
+            continue
+        if f not in zcache:                       # each pack read ONCE (z[name] reads the whole array every time)
             zcache.clear()
-            zcache[f] = np.load(f)
+            with np.load(f) as z:
+                zcache[f] = {nm: np.asarray(z[nm]) for nm in ("base_x", "base_y") + NEED if nm in z.files}
         z = zcache[f]
         x, y = z["base_x"] / 1e3, z["base_y"] / 1e3
-        g = lambda nm: np.asarray(z[nm][k], float) if nm in z.files else None
-        vx, vy, vz, T, mask = g("base_vx"), g("base_vy"), g("base_vz"), g("base_T"), g("base_mask")
+        g = lambda nm: np.asarray(z[nm][k], float) if nm in z else None
+        vx, vy, vz, T, mask = (g(nm) for nm in NEED)
         u = np.sqrt(vx ** 2 + vy ** 2 + (vz if vz is not None else 0.0) ** 2)
         if fixed:
             if fx is None:
@@ -156,9 +193,11 @@ def main():
             if f not in tricache:                 # one mesh per pack (a remesh starts a new segment / pack)
                 from matplotlib.tri import Triangulation
                 tricache.clear()
-                tricache[f] = Triangulation(x, y)
+                tri = Triangulation(x, y)
+                tricache[f] = (tri, tri.get_trifinder())
             from matplotlib.tri import LinearTriInterpolator
-            ip = lambda v: np.asarray(LinearTriInterpolator(tricache[f], v)(fx, fy).filled(np.nan), float)
+            tri, tf_ = tricache[f]
+            ip = lambda v: np.asarray(LinearTriInterpolator(tri, v, trifinder=tf_)(fx, fy).filled(np.nan), float)
             u, T, mask = ip(u), ip(T), ip(mask)
             x, y = fx, fy
         Tr = np.minimum(T - 273.15, 0.0)
@@ -193,6 +232,19 @@ def main():
         print(f"  {m:g} yr ({os.path.basename(f)} #{k}, t {t:g}): {sel.sum()} {'of the fixed positions grounded' if fixed else 'grounded nodes'}"
               f"{'' if fixed else f', {len(idx)} sampled'}, temperate {100 * temp.mean():.0f}%")
         data.append(d)
+        cache[tag] = dict(src=np.array(src), **{nm: d[nm] for nm in ("u", "tau", "T", "x", "y", "bc", "med")})
+        n_new += 1
+    print(f"{len(picks) - n_new} outputs from the cache, {n_new} computed")
+    if use_cache and n_new:
+        rec = {"key": np.array(ckey)}
+        if fixed and fx is not None:
+            rec.update(fx=fx, fy=fy)
+        for tag, ce in cache.items():
+            for nm, v in ce.items():
+                rec[f"e_{tag}__{nm}"] = np.asarray(v)
+        np.savez(cachef + ".tmp.npz", **rec)
+        os.replace(cachef + ".tmp.npz", cachef)
+        print(f"cache: {cachef} ({os.path.getsize(cachef) / 1e6:.1f} MB)")
 
     base = data                                  # the model outputs (the trajectories are drawn through these)
     tk = np.array([d["t"] for d in base], float)
@@ -346,7 +398,6 @@ def main():
                                         args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])])],
         sliders=[dict(active=0, x=0.12, len=0.88, y=-0.06, yanchor="top", currentvalue=dict(prefix="t = ", suffix=" yr"),
                       steps=steps)])
-    out = out or os.path.join(os.path.dirname(files[0]), f"tau_u_anim{'_3d_' + zsel if three else ''}_c{csel}{'_fixed' if fixed else ''}.html")
     fig.write_html(out, include_plotlyjs="cdn", auto_play=False)
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
 
