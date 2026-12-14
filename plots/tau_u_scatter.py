@@ -4,8 +4,10 @@ coupled model trace out a multi-valued (N-shaped) sliding relation, as the tripl
 or Kyrke-Smith et al. (2014) do?
 
     python3 plots/tau_u_scatter.py FRAMES_seg*.npz --t YEARS [--n 5000] [--x XMIN XMAX] [--config CONFIG.toml]
-                                    [--seed 0] [--3d] [--out FILE.html]
+                                    [--seed 0] [--by-node] [--3d] [--out FILE.html]
 
+Sampling: uniform in bed area (the node nearest each of uniformly random positions: Voronoi-area weights; accurate while
+--n is well below the number of coarse-mesh nodes); --by-node: nodes picked uniformly (follows the mesh density).
 --color T|x|y: the point colour (default T_b - T_m).
 --3d [--z x|y|taud|ratio|H|T]: a 3D scatter instead: |u_b|, tau_b (log) and the third quantity (default x: the bed
   itself as the parameter, so the (u, tau) cloud opens into the curved sheet it is).
@@ -56,6 +58,8 @@ def main():
     a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
     a, seed = opt(a, "--seed", conv=int, default=0)
     a, out = opt(a, "--out", conv=str)
+    by_node = "--by-node" in a                   # sample mesh nodes uniformly (follows the mesh density)
+    a = [v for v in a if v != "--by-node"]
     three = "--3d" in a                          # a 3D scatter: u, tau and a third quantity (--z), coloured by T_b - T_m
     a = [v for v in a if v != "--3d"]
     a, zsel = opt(a, "--z", conv=str, default="x")
@@ -121,7 +125,21 @@ def main():
     idx = np.flatnonzero(sel)
     rng = np.random.default_rng(seed)
     if len(idx) > n:
-        idx = rng.choice(idx, n, replace=False)
+        if by_node:
+            idx = rng.choice(idx, n, replace=False)
+        else:                                    # uniform in area: the node nearest each of uniformly random positions
+            from scipy.spatial import cKDTree     # (a node is picked with probability ~ its Voronoi area), as tau_u_anim.py
+            kd = cKDTree(np.c_[x[idx], y[idx]])
+            x0_, x1_, y0_, y1_ = x[idx].min(), x[idx].max(), y[idx].min(), y[idx].max()
+            chosen, tries = set(), 0
+            while len(chosen) < n and tries < 50:
+                _, j_ = kd.query(np.c_[rng.uniform(x0_, x1_, 2 * n), rng.uniform(y0_, y1_, 2 * n)])
+                for jj in j_:
+                    if len(chosen) >= n:
+                        break
+                    chosen.add(int(jj))
+                tries += 1
+            idx = idx[np.array(sorted(chosen))]
     print(f"{sel.sum()} grounded bed nodes{' in the x window' if xwin else ''}; {len(idx)} sampled")
     us, ts_, Ts, xs, ys = u[idx], tau[idx], Tr[idx], x[idx], y[idx]
     tds = taud[idx] if taud is not None else None
