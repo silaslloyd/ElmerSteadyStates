@@ -3,7 +3,7 @@
 with a time slider and play / pause buttons. 2D (tau, u; log-log) or --3d (u, tau and x, y or T_b - T_m).
 
     python3 plots/tau_u_anim.py FRAMES_seg*.npz [--every-yr 1000] [--tmin T] [--tmax T] [--n 8000] [--x XMIN XMAX]
-                                [--3d [--z x|y|T]] [--color T|x|y] [--config CONFIG.toml] [--seed 0] [--ms 400]
+                                [--3d [--z x|y|T]] [--color T|x|y] [--fixed] [--config CONFIG.toml] [--seed 0] [--ms 400]
                                 [--out FILE.html]
 
 FRAMES: the job_frames / vtu_frames packs (e.g. work/coarse_rect_gl549/ks_old_seg*.npz ks_new_seg*.npz). For each multiple
@@ -11,8 +11,10 @@ of --every-yr between the first and the last frame time (within --tmin .. --tmax
 step; a frame stands for one time only). tau_b from the model's sliding law at each node, as tau_u_scatter.py
 (tau = fcoeff min(exp(-(T - T_m)/dT), cap) |u_b|). --n nodes sampled per frame (the mesh changes where the run remeshed,
 so each frame samples its own nodes). Axis and colour ranges fixed over all frames. Overlays (2D): the median tau_b in
-bins of log u (per frame), the temperate law tau = fcoeff u and lines of constant friction heat (fixed). --ms: frame
-duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
+bins of log u (per frame), the temperate law tau = fcoeff u and lines of constant friction heat (fixed). --fixed: the same N bed positions in
+every frame (chosen at random on the first frame's grounded bed; u and T linearly interpolated from each frame's mesh onto
+them; a position under floating ice at some time is left out of that frame), so each point follows one place on the
+bed. --ms: frame duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
 numbers).
 """
 import glob
@@ -54,7 +56,8 @@ def main():
     a, ms = opt(a, "--ms", conv=int, default=400)
     a, out = opt(a, "--out", conv=str)
     three = "--3d" in a
-    a = [v for v in a if v != "--3d"]
+    fixed = "--fixed" in a                       # the same bed positions in every frame (fields interpolated onto them)
+    a = [v for v in a if v not in ("--3d", "--fixed")]
     a, zsel = opt(a, "--z", conv=str, default="x")
     a, csel = opt(a, "--color", conv=str, default="T")
     files = [f for p in a for f in (sorted(glob.glob(p)) or [p])]
@@ -101,7 +104,8 @@ def main():
 
     rng = np.random.default_rng(seed)
     data = []
-    zcache = {}
+    zcache, tricache = {}, {}
+    fx = fy = None                                # --fixed: the sampled positions (km), chosen on the first frame
     for m, (t, f, k) in picks:
         if f not in zcache:
             zcache.clear()
@@ -111,17 +115,34 @@ def main():
         g = lambda nm: np.asarray(z[nm][k], float) if nm in z.files else None
         vx, vy, vz, T, mask = g("base_vx"), g("base_vy"), g("base_vz"), g("base_T"), g("base_mask")
         u = np.sqrt(vx ** 2 + vy ** 2 + (vz if vz is not None else 0.0) ** 2)
+        if fixed:
+            if fx is None:
+                s0 = np.flatnonzero((mask >= 0) & (u > 0) & ((x >= xwin[0]) & (x <= xwin[1]) if xwin else True))
+                s0 = rng.choice(s0, min(n, len(s0)), replace=False)
+                fx, fy = x[s0], y[s0]
+            if f not in tricache:                 # one mesh per pack (a remesh starts a new segment / pack)
+                from matplotlib.tri import Triangulation
+                tricache.clear()
+                tricache[f] = Triangulation(x, y)
+            from matplotlib.tri import LinearTriInterpolator
+            ip = lambda v: np.asarray(LinearTriInterpolator(tricache[f], v)(fx, fy).filled(np.nan), float)
+            u, T, mask = ip(u), ip(T), ip(mask)
+            x, y = fx, fy
         Tr = np.minimum(T - 273.15, 0.0)
         fac = np.exp(-Tr / dT)
         if cap > 0:
             fac = np.minimum(fac, cap)
         tau = fco * fac * u * 1e3
-        sel = (mask >= 0) & np.isfinite(tau) & (u > 0)
-        if xwin:
-            sel &= (x >= xwin[0]) & (x <= xwin[1])
-        idx = np.flatnonzero(sel)
-        if len(idx) > n:
-            idx = rng.choice(idx, n, replace=False)
+        if fixed:                                 # positions under floating ice (or off the mesh) at this time: left out
+            sel = (mask >= -1e-6) & np.isfinite(tau) & (u > 0)
+            idx = np.flatnonzero(sel)
+        else:
+            sel = (mask >= 0) & np.isfinite(tau) & (u > 0)
+            if xwin:
+                sel &= (x >= xwin[0]) & (x <= xwin[1])
+            idx = np.flatnonzero(sel)
+            if len(idx) > n:
+                idx = rng.choice(idx, n, replace=False)
         d = dict(t=m, tt=t, u=u[idx], tau=tau[idx], T=Tr[idx], x=x[idx], y=y[idx])
         lu = np.log10(np.maximum(d["u"], 1e-6))
         edges = np.linspace(lu.min(), lu.max(), 31)
@@ -212,7 +233,7 @@ def main():
                                         args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])])],
         sliders=[dict(active=0, x=0.12, len=0.88, y=-0.06, yanchor="top", currentvalue=dict(prefix="t = ", suffix=" yr"),
                       steps=steps)])
-    out = out or os.path.join(os.path.dirname(files[0]), f"tau_u_anim{'_3d_' + zsel if three else ''}_c{csel}.html")
+    out = out or os.path.join(os.path.dirname(files[0]), f"tau_u_anim{'_3d_' + zsel if three else ''}_c{csel}{'_fixed' if fixed else ''}.html")
     fig.write_html(out, include_plotlyjs="cdn", auto_play=False)
     print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
 
