@@ -444,9 +444,21 @@ def main():
                                     line=dict(color=C_, colorscale="RdBu", cmin=-2.0, cmax=0.0, width=3))
             traces.append(trail(d0["t"]))
             upd.append(len(traces) - 1)
+        n3d = len(traces)                         # traces 0 .. n3d-1: the 3D view; the last: its 2D twin (tau against u)
+
+        def pts2(d, first=False):                # visible only set on the initial trace: a frame must not reset it
+            kw = dict(visible=False) if first else {}
+            return go.Scatter(x=r4(d["u"]), y=r4(d["tau"]), mode="markers", marker=marker(d, 4), customdata=custom(d),
+                              hovertemplate=hov, name="bed nodes (2D)", xaxis="x", yaxis="y", **kw)
+        traces.append(pts2(d0, True))
+        i2d = len(traces) - 1
+        upd.append(i2d)
         fig = go.Figure(data=traces)
-        frames = [go.Frame(name=f"{d['t']:.0f}", data=[pts(d)] + ([trail(d["t"])] if tj is not None else []), traces=upd,
+        frames = [go.Frame(name=f"{d['t']:.0f}",
+                           data=[pts(d)] + ([trail(d["t"])] if tj is not None else []) + [pts2(d)], traces=upd,
                            layout=dict(title=f"tau_b, |u_b| and {zsel}: t = {d['t']:.0f} yr")) for k_, d in enumerate(data)]
+        fig.update_xaxes(type="log", title="basal speed |u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)], visible=False)
+        fig.update_yaxes(type="log", title="basal shear stress tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)], visible=False)
         zr = {"x": rngs["x"], "y": rngs["y"], "T": (-2.0, 0.05)}[zsel]
         fig.update_layout(scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)]),
                                      yaxis=dict(type="log", title="tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)]),
@@ -510,21 +522,31 @@ def main():
     menus = list(fig.layout.updatemenus)
     if three and not surface:
         ax = "scene."
+        lin = {"type": "linear", "autorange": True}
         scale_btns = [dict(label="log", method="relayout",
                            args=[{"scene.xaxis.type": "log", "scene.yaxis.type": "log", "scene.xaxis.range": lr_u,
-                                  "scene.yaxis.range": lr_t}]),
+                                  "scene.yaxis.range": lr_t, "xaxis.type": "log", "yaxis.type": "log",
+                                  "xaxis.range": lr_u, "yaxis.range": lr_t}]),
                       dict(label="linear", method="relayout",
                            args=[{"scene.xaxis.type": "linear", "scene.yaxis.type": "linear",
-                                  "scene.xaxis.autorange": True, "scene.yaxis.autorange": True}])]
+                                  "scene.xaxis.autorange": True, "scene.yaxis.autorange": True,
+                                  "xaxis.type": "linear", "yaxis.type": "linear", "xaxis.autorange": True, "yaxis.autorange": True}])]
         menus.append(dict(type="buttons", direction="left", x=0.0, xanchor="left", y=1.06, yanchor="bottom", showactive=True,
                           buttons=scale_btns))
+        ntr = len(fig.data)
+        vis3 = [True] * (ntr - 1) + [False]
+        vis2 = [False] * (ntr - 1) + [True]
         menus.append(dict(type="buttons", direction="left", x=0.25, xanchor="left", y=1.06, yanchor="bottom", showactive=True,
-                          buttons=[dict(label="3D", method="relayout",
-                                        args=[{"scene.camera": dict(eye=dict(x=1.6, y=-1.6, z=0.9), up=dict(x=0, y=0, z=1),
-                                                                    projection=dict(type="perspective"))}]),
-                                   dict(label=f"2D (u-tau, no {zsel})", method="relayout",
-                                        args=[{"scene.camera": dict(eye=dict(x=0, y=0, z=2.5), up=dict(x=0, y=1, z=0),
-                                                                    center=dict(x=0, y=0, z=0), projection=dict(type="orthographic"))}])]))
+                          buttons=[dict(label="3D", method="update",
+                                        args=[{"visible": vis3}, {"scene.domain": {"x": [0, 1], "y": [0, 1]},
+                                                                  "scene.xaxis.visible": True, "scene.yaxis.visible": True,
+                                                                  "scene.zaxis.visible": True,
+                                                                  "xaxis.visible": False, "yaxis.visible": False}]),
+                                   dict(label=f"2D (tau against u, no {zsel})", method="update",
+                                        args=[{"visible": vis2}, {"scene.domain": {"x": [0, 0.001], "y": [0, 0.001]},
+                                                                  "scene.xaxis.visible": False, "scene.yaxis.visible": False,
+                                                                  "scene.zaxis.visible": False,
+                                                                  "xaxis.visible": True, "yaxis.visible": True}])]))
     elif not three:
         menus.append(dict(type="buttons", direction="left", x=0.0, xanchor="left", y=1.06, yanchor="bottom", showactive=True,
                           buttons=[dict(label="log", method="relayout",
