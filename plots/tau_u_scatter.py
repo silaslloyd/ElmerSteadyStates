@@ -4,7 +4,9 @@ coupled model trace out a multi-valued (N-shaped) sliding relation, as the tripl
 or Kyrke-Smith et al. (2014) do?
 
     python3 plots/tau_u_scatter.py FRAMES_seg*.npz --t YEARS [--n 5000] [--x XMIN XMAX] [--config CONFIG.toml]
-                                    [--seed 0] [--out FILE.html]
+                                    [--seed 0] [--3d] [--out FILE.html]
+
+--3d: a 3D scatter instead: |u_b|, tau_b (log) and T_b - T_m, coloured by x along the flow, with the temperate law at T = T_m
 
 FRAMES: packs of plots/job_frames.py / vtu_frames.py (base_x, base_y, base_vx/vy/vz, base_T, base_mask, frame_times);
 the frame nearest --t over all the packs is used. Grounded nodes: base_mask >= 0 (0 = the grounding line);
@@ -49,6 +51,8 @@ def main():
     a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
     a, seed = opt(a, "--seed", conv=int, default=0)
     a, out = opt(a, "--out", conv=str)
+    three = "--3d" in a                          # a 3D scatter: u, tau, T_b - T_m (colour: x along the flow)
+    a = [v for v in a if v != "--3d"]
     files = [f for p in a for f in (sorted(glob.glob(p)) or [p])]
     if not files or t_want is None:
         raise SystemExit(__doc__)
@@ -124,6 +128,26 @@ def main():
             print("median tau_b does not fall with u anywhere: no falling branch (single-valued)")
 
     import plotly.graph_objects as go
+    if three:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter3d(x=us, y=ts_, z=Ts, mode="markers", name=f"bed nodes ({len(idx)})",
+                                   marker=dict(size=2, color=xs, colorscale="Viridis", colorbar=dict(title="x (km)"), opacity=0.8),
+                                   hovertext=[f"x {a_:.1f} km, y {b_:.1f} km<br>u {c_:.3g} m/yr, tau {d_:.3g} kPa<br>"
+                                              f"T_b - T_m {e_:.3f} K" for a_, b_, c_, d_, e_ in zip(xs, ys, us, ts_, Ts)],
+                                   hoverinfo="text"))
+        ug = np.logspace(np.log10(max(us.min(), 1e-4)), np.log10(us.max() * 1.5), 100)
+        fig.add_trace(go.Scatter3d(x=ug, y=fco * ug * 1e3, z=np.zeros_like(ug), mode="lines",
+                                   name="temperate law tau = fcoeff u (T = T_m)", line=dict(color="#1f78b4", width=5)))
+        fig.update_layout(title=f"tau_b, |u_b| and T_b - T_m at {len(idx)} grounded bed nodes, t = {t:g} yr ({os.path.basename(f)})",
+                          template="plotly_white", height=850,
+                          scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)"),
+                                     yaxis=dict(type="log", title="tau_b (kPa)"),
+                                     zaxis=dict(title="T_b - T_m (K)"),
+                                     camera=dict(eye=dict(x=1.6, y=-1.6, z=0.9))))
+        out = out or os.path.join(os.path.dirname(f), f"tau_u_T_t{int(round(t))}.html")
+        fig.write_html(out, include_plotlyjs="cdn")
+        print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
+        return
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=us, y=ts_, mode="markers", name=f"bed nodes ({len(idx)})",
                                marker=dict(size=4, color=np.maximum(Ts, -2.0), colorscale="RdBu", cmin=-2.0, cmax=0.0,
