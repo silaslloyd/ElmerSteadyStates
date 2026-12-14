@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""tau_b against |u_b| at sampled grounded bed nodes (plots/tau_u_scatter.py), one frame every --every-yr years, on one page
+with a time slider and play / pause buttons. 2D (tau, u; log-log) or --3d (u, tau and x, y or T_b - T_m).
+
+    python3 plots/tau_u_anim.py FRAMES_seg*.npz [--every-yr 1000] [--tmin T] [--tmax T] [--n 8000] [--x XMIN XMAX]
+                                [--3d [--z x|y|T]] [--color T|x|y] [--config CONFIG.toml] [--seed 0] [--ms 400]
+                                [--out FILE.html]
+
+FRAMES: the job_frames / vtu_frames packs (e.g. work/coarse_rect_gl549/ks_old_seg*.npz ks_new_seg*.npz). For each multiple
+of --every-yr between the first and the last frame time (within --tmin .. --tmax) the frame nearest it (within half a
+step; a frame stands for one time only). tau_b from the model's sliding law at each node, as tau_u_scatter.py
+(tau = fcoeff min(exp(-(T - T_m)/dT), cap) |u_b|). --n nodes sampled per frame (the mesh changes where the run remeshed,
+so each frame samples its own nodes). Axis and colour ranges fixed over all frames. Overlays (2D): the median tau_b in
+bins of log u (per frame), the temperate law tau = fcoeff u and lines of constant friction heat (fixed). --ms: frame
+duration when playing (ms). Values are rounded to 4 significant digits to keep the page small (about n x frames x 5
+numbers).
+"""
+import glob
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+YR = 365.25 * 24 * 3600.0
+
+
+def opt(a, name, n=1, conv=float, default=None):
+    if name not in a:
+        return a, default
+    k = a.index(name)
+    v = [conv(x) for x in a[k + 1:k + 1 + n]]
+    return a[:k] + a[k + 1 + n:], (v[0] if n == 1 else v)
+
+
+def r4(v):
+    v = np.asarray(v, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        m = np.where(v != 0, np.floor(np.log10(np.abs(v))), 0)
+    return np.round(v / 10 ** (m - 3)) * 10 ** (m - 3)
+
+
+def main():
+    a = sys.argv[1:]
+    a, every = opt(a, "--every-yr", default=1000.0)
+    a, tmin = opt(a, "--tmin", default=-np.inf)
+    a, tmax = opt(a, "--tmax", default=np.inf)
+    a, n = opt(a, "--n", conv=int, default=8000)
+    a, xwin = opt(a, "--x", n=2)
+    a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
+    a, seed = opt(a, "--seed", conv=int, default=0)
+    a, ms = opt(a, "--ms", conv=int, default=400)
+    a, out = opt(a, "--out", conv=str)
+    three = "--3d" in a
+    a = [v for v in a if v != "--3d"]
+    a, zsel = opt(a, "--z", conv=str, default="x")
+    a, csel = opt(a, "--color", conv=str, default="T")
+    files = [f for p in a for f in (sorted(glob.glob(p)) or [p])]
+    if not files:
+        raise SystemExit(__doc__)
+    if zsel not in ("x", "y", "T") or csel not in ("x", "y", "T"):
+        raise SystemExit("--z x | y | T, --color T | x | y")
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib
+    with open(cfgf, "rb") as fh:
+        cfg = tomllib.load(fh)
+    case = cfg.get("case", {})
+    for k in ("slide_ybump", "slide_ydip", "slide_ymid", "slide_yside"):
+        if float(case.get(k, 0.0) or 0.0) != 0.0:
+            raise SystemExit(f"{cfgf}: [case] {k} = {case[k]}: a non-uniform friction factor, not applied here")
+    from ess.case import eval_lua_parameters
+    pf = os.path.join(ROOT, case.get("parameters") or "case/parameters_fine2x.lua")
+    P = eval_lua_parameters(pf)
+    fco, dT = float(P["fcoeff"]), float(P["dT"])
+    cap = float(cfg.get("lua", {}).get("ess_slide_maxfactor", 0.0) or 0.0)
+    print(f"sliding: fcoeff {fco:.4g} MPa yr/m, dT {dT:g} K, cap {cap:g}")
+
+    # every frame of every pack: (time, file, index); then the one nearest each multiple of `every`
+    cand = []
+    for f in files:
+        with np.load(f) as z:
+            for k, t in enumerate(np.asarray(z["frame_times"], float)):
+                cand.append((t, f, k))
+    if not cand:
+        raise SystemExit("no frames")
+    tc = np.array([c[0] for c in cand])
+    lo_m, hi_m = np.ceil(max(tc.min(), tmin) / every), np.floor(min(tc.max(), tmax) / every)
+    picks, used = [], set()
+    for m in np.arange(lo_m, hi_m + 1) * every:
+        i = int(np.argmin(np.abs(tc - m)))
+        if abs(tc[i] - m) <= every / 2 and i not in used:
+            used.add(i)
+            picks.append((m, cand[i]))
+    if not picks:
+        raise SystemExit(f"no frame near a multiple of {every:g} yr")
+    print(f"{len(picks)} frames: {picks[0][0]:g} .. {picks[-1][0]:g} yr every {every:g}")
+
+    rng = np.random.default_rng(seed)
+    data = []
+    zcache = {}
+    for m, (t, f, k) in picks:
+        if f not in zcache:
+            zcache.clear()
+            zcache[f] = np.load(f)
+        z = zcache[f]
+        x, y = z["base_x"] / 1e3, z["base_y"] / 1e3
+        g = lambda nm: np.asarray(z[nm][k], float) if nm in z.files else None
+        vx, vy, vz, T, mask = g("base_vx"), g("base_vy"), g("base_vz"), g("base_T"), g("base_mask")
+        u = np.sqrt(vx ** 2 + vy ** 2 + (vz if vz is not None else 0.0) ** 2)
+        Tr = np.minimum(T - 273.15, 0.0)
+        fac = np.exp(-Tr / dT)
+        if cap > 0:
+            fac = np.minimum(fac, cap)
+        tau = fco * fac * u * 1e3
+        sel = (mask >= 0) & np.isfinite(tau) & (u > 0)
+        if xwin:
+            sel &= (x >= xwin[0]) & (x <= xwin[1])
+        idx = np.flatnonzero(sel)
+        if len(idx) > n:
+            idx = rng.choice(idx, n, replace=False)
+        d = dict(t=m, tt=t, u=u[idx], tau=tau[idx], T=Tr[idx], x=x[idx], y=y[idx])
+        lu = np.log10(np.maximum(d["u"], 1e-6))
+        edges = np.linspace(lu.min(), lu.max(), 31)
+        bc, med = [], []
+        for i in range(30):
+            m_ = (lu >= edges[i]) & ((lu < edges[i + 1]) if i < 29 else (lu <= edges[i + 1]))
+            if m_.sum() >= 10:
+                bc.append(10 ** (0.5 * (edges[i] + edges[i + 1])))
+                med.append(float(np.median(d["tau"][m_])))
+        d["bc"], d["med"] = np.array(bc), np.array(med)
+        temp = d["T"] >= -1e-3
+        print(f"  {m:g} yr ({os.path.basename(f)} #{k}, t {t:g}): {sel.sum()} grounded nodes, {len(idx)} sampled, "
+              f"temperate {100 * temp.mean():.0f}%")
+        data.append(d)
+
+    allu = np.concatenate([d["u"] for d in data])
+    allt = np.concatenate([d["tau"] for d in data])
+    ulo, uhi = np.percentile(allu, 0.2) / 2, allu.max() * 1.5
+    tlo, thi = max(np.percentile(allt, 0.5) / 3, 1e-3), np.percentile(allt, 99.8) * 2
+    rngs = {"x": (min(d["x"].min() for d in data), max(d["x"].max() for d in data)),
+            "y": (min(d["y"].min() for d in data), max(d["y"].max() for d in data)), "T": (-2.0, 0.0)}
+    cols = {"x": ("Viridis", "x (km)"), "y": ("Twilight", "y (km)"), "T": ("RdBu", "T_b - T_m (K)")}
+
+    def cval(d):
+        return np.maximum(d["T"], -2.0) if csel == "T" else d[csel]
+
+    def marker(d, size):
+        return dict(size=size, opacity=0.75, color=r4(cval(d)), colorscale=cols[csel][0], cmin=rngs[csel][0],
+                    cmax=rngs[csel][1], colorbar=dict(title=cols[csel][1]))
+
+    custom = lambda d: np.c_[r4(d["x"]), r4(d["y"]), r4(d["T"])]
+    hov = "x %{customdata[0]} km, y %{customdata[1]} km<br>u %{x:.3g} m/yr, tau %{y:.3g} kPa<br>T_b - T_m %{customdata[2]} K<extra></extra>"
+
+    import plotly.graph_objects as go
+    d0 = data[0]
+    if three:
+        def pts(d):
+            return go.Scatter3d(x=r4(d["u"]), y=r4(d["tau"]), z=r4(d[zsel] if zsel != "T" else d["T"]), mode="markers",
+                                marker=marker(d, 2), customdata=custom(d), hovertemplate=hov, name="bed nodes")
+        ug = np.logspace(np.log10(ulo), np.log10(uhi), 60)
+        zlaw = {"T": np.zeros_like(ug)}.get(zsel)
+        traces = [pts(d0)]
+        if zlaw is not None:
+            traces.append(go.Scatter3d(x=ug, y=fco * ug * 1e3, z=zlaw, mode="lines", line=dict(color="#1f78b4", width=5),
+                                       name="temperate law tau = fcoeff u"))
+        fig = go.Figure(data=traces)
+        frames = [go.Frame(name=f"{d['t']:g}", data=[pts(d)], traces=[0],
+                           layout=dict(title=f"tau_b, |u_b| and {zsel}: t = {d['t']:g} yr")) for d in data]
+        zr = {"x": rngs["x"], "y": rngs["y"], "T": (-2.0, 0.05)}[zsel]
+        fig.update_layout(scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)]),
+                                     yaxis=dict(type="log", title="tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)]),
+                                     zaxis=dict(title={"x": "x (km)", "y": "y (km)", "T": "T_b - T_m (K)"}[zsel], range=list(zr)),
+                                     camera=dict(eye=dict(x=1.6, y=-1.6, z=0.9)), aspectmode="cube"),
+                          height=900)
+    else:
+        def pts(d):
+            return go.Scatter(x=r4(d["u"]), y=r4(d["tau"]), mode="markers", marker=marker(d, 4), customdata=custom(d),
+                              hovertemplate=hov, name="bed nodes")
+
+        def medtr(d):
+            return go.Scatter(x=r4(d["bc"]), y=r4(d["med"]), mode="lines+markers", line=dict(color="black", width=3),
+                              marker=dict(size=5, color="black"), name="median tau_b in bins of log u")
+        ug = np.logspace(np.log10(ulo), np.log10(uhi), 100)
+        traces = [pts(d0), medtr(d0),
+                  go.Scatter(x=ug, y=fco * ug * 1e3, mode="lines", line=dict(color="#1f78b4", width=2, dash="dash"),
+                             name="temperate law tau = fcoeff u")]
+        for qq in (10, 30, 100):
+            traces.append(go.Scatter(x=ug, y=qq * 1e-3 * YR / ug / 1e3, mode="lines", line=dict(color="grey", width=1, dash="dot"),
+                                     name=f"tau u = {qq} mW/m2"))
+        fig = go.Figure(data=traces)
+        frames = [go.Frame(name=f"{d['t']:g}", data=[pts(d), medtr(d)], traces=[0, 1],
+                           layout=dict(title=f"tau_b against |u_b|: t = {d['t']:g} yr")) for d in data]
+        fig.update_xaxes(type="log", title="basal speed |u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)])
+        fig.update_yaxes(type="log", title="basal shear stress tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)])
+        fig.update_layout(height=820)
+    fig.frames = frames
+    steps = [dict(method="animate", label=f"{d['t']:g}",
+                  args=[[f"{d['t']:g}"], dict(mode="immediate", frame=dict(duration=0, redraw=three), transition=dict(duration=0))])
+             for d in data]
+    fig.update_layout(
+        title=f"tau_b against |u_b|: t = {d0['t']:g} yr", template="plotly_white",
+        legend=dict(orientation="h", x=0, y=-0.22), margin=dict(b=160),
+        updatemenus=[dict(type="buttons", direction="left", x=0.0, xanchor="left", y=-0.08, yanchor="top", showactive=False,
+                          buttons=[dict(label="play", method="animate",
+                                        args=[None, dict(frame=dict(duration=ms, redraw=three), transition=dict(duration=0),
+                                                         fromcurrent=True, mode="immediate")]),
+                                   dict(label="pause", method="animate",
+                                        args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])])],
+        sliders=[dict(active=0, x=0.12, len=0.88, y=-0.06, yanchor="top", currentvalue=dict(prefix="t = ", suffix=" yr"),
+                      steps=steps)])
+    out = out or os.path.join(os.path.dirname(files[0]), f"tau_u_anim{'_3d_' + zsel if three else ''}_c{csel}.html")
+    fig.write_html(out, include_plotlyjs="cdn", auto_play=False)
+    print(f"-> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
+
+
+if __name__ == "__main__":
+    main()
