@@ -125,7 +125,7 @@ def main():
 
     import plotly.graph_objects as go
     fig = go.Figure()
-    fig.add_trace(go.Scattergl(x=us, y=ts_, mode="markers", name=f"bed nodes ({len(idx)})",
+    fig.add_trace(go.Scatter(x=us, y=ts_, mode="markers", name=f"bed nodes ({len(idx)})",
                                marker=dict(size=4, color=np.maximum(Ts, -2.0), colorscale="RdBu", cmin=-2.0, cmax=0.0,
                                            colorbar=dict(title="T_b - T_m (K)"), opacity=0.7),
                                hovertext=[f"x {a_:.1f} km, y {b_:.1f} km<br>u {c_:.3g} m/yr, tau {d_:.3g} kPa<br>"
