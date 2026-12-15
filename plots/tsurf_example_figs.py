@@ -13,7 +13,8 @@ sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, d
 the basal melt rate on each patch (mm/yr of ice; negative: refreezing), the sheet's source in that calculation; and
 DIR/PREFIX_water_flux.pdf/.png: the steady water flux q (m^2/yr, positive towards the grounding line) along the patch of the
 states named in --flux (comma-separated labels, default cons_mid); --flux-x A,B: only x = A .. B km (y range fitted to it); --flux-fit sqrt: a least-squares fit q = a - b sqrt(x - x_h)
-(x_h the state's transition) over that window, drawn black, a, b and R^2 in the legend
+(x_h the state's transition) over that window, drawn black, a, b and R^2 in the legend; --flux-fit sqrt0: q = -b sqrt(x - x_h)
+(zero at the transition, b only)
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
@@ -276,7 +277,7 @@ def main():
             ax.plot(xq_[ok_], qv_[ok_], color=col, ls=ls, label=txt)
             if it[2] is not None and it[3] is not None:
                 ax.axvline(it[3] - it[2], color=col, lw=0.6, ls=":", zorder=0)
-            if opts["--flux-fit"] == "sqrt" and it[2] is not None and it[3] is not None:
+            if opts["--flux-fit"] in ("sqrt", "sqrt0") and it[2] is not None and it[3] is not None:
                 # q = a - b sqrt(x - x_h), x_h the transition; least squares over the --flux-x window (else the whole patch)
                 xh_ = it[3] - it[2]
                 sel_ = ok_ & (xq_ > xh_)
@@ -285,13 +286,19 @@ def main():
                     sel_ &= (xq_ >= fa_) & (xq_ <= fb_)
                 if sel_.sum() >= 3:
                     r_ = np.sqrt(xq_[sel_] - xh_)
-                    A_ = np.c_[np.ones(sel_.sum()), -r_]
-                    (a_, b_), *_ = np.linalg.lstsq(A_, qv_[sel_], rcond=None)
+                    if opts["--flux-fit"] == "sqrt0":           # through zero at the transition: q = -b sqrt(x - x_h)
+                        A_ = np.c_[np.zeros(sel_.sum()), -r_]
+                        a_, b_ = 0.0, float(-np.sum(qv_[sel_] * r_) / np.sum(r_ ** 2))
+                    else:
+                        A_ = np.c_[np.ones(sel_.sum()), -r_]
+                        (a_, b_), *_ = np.linalg.lstsq(A_, qv_[sel_], rcond=None)
                     res_ = qv_[sel_] - A_ @ np.array([a_, b_])
                     r2_ = 1.0 - np.sum(res_ ** 2) / max(np.sum((qv_[sel_] - qv_[sel_].mean()) ** 2), 1e-30)
                     xf_ = np.linspace(xh_, xq_[sel_].max(), 300)
                     ax.plot(xf_, a_ - b_ * np.sqrt(xf_ - xh_), color="k", lw=0.8, ls="-", zorder=6,
-                            label=rf"fit $q = a - b\sqrt{{x - x_h}}$: $a$ = {a_:.3g} m$^2$ yr$^{{-1}}$, $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})")
+                            label=(rf"fit $q = -b\sqrt{{x - x_h}}$: $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})"
+                                   if opts["--flux-fit"] == "sqrt0" else
+                                   rf"fit $q = a - b\sqrt{{x - x_h}}$: $a$ = {a_:.3g} m$^2$ yr$^{{-1}}$, $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})"))
                     print(f"{it[0]}: fit q = a - b sqrt(x - x_h), x_h = {xh_:.3f} km, over {int(sel_.sum())} bins: a = {a_:.4g} m^2/yr, "
                           f"b = {b_:.4g} m^2/yr/km^0.5, R^2 = {r2_:.4f}")
                 else:
