@@ -14,7 +14,8 @@ the basal melt rate on each patch (mm/yr of ice; negative: refreezing), the shee
 DIR/PREFIX_water_flux.pdf/.png: the steady water flux q (m^2/yr, positive towards the grounding line) along the patch of the
 states named in --flux (comma-separated labels, default cons_mid); --flux-x A,B: only x = A .. B km (y range fitted to it); --flux-fit sqrt: a least-squares fit q = a - b sqrt(x - x_h)
 (x_h the state's transition) over that window, drawn black, a, b and R^2 in the legend; --flux-fit sqrt0: q = -b sqrt(x - x_h)
-(zero at the transition, b only)
+(zero at the transition, b only); --melt-x A,B / --melt-fit isqrt|isqrt_a: the same zoom and a fit m = -c/sqrt(x - x_h)
+(or a - c/sqrt(x - x_h)) for the melt-rate figure
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
@@ -88,7 +89,7 @@ def main():
     a = sys.argv[1:]
     opts = {"--out-dir": os.path.expanduser("~/Downloads"), "--name": None, "--width": "6.5", "--height": "2.6", "--xmax-bed": None,
             "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42",
-            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None, "--flux-fit": None}
+            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None, "--flux-fit": None, "--melt-x": None, "--melt-fit": None}
     for k in list(opts):
         if k in a:
             i = a.index(k); opts[k] = a[i + 1]; del a[i:i + 2]
@@ -252,6 +253,32 @@ def main():
             ax.plot(xm_[ok_], mv_[ok_] * 1e3, color=col, ls=ls, label=txt)
             if it[2] is not None and it[3] is not None:
                 ax.axvline(it[3] - it[2], color=col, lw=0.6, ls=":", zorder=0)
+            if opts["--melt-fit"] in ("isqrt", "isqrt_a") and it[2] is not None and it[3] is not None:
+                # m = -c / sqrt(x - x_h)  (isqrt: the derivative of q = -b sqrt(x - x_h), c = b / 2 in mm/yr, km)
+                # or m = a - c / sqrt(x - x_h)  (isqrt_a); least squares over the --melt-x window (else the whole patch)
+                xh_ = it[3] - it[2]
+                sel_ = ok_ & (xm_ > xh_)
+                if opts["--melt-x"]:
+                    fa_, fb_ = (float(v) for v in opts["--melt-x"].split(","))
+                    sel_ &= (xm_ >= fa_) & (xm_ <= fb_)
+                y_ = mv_[sel_] * 1e3
+                if sel_.sum() >= 3:
+                    r_ = 1.0 / np.sqrt(xm_[sel_] - xh_)
+                    if opts["--melt-fit"] == "isqrt":
+                        a_, c_ = 0.0, float(-np.sum(y_ * r_) / np.sum(r_ ** 2))
+                    else:
+                        (a_, c_), *_ = np.linalg.lstsq(np.c_[np.ones(len(r_)), -r_], y_, rcond=None)
+                    res_ = y_ - (a_ - c_ * r_)
+                    r2_ = 1.0 - np.sum(res_ ** 2) / max(np.sum((y_ - y_.mean()) ** 2), 1e-30)
+                    xf_ = np.linspace(xh_ + 1e-3 * (xm_[sel_].max() - xh_), xm_[sel_].max(), 400)
+                    lab_ = (rf"fit $m = -c/\sqrt{{x - x_h}}$: $c$ = {c_:.3g} mm yr$^{{-1}}$ km$^{{1/2}}$ ($R^2$ = {r2_:.3f})"
+                            if opts["--melt-fit"] == "isqrt" else
+                            rf"fit $m = a - c/\sqrt{{x - x_h}}$: $a$ = {a_:.3g} mm yr$^{{-1}}$, $c$ = {c_:.3g} mm yr$^{{-1}}$ km$^{{1/2}}$ ($R^2$ = {r2_:.3f})")
+                    ax.plot(xf_, a_ - c_ / np.sqrt(xf_ - xh_), color="k", lw=0.8, zorder=6, label=lab_)
+                    print(f"{it[0]}: melt fit ({opts['--melt-fit']}) x_h = {xh_:.3f} km over {int(sel_.sum())} bins: a = {a_:.4g} mm/yr, "
+                          f"c = {c_:.4g} mm/yr km^0.5, R^2 = {r2_:.4f} (the flux fit q = -b sqrt(x - x_h) implies c = b / 2)")
+                else:
+                    print(f"{it[0]}: too few bins for the melt fit")
             print(f"{it[0]}: melt {np.nanmin(mv_) * 1e3:.3g} .. {np.nanmax(mv_) * 1e3:.3g} mm/yr, mean {np.nanmean(mv_) * 1e3:.3g} mm/yr")
             drew_m = True
         if drew_m:
@@ -260,8 +287,18 @@ def main():
             ax.set_ylabel(r"basal melt rate $m$ (mm yr$^{-1}$)")
             xmin = float(opts["--sheet-xmin"]) if opts["--sheet-xmin"] else 0.0
             ax.set_xlim(xmin, xgl if xgl is not None else ax.get_xlim()[1])
+            if opts["--melt-x"]:                            # --melt-x A,B: zoom, y range from the lines inside (the fit can dive at x_h)
+                fa, fb = (float(v) for v in opts["--melt-x"].split(","))
+                ax.set_xlim(fa, fb)
+                vals_ = [mm[1][np.isfinite(mm[1]) & (mm[0] >= fa) & (mm[0] <= fb)] * 1e3 for _, mm in melts if mm is not None]
+                vals_ = np.concatenate([v for v in vals_ if len(v)]) if any(len(v) for v in vals_) else None
+                if vals_ is not None:
+                    lo_, hi_ = min(0.0, float(vals_.min())), max(0.0, float(vals_.max()))
+                    pad_ = 0.08 * (hi_ - lo_ or 1.0)
+                    ax.set_ylim(lo_ - pad_, hi_ + pad_)
             ax.minorticks_on()
-            ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=len(items), handlelength=2.6, columnspacing=1.2)
+            ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=1 if opts["--melt-fit"] else len(items), handlelength=2.6,
+                      columnspacing=1.2)
             for ext in ("pdf", "png"):
                 fig.savefig(os.path.join(opts["--out-dir"], f"{name}_melt_rate.{ext}"))
         plt.close(fig)
