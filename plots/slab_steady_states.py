@@ -81,7 +81,8 @@ def main():
 
     ax.set_xlabel(r"surface temperature $T_s$ (K)")
     ax.set_ylabel(r"bed temperature $T_b$ (K)")
-    x0, x1 = Ts_of(lo), max(Tsf, Ts_melt)
+    x0, x1 = min(Ts_of(lo), Ts_melt), max(Tsf, Ts_melt)
+    x0 -= 0.04 * (x1 - x0)
     ax.set_xlim(x0, x1 + 0.12 * (x1 - x0))
     ax.set_ylim(lo, Tm + 0.06 * (Tm - lo))
     ax.text(x1 + 0.11 * (x1 - x0), Tm, r"$T_m$", va="bottom", ha="right", fontsize=8, color="0.3")
