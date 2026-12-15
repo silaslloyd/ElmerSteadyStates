@@ -80,6 +80,7 @@ def main():
     ypts = []                                                   # the points and fits (not the error bars) set the lower limit
     for di, d in enumerate(D):
         col, mk, ls = STY[di % len(STY)]
+        zb = 2.0 + 2.0 * (len(D) - di)                          # the first run's points in front of the later ones
         k, sig, conv, nodes = d["k"], d["sig"] * 1e3, d["conv"], d["nodes"]
         err = np.asarray(d["err"], float) * 1e3
         pick = d["usable"] & (nodes == K)
@@ -103,20 +104,20 @@ def main():
             xf = np.linspace(kk.min(), kk.max(), 600)
             yf = fx(xf)
             j = int(np.argmax(yf))
-            ax.plot(xf, yf, ls, color=col, lw=1.1, zorder=2)
-            ax.plot(xf[j], yf[j], "*", ms=9, color=col, mec="k", mew=0.4, zorder=4)
+            ax.plot(xf, yf, ls, color=col, lw=1.1, zorder=zb)
+            ax.plot(xf[j], yf[j], "*", ms=9, color=col, mec="k", mew=0.4, zorder=zb + 1.5)
             print(f"{d['name']}: {fname} maximum at k = {xf[j]:.4f} rad/km (wavelength {2 * np.pi / xf[j]:.1f} km), "
                   f"sigma = {yf[j]:+.4f} /kyr (e-folding {1 / yf[j]:.2f} kyr)" if yf[j] > 0 else
                   f"{d['name']}: {fname} maximum at k = {xf[j]:.4f} rad/km, sigma = {yf[j]:+.4f} /kyr")
         eb = np.where(np.isfinite(err[idx]), err[idx], 0.0) * pmb.ERRSCALE        # sigma_err = Arnoldi residual / (|mu| T), x ERRSCALE
-        ax.errorbar(kk, ss, yerr=eb, fmt="none", ecolor=col, elinewidth=0.7, capsize=2.0, capthick=0.7, zorder=2.5)
+        ax.errorbar(kk, ss, yerr=eb, fmt="none", ecolor=col, elinewidth=0.7, capsize=2.0, capthick=0.7, zorder=zb + 0.5)
         if not np.any(eb > 0):
             print(f"{d['name']}: no error estimates in the table (sigma_err): no bars")
         else:
             print(f"{d['name']}: error bars up to {eb.max():.3g} /kyr" + (f" (x {pmb.ERRSCALE:g})" if pmb.ERRSCALE != 1 else ""))
-        ax.plot(kk[cc], ss[cc], mk, ms=4.5, color=col, mec="k", mew=0.4, zorder=3, label=d["name"])
+        ax.plot(kk[cc], ss[cc], mk, ms=4.5, color=col, mec="k", mew=0.4, zorder=zb + 1, label=d["name"])
         if (~cc).any():
-            ax.plot(kk[~cc], ss[~cc], mk, ms=4.5, mfc="white", mec=col, mew=0.9, zorder=3,
+            ax.plot(kk[~cc], ss[~cc], mk, ms=4.5, mfc="white", mec=col, mew=0.9, zorder=zb + 1,
                     label=None if cc.any() else d["name"])
         print(f"{d['name']}: {len(idx)} modes of the {K}-node family ({int(cc.sum())} converged)")
     if not nodiff and kmax_all > 0:
