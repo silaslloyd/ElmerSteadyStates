@@ -313,11 +313,20 @@ def main():
     ulo, uhi = np.percentile(allu, 0.2) / 2, allu.max() * 1.5
     tlo, thi = max(np.percentile(allt, 0.5) / 3, 1e-3), np.percentile(allt, 99.8) * 2
     rngs = {"x": (min(np.nanmin(d["x"]) for d in data), max(np.nanmax(d["x"]) for d in data)),
-            "y": (min(np.nanmin(d["y"]) for d in data), max(np.nanmax(d["y"]) for d in data)), "T": (-2.0, 0.0)}
+            "y": (min(np.nanmin(d["y"]) for d in data), max(np.nanmax(d["y"]) for d in data))}
+    _allT = np.concatenate([np.asarray(d["T"], float).ravel() for d in data])
+    _allT = _allT[np.isfinite(_allT)]
+    # T colours from the data (all frames): the 1st percentile (the coldest outliers saturate) .. the warmest value
+    TLO = float(np.percentile(_allT, 1)) if _allT.size else -2.0
+    THI = float(_allT.max()) if _allT.size else 0.0
+    if THI - TLO < 1e-6:
+        TLO = THI - 1e-3
+    rngs["T"] = (TLO, THI)
+    print(f"colour: T_b - T_m {TLO:.3f} .. {THI:.3f} K (data min {float(_allT.min()):.3f})")
     cols = {"x": ("Viridis", "x (km)"), "y": ("Twilight", "y (km)"), "T": ("RdBu", "T_b - T_m (K)")}
 
     def cval(d):
-        return np.maximum(d["T"], -2.0) if csel == "T" else d[csel]
+        return np.maximum(d["T"], TLO) if csel == "T" else d[csel]
 
     def marker(d, size):
         return dict(size=size, opacity=0.75, color=r4(cval(d)), colorscale=cols[csel][0], cmin=rngs[csel][0],
@@ -352,7 +361,7 @@ def main():
         X_ = np.vstack([tj["U"][cut], nan]).T.ravel()
         Y_ = np.vstack([tj["TA"][cut], nan]).T.ravel()
         Z_ = np.vstack([tj["Z"][cut], nan]).T.ravel()
-        C_ = np.vstack([np.maximum(tj["T"][cut], -2.0), nan]).T.ravel()
+        C_ = np.vstack([np.maximum(tj["T"][cut], TLO), nan]).T.ravel()
         return r4(X_), r4(Y_), r4(Z_), np.nan_to_num(C_, nan=-1.0)
     if three and surface:
         if not fixed:
@@ -376,9 +385,9 @@ def main():
         zof = lambda d: np.asarray(d["T"] if zsel == "T" else d[zsel], float)[keep]
 
         def mesh(d, first=False):
-            kw = dict(x=r4(L(d["u"])), y=r4(L(d["tau"])), z=r4(zof(d)), intensity=r4(np.maximum(np.asarray(d["T"])[keep], -2.0)))
+            kw = dict(x=r4(L(d["u"])), y=r4(L(d["tau"])), z=r4(zof(d)), intensity=r4(np.maximum(np.asarray(d["T"])[keep], TLO)))
             if first:
-                kw.update(i=tr_[:, 0], j=tr_[:, 1], k=tr_[:, 2], colorscale="RdBu", cmin=-2.0, cmax=0.0,
+                kw.update(i=tr_[:, 0], j=tr_[:, 1], k=tr_[:, 2], colorscale="RdBu", cmin=TLO, cmax=THI,
                           colorbar=dict(title="T_b - T_m (K)"), name="bed surface", showscale=True, flatshading=False,
                           lighting=dict(ambient=0.7, diffuse=0.5, specular=0.1), hoverinfo="skip")
             return go.Mesh3d(**kw)
@@ -441,7 +450,7 @@ def main():
             def trail(t_):
                 X_, Y_, Z_, C_ = paths(t_, True)
                 return go.Scatter3d(x=X_, y=Y_, z=Z_, mode="lines", name="trajectories up to t", hoverinfo="skip",
-                                    line=dict(color=C_, colorscale="RdBu", cmin=-2.0, cmax=0.0, width=3))
+                                    line=dict(color=C_, colorscale="RdBu", cmin=TLO, cmax=THI, width=3))
             traces.append(trail(d0["t"]))
             upd.append(len(traces) - 1)
         n3d = len(traces)                         # traces 0 .. n3d-1: the 3D view; the last: its 2D twin (tau against u)
