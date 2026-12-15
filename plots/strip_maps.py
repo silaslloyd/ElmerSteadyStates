@@ -123,8 +123,19 @@ def main():
     gy = np.arange(ally.min() / 1e3, ally.max() / 1e3 + res / 2, res)
     GX, GY = np.meshgrid(gx * 1e3, gy * 1e3)
     F0 = P3._frames(args[0])
-    W = float(F0["shift_width"]) if "shift_width" in F0 else P3.strip_width(allx, ally)   # shifted: the true width
-    print(f"grid {len(gx)} x {len(gy)} at {res:g} km, x {x0:g} .. {x1:g} km; strip width {W / 1e3:.2f} km")
+    # a SECTOR (configs/coarse_sector*.toml, normal or inverted, mirrored or cut): the maps on the true footprint (x, y;
+    # blank outside the wedge), streamlines traced in the unrolled sector (P3.streamlines_sector), sheet flow lines and
+    # the grounding-line distance periodic by the sector's rotation, the surface anomaly about the mean at each radius
+    sector = P3.is_sector(ally)
+    sector_a = P3.sector_angle(allx, ally) if sector else 0.0
+    if sector:
+        W = 0.0
+        GR = np.hypot(GX, GY)
+        print(f"grid {len(gx)} x {len(gy)} at {res:g} km, x {x0:g} .. {x1:g} km; SECTOR of {np.degrees(sector_a):.3f} deg "
+              f"(r {np.hypot(allx, ally).min() / 1e3:.1f} .. {np.hypot(allx, ally).max() / 1e3:.1f} km)")
+    else:
+        W = float(F0["shift_width"]) if "shift_width" in F0 else P3.strip_width(allx, ally)   # shifted: the true width
+        print(f"grid {len(gx)} x {len(gy)} at {res:g} km, x {x0:g} .. {x1:g} km; strip width {W / 1e3:.2f} km")
     tri_cache = {}
 
     def sampler(d):
@@ -148,7 +159,7 @@ def main():
         os.makedirs(cache, exist_ok=True)
         # everything a frame's maps and lines depend on besides the frame itself
         opts_key = repr((round(float(gx[0]), 6), round(float(gx[-1]), 6), len(gx), round(float(gy[0]), 6),
-                         round(float(gy[-1]), 6), len(gy), fsssa, skm, hkm, surf_panel, zs_panel, round(W, 3)))
+                         round(float(gy[-1]), 6), len(gy), fsssa, skm, hkm, surf_panel, zs_panel, round(W, 3), sector))
         nhit = 0
     for t, f, k in items:
         ckey = None
@@ -179,8 +190,17 @@ def main():
         m = {"surface speed": st(np.hypot(top["vx"], top["vy"]))}
         if zs_panel:                              # the surface elevation minus its mean across y at each x
             zs = st(top["v"])
-            with np.errstate(invalid="ignore"):
-                m["surface anomaly"] = (zs - np.nanmean(zs, axis=0, keepdims=True)).astype(np.float32)
+            if sector:                            # a sector: minus its mean along the arc at the same radius (res-wide bins)
+                rb = np.floor(GR / (res * 1e3)).astype(int)
+                ok_ = np.isfinite(zs)
+                sm = np.bincount(rb[ok_], zs[ok_], minlength=rb.max() + 1)
+                cn = np.bincount(rb[ok_], minlength=rb.max() + 1)
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    mean_r = sm / cn
+                m["surface anomaly"] = (zs - mean_r[rb]).astype(np.float32)
+            else:
+                with np.errstate(invalid="ignore"):
+                    m["surface anomaly"] = (zs - np.nanmean(zs, axis=0, keepdims=True)).astype(np.float32)
         m["basal speed"] = sb(np.hypot(base["vx"], base["vy"]))
         grounded = base["mask"] > -0.5 if "mask" in base else np.ones(len(base["x"]), bool)
         if "T" in base:
@@ -207,13 +227,16 @@ def main():
                 L["FS | SSA"] = lines_xy(*P3.contour(base["x"], base["y"], np.where(base["mask"] < -0.5, dist, 0.0),
                                                      fsssa, [])[:2])
         try:
-            sx, sy, _ = P3.streamlines(top if surf_panel else base, skm, W, periodic=True)
+            if sector:
+                sx, sy, _ = P3.streamlines_sector(top if surf_panel else base, skm)
+            else:
+                sx, sy, _ = P3.streamlines(top if surf_panel else base, skm, W, periodic=True)
             L["streamlines"] = lines_xy(sx, sy)
         except Exception as e:
             print(f"  no streamlines ({e})")
         if all(n in base for n in ("phi0", "N", "hw", "mask")):
             try:
-                fx, fy, _, _ = P3.sheet_flow_lines(base, hkm, 0.0, periodic=True)
+                fx, fy, _, _ = P3.sheet_flow_lines(base, hkm, sector_a, periodic=True)
                 L["sheet flow"] = lines_xy(fx, fy)
             except Exception as e:
                 print(f"  no sheet flow lines ({e})")
@@ -227,7 +250,8 @@ def main():
         print(f"{nhit} of {len(items)} frames from the cache {cache}")
     if dump:                                       # the chosen frames' maps and lines for plots/strip_maps_mpl.py (no page)
         for t, m, L in frames:
-            d = dict(t=float(t), gx=gx, gy=gy, strip_width_km=W / 1e3, frame_times=all_times)
+            d = dict(t=float(t), gx=gx, gy=gy, strip_width_km=W / 1e3, frame_times=all_times, sector=sector,
+                     sector_angle=sector_a)
             for n, v in m.items():
                 d["map::" + n] = v
             for n, (xs, ys) in L.items():
@@ -259,7 +283,8 @@ def main():
     if zs_panel:
         za = pool("surface anomaly")
         zm = float(np.percentile(np.abs(za), 99)) if za.size else 1.0
-        style["surface anomaly"] = dict(colorscale="RdBu_r", zmin=-zm, zmax=zm, title="Zs - mean over y (m)")
+        style["surface anomaly"] = dict(colorscale="RdBu_r", zmin=-zm, zmax=zm,
+                                        title="Zs - mean along the arc (m)" if sector else "Zs - mean over y (m)")
         print(f"surface anomaly colours -{zm:.3g} .. {zm:.3g} m (the 99th percentile of |anomaly|)")
     if "melt rate" in base_fields:
         mt = np.concatenate(melt_pool) if melt_pool and sum(len(a) for a in melt_pool) else pool("melt rate")
