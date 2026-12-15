@@ -83,6 +83,7 @@ def main():
     args, out = opt(args, "--out", conv=str)
     args, meltmax = opt(args, "--melt-max")
     args, tsel = opt(args, "--t")
+    args, tevery = opt(args, "--t-every")              # --t-every E: the frames nearest E, 2E, 3E, .. yr (with --dump: one file each)
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
     args, cache = opt(args, "--cache", conv=str)
     args, arrow_km = opt(args, "--sheet-arrow-km", default=4.0)
@@ -105,6 +106,14 @@ def main():
     all_times = np.array([it[0] for it in items])
     if tsel is not None:                           # --t YEARS: only the frame nearest that time (a page of one state)
         items = [min(items, key=lambda it: abs(it[0] - tsel))]
+    elif tevery:                                   # --t-every E: the frame nearest each multiple of E in the run
+        tt = np.arange(np.ceil(all_times[0] / tevery) * tevery, all_times[-1] + 1e-6, tevery)
+        pick = []
+        for t_ in tt:
+            it = min(items, key=lambda it: abs(it[0] - t_))
+            if abs(it[0] - t_) <= 0.5 * tevery and it not in pick:
+                pick.append(it)
+        items = pick
     print(f"{len(items)} frames, t {items[0][0]:g} .. {items[-1][0]:g} yr")
     # the grid: the window in x, all frames' y range
     allx = np.concatenate([P3._frames(f)["base_x"] for f in args]).astype(float)
@@ -216,16 +225,17 @@ def main():
         print(f"  t {t:g} yr: {', '.join(m)}; lines: {', '.join(L)}")
     if cache:
         print(f"{nhit} of {len(items)} frames from the cache {cache}")
-    if dump:                                       # the chosen frame's maps and lines for plots/strip_maps_mpl.py (no page)
-        t, m, L = frames[-1]
-        d = dict(t=float(t), gx=gx, gy=gy, strip_width_km=W / 1e3, frame_times=all_times)
-        for n, v in m.items():
-            d["map::" + n] = v
-        for n, (xs, ys) in L.items():
-            d["line_x::" + n] = np.array([np.nan if v is None else v for v in xs], float)
-            d["line_y::" + n] = np.array([np.nan if v is None else v for v in ys], float)
-        np.savez_compressed(dump, **d)
-        print(f"-> {dump} (t {t:g} yr: {', '.join(m)}; lines {', '.join(L)})")
+    if dump:                                       # the chosen frames' maps and lines for plots/strip_maps_mpl.py (no page)
+        for t, m, L in frames:
+            d = dict(t=float(t), gx=gx, gy=gy, strip_width_km=W / 1e3, frame_times=all_times)
+            for n, v in m.items():
+                d["map::" + n] = v
+            for n, (xs, ys) in L.items():
+                d["line_x::" + n] = np.array([np.nan if v is None else v for v in xs], float)
+                d["line_y::" + n] = np.array([np.nan if v is None else v for v in ys], float)
+            fn = dump if len(frames) == 1 else dump.replace(".npz", "") + f"_t{t:.0f}.npz"
+            np.savez_compressed(fn, **d)
+            print(f"-> {fn} (t {t:g} yr: {', '.join(m)}; lines {', '.join(L)})")
         return
 
     # colour ranges over all frames

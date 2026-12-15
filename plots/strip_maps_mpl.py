@@ -32,6 +32,8 @@ def main():
     ap.add_argument("--hw-max", type=float, default=None)
     ap.add_argument("--melt-max", type=float, default=None)
     ap.add_argument("--no-streamlines", action="store_true")
+    ap.add_argument("--sheet-every", type=int, default=2, help="draw every N-th sheet flow line (default 2)")
+    ap.add_argument("--sheet-arrow-km", type=float, default=25.0, help="an arrowhead every this many km along each drawn sheet flow line (0 = none)")
     ap.add_argument("--fs-ssa", action="store_true", help="draw the full-Stokes | SSA boundary too")
     ap.add_argument("--width", type=float, default=6.5)
     ap.add_argument("--out-dir", default="~/Downloads/strip_figs")
@@ -93,6 +95,34 @@ def main():
                 "cold | floating | temperate", "neither"
         return plt.get_cmap("viridis"), Normalize(float(fin.min()), float(fin.max())), name, "neither"
 
+    def sheet_lines(ax, lx, ly, col="#e07b00"):
+        """every --sheet-every-th flow line (traced upstream to downstream), with arrowheads every --sheet-arrow-km along it"""
+        brk = np.where(~np.isfinite(lx) | ~np.isfinite(ly))[0]
+        starts = np.r_[0, brk + 1]
+        ends = np.r_[brk, len(lx)]
+        segs = [(lx[s_:e_], ly[s_:e_]) for s_, e_ in zip(starts, ends) if e_ - s_ > 1]
+        for q, (sx, sy) in enumerate(segs):
+            if q % max(a.sheet_every, 1):
+                continue
+            inw = (sx >= x0) & (sx <= x1)
+            if inw.sum() < 2:
+                continue
+            ax.plot(sx, sy, color=col, lw=0.45, alpha=0.9, zorder=3)
+            if a.sheet_arrow_km <= 0:
+                continue
+            ds = np.hypot(np.diff(sx), np.diff(sy))
+            ds = np.where(ds > 5.0, 0.0, ds)                 # a jump across the periodic seam is not a length
+            s_ = np.r_[0.0, np.cumsum(ds)]
+            for sa in np.arange(0.5 * a.sheet_arrow_km, s_[-1], a.sheet_arrow_km):
+                j = int(np.searchsorted(s_, sa))
+                if j < 1 or j >= len(sx) or ds[j - 1] == 0:
+                    continue
+                if not (x0 <= sx[j] <= x1):
+                    continue
+                ax.annotate("", xy=(sx[j], sy[j]), xytext=(sx[j - 1], sy[j - 1]),
+                            arrowprops=dict(arrowstyle="-|>,head_length=0.5,head_width=0.25", color=col, lw=0.45,
+                                            mutation_scale=6, shrinkA=0, shrinkB=0), zorder=4)
+
     def draw_lines(ax, names, **kw):
         for nm in names:
             if nm in lines:
@@ -109,8 +139,8 @@ def main():
         pc = ax.pcolormesh(gx, gy, v, cmap=cm, norm=nm, shading="nearest", rasterized=True)
         if not a.no_streamlines and name in ("basal speed", "surface speed"):
             draw_lines(ax, ["streamlines"], color="white", lw=0.35, alpha=0.8)
-        if name == "water sheet":
-            draw_lines(ax, ["sheet flow"], color="#e07b00", lw=0.35, alpha=0.8)
+        if name == "water sheet" and "sheet flow" in lines:
+            sheet_lines(ax, *lines["sheet flow"])
         draw_lines(ax, ["cold/temperate"], color="#d01c8b", lw=0.7)
         draw_lines(ax, ["grounding line"], color="#e41a1c", lw=0.9)
         if a.fs_ssa:
@@ -131,9 +161,11 @@ def main():
          Line2D([], [], color="#d01c8b", lw=0.7, label="cold/temperate boundary")]
     if not a.no_streamlines and any(f in ("basal speed", "surface speed") for f in fields):
         h.append(Line2D([], [], color="0.55", lw=0.5, label="basal streamlines (white)"))
+    if "water sheet" in fields and "sheet flow" in lines:
+        h.append(Line2D([], [], color="#e07b00", lw=0.6, marker=">", ms=3, label="sheet flow"))
     if a.fs_ssa:
         h.append(Line2D([], [], color="#7b3294", lw=0.6, ls="--", label="full-Stokes | SSA"))
-    fig.legend(handles=h, loc="outside lower center", ncol=len(h), frameon=False, fontsize=7.5)
+    fig.legend(handles=h, loc="outside lower center", ncol=min(len(h), 4), frameon=False, fontsize=7.5)
     out_dir = os.path.expanduser(a.out_dir)
     os.makedirs(out_dir, exist_ok=True)
     name = a.name or f"strip_t{t:.0f}"
