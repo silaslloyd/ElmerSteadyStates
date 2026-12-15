@@ -3,10 +3,13 @@
 figure, all their bed temperatures T_b(x) (the ice base) on another. One line per state.
 
     python3 plots/tsurf_example_figs.py LABEL=STATE.npz [LABEL=STATE.npz ...] [--out-dir DIR] [--name PREFIX]
-                                        [--width IN] [--height IN] [--xmax-bed KM] [--inset-km KM] [--inset-loc X,Y,W,H]
+                                        [--width IN] [--height IN] [--xmax-bed KM] [--inset-km KM] [--inset-loc X,Y,W,H] [--D0 V] [--sheet-xmin KM]
 
 LABEL: cons_hydro | cons_mid | cons_thermal | inc_hydro | inc_thermal (the picks of jobs/tsurf_examples.py; they set the colour,
 line style and legend text) or any other text (drawn grey). Writes DIR/PREFIX_surface.pdf/.png and DIR/PREFIX_bed_temperature.pdf/.png
+and DIR/PREFIX_water_sheet.pdf/.png: each state's steady water sheet on its temperate patch (log h), as the consistency
+check computes it (patch_hydrology_cs, integrated upstream from the grounding line; x where a sheet ran dry or flooded; --D0: another
+sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, default 0)
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
@@ -30,10 +33,46 @@ STYLE = {   # label: (legend text, colour, line style, order)
 }
 
 
+def steady_sheet(path, D0=None, dx=250.0):
+    """the steady water sheet of a state's temperate patch, as the consistency check computes it (ess/spectrum.py patch_hydrology_cs,
+    integrated upstream from the grounding line; plots/sweep_hydrology.py): (x km, h m, status, x where it ended km or None)"""
+    from ess.case import eval_lua_parameters
+    from ess.spectrum import _bed, cs_sheet_params, patch_hydrology_cs
+    from ess.statefile import find_name, load_state
+    root = os.path.dirname(HERE)
+    hp = cs_sheet_params({})
+    if D0 is not None:
+        hp["D0"] = float(D0)
+    P = eval_lua_parameters(os.path.join(root, "case", "parameters_fine2x.lua"))
+    st_ = load_state(path)
+    g, xpos, grounded = _bed(st_.frozen, st_.diag)
+    ct = st_.frozen[find_name(st_.frozen, "ColdTempMask")]
+    ctv = dict(zip(ct[0].tolist(), ct[1]))
+    temp = np.array([ctv.get(k, -1.0) > 0 for k in g.tolist()])
+    if not (grounded & temp).any():
+        return None
+    xg = float(xpos[grounded].max())
+    d = xg - float(xpos[grounded & temp].min())
+    ok, status, row, hyd = patch_hydrology_cs(st_.diag, st_.layout, st_.x, st_.frozen, xg, d, hp, rhoi=P["rhoi"], Lw=P["Lw"],
+                                             rhow=P["rhow"], gravity=P["gravity"], dx_bin=dx)
+    if status == "no-diag":
+        return None
+    gh, hv = hyd["Water Sheet Thickness"]
+    idx = {k: i for i, k in enumerate(g.tolist())}
+    xs = np.round(xpos[[idx[k] for k in gh.tolist()]] / 1e3, 3)
+    ux = np.unique(xs)
+    with np.errstate(invalid="ignore"):
+        hc = np.array([np.nanmean(hv[xs == u]) if np.isfinite(hv[xs == u]).any() else np.nan for u in ux])
+    fin = np.isfinite(hc) & (hc > 0)
+    end = float(ux[fin].min()) if status in ("dry", "flood") and fin.any() else None
+    return ux, hc, status, end
+
+
 def main():
     a = sys.argv[1:]
     opts = {"--out-dir": os.path.expanduser("~/Downloads"), "--name": None, "--width": "6.5", "--height": "2.6", "--xmax-bed": None,
-            "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42"}
+            "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42",
+            "--D0": None, "--sheet-xmin": None}
     for k in list(opts):
         if k in a:
             i = a.index(k); opts[k] = a[i + 1]; del a[i:i + 2]
@@ -141,7 +180,40 @@ def main():
     for ext in ("pdf", "png"):
         fig.savefig(os.path.join(opts["--out-dir"], f"{name}_bed_temperature.{ext}"))
     plt.close(fig)
-    print(f"-> {opts['--out-dir']}/{name}_surface.pdf/.png, {name}_bed_temperature.pdf/.png "
+    # --- steady water sheet on each temperate patch (log scale), as the consistency check computes it
+    fig, ax = plt.subplots(figsize=(W, H))
+    drew = 0
+    for it in items:
+        txt, col, ls = lab_of(it)
+        try:
+            sh = steady_sheet(it[1], opts["--D0"])
+        except Exception as e:                              # noqa: BLE001
+            print(f"{it[0]}: no steady sheet ({e})")
+            sh = None
+        if sh is None:
+            print(f"{it[0]}: no temperate patch / no hydrology diagnostics: no sheet line")
+            continue
+        x, h, status, end = sh
+        m = np.isfinite(h) & (h > 0)
+        ax.plot(x[m], h[m], color=col, ls=ls, label=txt)
+        drew += 1
+        if end is not None:                                 # where the sheet ran dry / flooded, and the patch head it should have reached
+            ax.plot([end], [h[m][np.argmin(x[m])]], marker="x", ms=5, mew=1.2, color=col, ls="none")
+            if it[2] is not None and it[3] is not None:
+                ax.axvline(it[3] - it[2], color=col, lw=0.6, ls=":", zorder=0)
+        print(f"{it[0]}: steady sheet {status}, h {np.nanmin(h[m]):.3g} .. {np.nanmax(h[m]):.3g} m over x {x[m].min():.1f} .. {x[m].max():.1f} km"
+              + (f"; ends at x = {end:.1f} km" if end is not None else ""))
+    if drew:
+        ax.set_yscale("log")
+        ax.set_xlabel(r"$x$ (km)")
+        ax.set_ylabel(r"water sheet thickness $h$ (m)")
+        xmin = float(opts["--sheet-xmin"]) if opts["--sheet-xmin"] else 0.0
+        ax.set_xlim(xmin, xgl if xgl is not None else ax.get_xlim()[1])
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=len(items), handlelength=2.6, columnspacing=1.2)
+        for ext in ("pdf", "png"):
+            fig.savefig(os.path.join(opts["--out-dir"], f"{name}_water_sheet.{ext}"))
+    plt.close(fig)
+    print(f"-> {opts['--out-dir']}/{name}_surface, _bed_temperature" + (", _water_sheet" if drew else "") + ".pdf/.png "
           f"(Tsurf {ts:.2f} K)")
 
 
