@@ -14,7 +14,8 @@ Two steps (the Arnoldi vectors stay on the cluster; only the chosen mode on a co
 
   2. on the Mac: the figure
         python3 plots/mode_temperature_fig.py a.npz b.npz [--x XMIN XMAX] [--imag] [--out-dir DIR] [--name NAME]
-     [--zs-amp 80: the perturbed surface z_s + eps dz_s drawn, eps such that its largest displacement is 80 m; 0 = not drawn]
+     [--zs-amp 80: the perturbed surface z_s + eps dz_s drawn, eps such that its largest displacement is 80 m; 0 = not drawn;
+      --arrows 60: that many vertical displacement arrows, evenly spaced over the x range (those shorter than 3 pt on the page left out)]
      -> DIR/NAME.pdf and .png; panels (a), (b), ... in the order given; a shared colour bar; the cold/temperate boundary dashed.
 """
 import os
@@ -139,7 +140,7 @@ def extract(folder, mode, nz, out, rock_m=200.0):
           + (f"; surface part: max |dzs| {np.abs(dzs).max():.3g} m per K of peak dT" if len(dzs) else "") + f" -> {out}")
 
 
-def figure(files, xwin, imag, out_dir, name, zs_amp=80.0):
+def figure(files, xwin, imag, out_dir, name, zs_amp=80.0, n_arrows=60):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -151,6 +152,7 @@ def figure(files, xwin, imag, out_dir, name, zs_amp=80.0):
     fig, axs = plt.subplots(n, 1, figsize=(6.5, 1.9 * n + 0.5), sharex=True, sharey=True, constrained_layout=True)
     axs = np.atleast_1d(axs)
     pc = None
+    arrows = []
     for i, (ax, f) in enumerate(zip(axs, files)):
         z = np.load(f)
         x, zb, zs, zeta = z["x"], z["zb"], z["zs"], z["zeta"]
@@ -183,8 +185,13 @@ def figure(files, xwin, imag, out_dir, name, zs_amp=80.0):
                 kk = (xz >= x.min()) & (xz <= x.max())
                 ax.plot(xz[kk], zs_i[kk] + eps * dz[kk], color="#d95f02", lw=0.9,
                         label=rf"$z_s + \epsilon\,\delta z_s$ (max displacement {zs_amp:g} m)")
+                # vertical arrows from the steady surface to the perturbed one, evenly spaced in x (drawn after all panels, when the
+                # axis scale is final: an arrow shorter than about twice its head is left out)
+                if n_arrows > 0:
+                    xa = np.linspace(x.min(), x.max(), n_arrows + 2)[1:-1]
+                    arrows.append((ax, xa, np.interp(xa, z["x"], z["zs"]), eps * np.interp(xa, xz, dz)))
                 if i == 0:
-                    ax.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="none", framealpha=1, fontsize=8, handlelength=1.8)
+                    ax.legend(loc="lower right", bbox_to_anchor=(1.0, 0.99), frameon=False, fontsize=8, handlelength=1.8, borderaxespad=0.1, borderpad=0.1)
                 print(f"{f}: eps = {eps:.4g} (peak dT {eps:.4g} K for a {zs_amp:g} m surface displacement)")
         xh = float(z["x_head"])
         if np.isfinite(xh) and x.min() <= xh <= x.max():
@@ -200,6 +207,15 @@ def figure(files, xwin, imag, out_dir, name, zs_amp=80.0):
         if not bool(z["converged"]):
             print(f"warning: {f}: mode {int(z['mode'])} is not converged (residual {float(z['residual']):.1e})")
     axs[-1].set_xlabel(r"$x$ (km)")
+    fig.canvas.draw()                                         # the final axis scales, for the arrow lengths in points
+    for ax, xa, za, da in arrows:
+        for xa_, za_, da_ in zip(xa, za, da):
+            p0, p1 = ax.transData.transform([(xa_, za_), (xa_, za_ + da_)])
+            if abs(p1[1] - p0[1]) * 72.0 / fig.dpi < 3.0:      # under 3 pt: the head alone
+                continue
+            ax.annotate("", xy=(xa_, za_ + da_), xytext=(xa_, za_),
+                        arrowprops=dict(arrowstyle="-|>,head_length=0.3,head_width=0.15", color="#d95f02", lw=0.5,
+                                        mutation_scale=5, shrinkA=0, shrinkB=0))
     cb = fig.colorbar(pc, ax=list(axs), shrink=0.9, pad=0.015, aspect=30)
     cb.set_label(r"$\delta T$ (normalised)" + (" , quarter period on" if imag else ""))
     cb.set_ticks([-1, -0.5, 0, 0.5, 1])
@@ -220,6 +236,7 @@ def main():
     a, xwin = opt(a, "--x", n=2)
     a, out_dir = opt(a, "--out-dir", conv=str, default=".")
     a, zs_amp = opt(a, "--zs-amp", default=80.0)
+    a, n_arrows = opt(a, "--arrows", conv=int, default=60)
     a, name = opt(a, "--name", conv=str, default="mode_temperature")
     imag = "--imag" in a
     a = [s for s in a if s != "--imag"]
@@ -231,7 +248,7 @@ def main():
         return
     if not a:
         raise SystemExit(__doc__)
-    figure(a, xwin, imag, os.path.expanduser(out_dir), name, zs_amp)
+    figure(a, xwin, imag, os.path.expanduser(out_dir), name, zs_amp, n_arrows)
 
 
 if __name__ == "__main__":
