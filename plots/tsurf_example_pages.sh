@@ -7,6 +7,8 @@
 #   TSURF=269.15 bash plots/tsurf_example_pages.sh     # another surface temperature (default 270.15)
 #   ZOOM=5 ...                                         # the head zoom's half-width (km, default 2)
 #   REMOTE=0 ...                                       # reuse the files already copied
+#   PAGES=0 ...                                        # only the matplotlib figures (plots/tsurf_example_figs.py: all the states' surfaces on one
+#                                                      # figure, all their bed temperatures on another; PDF + PNG in ~/Downloads/tsurf_examples_<T>/)
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 SSH="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
@@ -19,6 +21,11 @@ if [ "${REMOTE:-1}" = 1 ]; then
         rsync -a -e "$SSH" "slloyd@tethys-3g:$D/$path" "$L/$lab.npz" < /dev/null || echo "$lab: copy failed"
     done
 fi
+FIGARGS=""
+while read -r _ lab _rest; do [ -f "$L/$lab.npz" ] && FIGARGS="$FIGARGS $lab=$L/$lab.npz"; done < <(grep '^PICK' $L/picks.txt)
+FD=$HOME/Downloads/tsurf_examples_$T
+python3 plots/tsurf_example_figs.py $FIGARGS --out-dir $FD && open $FD/tsurf${T}_surface.pdf $FD/tsurf${T}_bed_temperature.pdf
+[ "${PAGES:-1}" = 0 ] && exit 0
 PAGES=""
 while read -r _ lab path _hk head _dk d note; do
     [ -f "$L/$lab.npz" ] || continue
