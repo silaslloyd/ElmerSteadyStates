@@ -12,7 +12,8 @@ check computes it (patch_hydrology_cs, integrated upstream from the grounding li
 sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, default 0), and DIR/PREFIX_melt_rate.pdf/.png:
 the basal melt rate on each patch (mm/yr of ice; negative: refreezing), the sheet's source in that calculation; and
 DIR/PREFIX_water_flux.pdf/.png: the steady water flux q (m^2/yr, positive towards the grounding line) along the patch of the
-states named in --flux (comma-separated labels, default cons_mid); --flux-x A,B: only x = A .. B km (y range fitted to it)
+states named in --flux (comma-separated labels, default cons_mid); --flux-x A,B: only x = A .. B km (y range fitted to it); --flux-fit sqrt: a least-squares fit q = a - b sqrt(x - x_h)
+(x_h the state's transition) over that window, drawn black, a, b and R^2 in the legend
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
@@ -86,7 +87,7 @@ def main():
     a = sys.argv[1:]
     opts = {"--out-dir": os.path.expanduser("~/Downloads"), "--name": None, "--width": "6.5", "--height": "2.6", "--xmax-bed": None,
             "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42",
-            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None}
+            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None, "--flux-fit": None}
     for k in list(opts):
         if k in a:
             i = a.index(k); opts[k] = a[i + 1]; del a[i:i + 2]
@@ -275,6 +276,26 @@ def main():
             ax.plot(xq_[ok_], qv_[ok_], color=col, ls=ls, label=txt)
             if it[2] is not None and it[3] is not None:
                 ax.axvline(it[3] - it[2], color=col, lw=0.6, ls=":", zorder=0)
+            if opts["--flux-fit"] == "sqrt" and it[2] is not None and it[3] is not None:
+                # q = a - b sqrt(x - x_h), x_h the transition; least squares over the --flux-x window (else the whole patch)
+                xh_ = it[3] - it[2]
+                sel_ = ok_ & (xq_ > xh_)
+                if opts["--flux-x"]:
+                    fa_, fb_ = (float(v) for v in opts["--flux-x"].split(","))
+                    sel_ &= (xq_ >= fa_) & (xq_ <= fb_)
+                if sel_.sum() >= 3:
+                    r_ = np.sqrt(xq_[sel_] - xh_)
+                    A_ = np.c_[np.ones(sel_.sum()), -r_]
+                    (a_, b_), *_ = np.linalg.lstsq(A_, qv_[sel_], rcond=None)
+                    res_ = qv_[sel_] - A_ @ np.array([a_, b_])
+                    r2_ = 1.0 - np.sum(res_ ** 2) / max(np.sum((qv_[sel_] - qv_[sel_].mean()) ** 2), 1e-30)
+                    xf_ = np.linspace(xh_, xq_[sel_].max(), 300)
+                    ax.plot(xf_, a_ - b_ * np.sqrt(xf_ - xh_), color="k", lw=0.8, ls="-", zorder=6,
+                            label=rf"fit $q = a - b\sqrt{{x - x_h}}$: $a$ = {a_:.3g} m$^2$ yr$^{{-1}}$, $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})")
+                    print(f"{it[0]}: fit q = a - b sqrt(x - x_h), x_h = {xh_:.3f} km, over {int(sel_.sum())} bins: a = {a_:.4g} m^2/yr, "
+                          f"b = {b_:.4g} m^2/yr/km^0.5, R^2 = {r2_:.4f}")
+                else:
+                    print(f"{it[0]}: too few bins for the sqrt fit")
             print(f"{it[0]}: water flux {np.nanmin(qv_):.3g} .. {np.nanmax(qv_):.3g} m^2/yr, at the grounding line {qv_[ok_][np.argmax(xq_[ok_])]:.3g}")
             drew_q = True
         ax.axhline(0.0, color="0.6", lw=0.5, zorder=0)
@@ -292,7 +313,8 @@ def main():
                 pad_ = 0.06 * (hi_ - lo_ or 1.0)
                 ax.set_ylim(lo_ - pad_, hi_ + pad_)
         ax.minorticks_on()
-        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=len(fl), handlelength=2.6, columnspacing=1.2)
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=1 if opts["--flux-fit"] else len(fl), handlelength=2.6,
+                  columnspacing=1.2)
         for ext in ("pdf", "png"):
             fig.savefig(os.path.join(opts["--out-dir"], f"{name}_water_flux.{ext}"))
         plt.close(fig)
