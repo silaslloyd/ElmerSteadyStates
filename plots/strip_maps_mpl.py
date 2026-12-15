@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--hw-max", type=float, default=None)
     ap.add_argument("--melt-max", type=float, default=None)
     ap.add_argument("--no-streamlines", action="store_true")
+    ap.add_argument("--zs-bands", type=int, default=20, help="surface elevation: colours in this many bands")
     ap.add_argument("--sheet-every", type=int, default=2, help="draw every N-th sheet flow line (default 2)")
     ap.add_argument("--sheet-arrow-km", type=float, default=25.0, help="an arrowhead every this many km along each drawn sheet flow line (0 = none)")
     ap.add_argument("--fs-ssa", action="store_true", help="draw the full-Stokes | SSA boundary too")
@@ -89,7 +90,7 @@ def main():
                 m = float(np.percentile(np.abs(fin[fin != 0]), 98)) if (fin != 0).any() else 1e-3
             return plt.get_cmap("RdBu"), TwoSlopeNorm(0.0, -m, m), r"melt rate (m yr$^{-1}$)", "both"
         if name == "surface elevation":
-            return plt.get_cmap("viridis"), Normalize(float(fin.min()), float(fin.max())), r"$z_s$ (m)", "neither"
+            return plt.get_cmap("viridis", a.zs_bands), Normalize(float(fin.min()), float(fin.max())), r"$z_s$ (m)", "neither"
         if name == "surface anomaly":
             m = float(np.percentile(np.abs(fin), 99)) if fin.size else 1.0
             return plt.get_cmap("RdBu_r"), TwoSlopeNorm(0.0, -m, m), r"$z_s - \langle z_s\rangle_y$ (m)", "both"

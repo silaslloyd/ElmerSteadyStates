@@ -96,6 +96,7 @@ def main():
     surf_panel = "--surface-panel" in args
     zs_panel = "--zs-anomaly" in args
     zs_elev = "--zs" in args                       # --zs: on top, the surface elevation itself (m)
+    args, zs_bands = opt(args, "--zs-bands", default=20)   # its colours in this many bands
     args = [a for a in args if a not in ("--true-aspect", "--ct-panel", "--surface-panel", "--zs-anomaly", "--zs")]
     if not args:
         raise SystemExit(__doc__)
@@ -312,10 +313,18 @@ def main():
         style["water sheet"] = dict(colorscale="Blues", zmin=0,
                                     zmax=hwmax if hwmax else max(float(np.percentile(hv[hv > 0], 99)) if (hv > 0).any() else 1e-3, 1e-3),
                                     title="water sheet (m)")
-    if zs_elev:
+    if zs_elev:                                    # stepped colours (--zs-bands N, default 20): the band edges show as contours
         ze = pool("surface elevation")
-        style["surface elevation"] = dict(colorscale="Viridis", zmin=float(ze.min()) if ze.size else 0.0,
-                                          zmax=float(ze.max()) if ze.size else 1.0, title="surface elevation (m)")
+        zlo, zhi = (float(ze.min()), float(ze.max())) if ze.size else (0.0, 1.0)
+        import matplotlib
+        nb = max(int(zs_bands), 2)
+        vir = matplotlib.colormaps["viridis"] if hasattr(matplotlib, "colormaps") else matplotlib.cm.get_cmap("viridis")
+        cols_ = ["rgb({:.0f},{:.0f},{:.0f})".format(*(255 * np.array(vir(i / (nb - 1))[:3]))) for i in range(nb)]
+        cs_ = []
+        for i, c in enumerate(cols_):
+            cs_ += [[i / nb, c], [(i + 1) / nb, c]]
+        style["surface elevation"] = dict(colorscale=cs_, zmin=zlo, zmax=zhi, title="surface elevation (m)")
+        print(f"surface elevation: {nb} bands of {(zhi - zlo) / nb:.0f} m from {zlo:.0f} to {zhi:.0f} m")
     if zs_panel:
         za = pool("surface anomaly")
         zm = float(np.percentile(np.abs(za), 99)) if za.size else 1.0
