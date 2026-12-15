@@ -5,11 +5,12 @@ Two steps (the Arnoldi vectors stay on the cluster; only the chosen mode on a co
 
   1. on tethys, per run: the mode's temperature perturbation on the ice section, on the extruded mesh's node columns
      interpolated to nz levels between bed and surface (true geometry), into a small npz:
-        python3 plots/mode_temperature_fig.py --extract work/gl_ssa_gl549/stability/state_01489 [--mode N] [--nz 60] --out m.npz
+        python3 plots/mode_temperature_fig.py --extract work/gl_ssa_gl549/stability/state_01489 [--mode N] [--nz 60] [--rock-m 200] --out m.npz
      FOLDER/stability_all.npz (every Ritz pair; plots/stability_all_modes.py), else FOLDER/stability.npz.
      Default mode: the oscillating (complex) mode with the largest |mu| among the converged ones (else among all); --mode N: that one.
      The complex eigenvector's phase is fixed so that its largest temperature entry is real and positive; the real part is shown
-     (the imaginary part, a quarter period later, is saved too: --imag on the plot step), normalised to max |dT| = 1 over the ice.
+     (the imaginary part, a quarter period later, is saved too: --imag on the plot step), normalised to max |dT| = 1 over what is
+     shown: the ice and the top --rock-m (200 m; 0 = none) of the bedrock (its lower edge dotted).
 
   2. on the Mac: the figure
         python3 plots/mode_temperature_fig.py a.npz b.npz [--x XMIN XMAX] [--imag] [--out-dir DIR] [--name NAME]
@@ -35,7 +36,7 @@ def opt(a, name, n=1, conv=float, default=None):
     return a[:k] + a[k + 1 + n:], (v[0] if n == 1 else v)
 
 
-def extract(folder, mode, nz, out):
+def extract(folder, mode, nz, out, rock_m=200.0):
     from ess.statefile import StateLayout
     folder = folder.rstrip("/")
     f = os.path.join(folder, "stability_all.npz")
@@ -64,11 +65,16 @@ def extract(folder, mode, nz, out):
     vT = V[:, mode].astype(complex)[sl[bT.name]] / bT.scale
     xT = np.array([xo.get(g, np.nan) for g in bT.gids]) / 1e3
     zT = np.array([zo.get(g, np.nan) for g in bT.gids])
-    ice = np.array([zo.get(g, np.nan) >= bo.get(g, np.nan) - 0.5 for g in bT.gids]) & np.isfinite(xT) & np.isfinite(zT)
+    bT_ = np.array([bo.get(g, np.nan) for g in bT.gids])
+    fin = np.isfinite(xT) & np.isfinite(zT)
+    ice = (zT >= bT_ - 0.5) & fin
+    rk = (zT < bT_ + 0.5) & (zT >= bT_ - rock_m - 0.5) & fin if rock_m > 0 else np.zeros_like(ice)
+    shown = ice | rk
+    k = np.argmax(np.where(shown, np.abs(vT), 0))
+    vT = vT * np.exp(-1j * np.angle(vT[k]))                 # the phase: the largest shown entry real and positive
+    vT = vT / np.abs(vT[shown]).max()                       # normalised over the ice and the bedrock shown
+    xR, zR, vR, bR = xT[rk], zT[rk], vT[rk], bT_[rk]
     xT, zT, vT = xT[ice], zT[ice], vT[ice]
-    k = np.argmax(np.abs(vT))
-    vT = vT * np.exp(-1j * np.angle(vT[k]))                 # the phase: the largest entry real and positive
-    vT = vT / np.abs(vT).max()
     xk = np.round(xT, 4)
     ux = np.unique(xk)
     zeta = np.linspace(0.0, 1.0, nz)
@@ -84,11 +90,27 @@ def extract(folder, mode, nz, out):
         zz = zc[0] + zeta * (zc[-1] - zc[0])
         G[:, j] = np.interp(zz, zc, vc.real) + 1j * np.interp(zz, zc, vc.imag)
     ok = np.isfinite(zb)
+    # the bedrock: down to rock_m below the bed, on the same columns (NaN where a column has no rock: under the shelf)
+    nr = max(int(nz * rock_m / 1000.0) + 2, 8)
+    eta = np.linspace(0.0, 1.0, nr)                          # 0 = rock_m below the bed, 1 = the bed
+    R = np.full((nr, len(ux)), np.nan, complex)
+    if rock_m > 0 and len(xR):
+        xrk = np.round(xR, 4)
+        for j, xc in enumerate(ux):
+            m = xrk == xc
+            if m.sum() < 2:
+                continue
+            o = np.argsort(zR[m])
+            zc, vc = zR[m][o], vR[m][o]
+            zz = (zb[j] - rock_m) + eta * rock_m
+            inside = (zz >= zc[0] - 1e-6) & (zz <= zc[-1] + 1e-6)
+            R[inside, j] = np.interp(zz[inside], zc, vc.real) + 1j * np.interp(zz[inside], zc, vc.imag)
     m_ = re.search(r"state_(\d+)", os.path.basename(folder))
     d_km = int(m_.group(1)) / 10.0 if m_ else np.nan
     T = float(z["dt"]) * int(z["n_steps"])
     np.savez_compressed(out, x=ux[ok], zb=zb[ok], zs=zs[ok], zeta=zeta, Gr=G[:, ok].real.astype(np.float32),
-                        Gi=G[:, ok].imag.astype(np.float32), mu=complex(mu[mode]), sigma=complex(sigma[mode]), T=T,
+                        Gi=G[:, ok].imag.astype(np.float32), eta=eta, rock_m=rock_m, Rr=R[:, ok].real.astype(np.float32),
+                        Ri=R[:, ok].imag.astype(np.float32), mu=complex(mu[mode]), sigma=complex(sigma[mode]), T=T,
                         p=float(z["p"]), mode=mode, converged=bool(conv[mode]), residual=float(res[mode]),
                         x_head=X_GL - d_km, folder=folder)
     s = complex(sigma[mode])
@@ -113,14 +135,23 @@ def figure(files, xwin, imag, out_dir, name):
         z = np.load(f)
         x, zb, zs, zeta = z["x"], z["zb"], z["zs"], z["zeta"]
         G = z["Gi"] if imag else z["Gr"]
+        R = (z["Ri"] if imag else z["Rr"]) if "Rr" in z.files else None
         if xwin:
             k = (x >= xwin[0]) & (x <= xwin[1])
             x, zb, zs, G = x[k], zb[k], zs[k], G[:, k]
+            R = R[:, k] if R is not None else None
         XX = np.broadcast_to(x, G.shape)
         ZZ = zb[None, :] + zeta[:, None] * (zs - zb)[None, :]
         pc = ax.pcolormesh(XX, ZZ, G, cmap="RdBu_r", vmin=-1, vmax=1, shading="gouraud", rasterized=True)
+        if R is not None and np.isfinite(R).any():
+            rm = float(z["rock_m"])
+            ZR = (zb - rm)[None, :] + z["eta"][:, None] * rm
+            Rm = np.ma.masked_invalid(R)
+            ax.pcolormesh(np.broadcast_to(x, R.shape), ZR, Rm, cmap="RdBu_r", vmin=-1, vmax=1, shading="gouraud", rasterized=True)
+            has = np.isfinite(R).any(axis=0)
+            ax.plot(np.where(has, x, np.nan), np.where(has, zb - rm, np.nan), color="k", lw=0.4, ls=":")
         ax.plot(x, zs, color="k", lw=0.6)
-        ax.plot(x, zb, color="k", lw=0.6)
+        ax.plot(x, zb, color="k", lw=0.9)
         xh = float(z["x_head"])
         if np.isfinite(xh) and x.min() <= xh <= x.max():
             ax.axvline(xh, color="0.25", lw=0.7, ls="--")
@@ -150,6 +181,7 @@ def main():
     a = sys.argv[1:]
     a, mode = opt(a, "--mode", conv=int)
     a, nz = opt(a, "--nz", conv=int, default=60)
+    a, rock_m = opt(a, "--rock-m", default=200.0)
     a, out = opt(a, "--out", conv=str)
     a, xwin = opt(a, "--x", n=2)
     a, out_dir = opt(a, "--out-dir", conv=str, default=".")
@@ -160,7 +192,7 @@ def main():
         a.remove("--extract")
         if len(a) != 1 or not out:
             raise SystemExit(__doc__)
-        extract(a[0], mode, nz, out)
+        extract(a[0], mode, nz, out, rock_m)
         return
     if not a:
         raise SystemExit(__doc__)

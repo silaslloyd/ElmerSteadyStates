@@ -3,7 +3,7 @@
 # Each mode is extracted on tethys (a small npz: the mode on the column grid), fetched, and the figure drawn here.
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/mode_temperature_fig.sh
 #   RUNS="01489 00989" (default: 270.15 K x = 400 km, 269.15 K x = 450 km; the stability folders state_<N>)
-#   MODES="10 -" (per run; - = the default: the converged complex mode of largest |mu|)   XWIN="300 549" (x range, km)   IMAG=1 (a quarter period on)
+#   MODES="10 -" (per run; - = the default: the converged complex mode of largest |mu|)   XWIN="300 549" (x range, km)   IMAG=1 (a quarter period on)   ROCK_M=200 (m of bedrock shown; 0 = none)
 #   NAME=mode_temperature (-> ~/Downloads/mode_figs/NAME.pdf, .png)
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
@@ -16,7 +16,7 @@ FILES=""
 for N in $RUNS; do
     M=$1; shift 2>/dev/null
     F=$W/stability/state_$N
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && ( [ -f $F/stability_all.npz ] || { ST=\$(python3 plots/find_stability_state.py $F) || exit 1; python3 plots/stability_all_modes.py $F --modes 40 \${ST:+--state \$ST} >/dev/null; } ) && python3 plots/mode_temperature_fig.py --extract $F $([ -n "$M" ] && [ "$M" != - ] && echo "--mode $M") --out $F/mode_T_extract.npz'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && ( [ -f $F/stability_all.npz ] || { ST=\$(python3 plots/find_stability_state.py $F) || exit 1; python3 plots/stability_all_modes.py $F --modes 40 \${ST:+--state \$ST} >/dev/null; } ) && python3 plots/mode_temperature_fig.py --extract $F $([ -n "$M" ] && [ "$M" != - ] && echo "--mode $M") ${ROCK_M:+--rock-m $ROCK_M} --out $F/mode_T_extract.npz'" || exit 1
     rsync -a -e "$SSH" "slloyd@tethys-3g:$D/$F/mode_T_extract.npz" /tmp/mode_figs/$N.npz || exit 1
     FILES="$FILES /tmp/mode_figs/$N.npz"
 done
