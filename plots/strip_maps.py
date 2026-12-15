@@ -83,7 +83,9 @@ def main():
     args, out = opt(args, "--out", conv=str)
     args, meltmax = opt(args, "--melt-max")
     args, tsel = opt(args, "--t")
-    args, tevery = opt(args, "--t-every")              # --t-every E: the frames nearest E, 2E, 3E, .. yr (with --dump: one file each)
+    args, tevery = opt(args, "--t-every")
+    args, tmax = opt(args, "--t-max")                  # --t-max YEARS / --t-min YEARS: only the frames in that time range
+    args, tmin = opt(args, "--t-min")              # --t-every E: the frames nearest E, 2E, 3E, .. yr (with --dump: one file each)
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
     args, cache = opt(args, "--cache", conv=str)
     args, arrow_km = opt(args, "--sheet-arrow-km", default=4.0)
@@ -103,6 +105,10 @@ def main():
         for k, t in enumerate(P3._frames(f)["frame_times"]):
             items.append((float(t), f, k))
     items.sort()
+    if tmin is not None or tmax is not None:
+        items = [it for it in items if (tmin is None or it[0] >= tmin) and (tmax is None or it[0] <= tmax)]
+        if not items:
+            raise SystemExit(f"no frames between {tmin} and {tmax} yr")
     all_times = np.array([it[0] for it in items])
     if tsel is not None:                           # --t YEARS: only the frame nearest that time (a page of one state)
         items = [min(items, key=lambda it: abs(it[0] - tsel))]

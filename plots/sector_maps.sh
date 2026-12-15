@@ -6,7 +6,7 @@
 #   FIGS=1 bash plots/sector_maps.sh                  # publication figures (matplotlib), one every 5000 yr (EVERY=..; T=.. one)
 #   RUN=coarse_sector_inv2_cut PACK=sectorinv2cut_latest_frames.npz bash plots/sector_maps.sh   # another run
 # RUN: the work dir under work/ (default coarse_sector_inv38_cut_ext); PACK: its frame pack(s), a glob (default
-# grow100k_now_seg*.npz). RES (km, default 1), X="XMIN XMAX" (figures: an x window), FIELDS / EXTRA as strip_maps_mpl.sh.
+# grow100k_now_seg*.npz). TMAX / TMIN (yr): only the frames in that range. RES (km, default 1), X="XMIN XMAX" (figures: an x window), FIELDS / EXTRA as strip_maps_mpl.sh.
 # The inverted runs and their packs:
 #   coarse_sector_inv            sectorinv_50k_frames.npz
 #   coarse_sector_inv2           sectorinv2_every10_frames.npz, sectorinv2_50k_frames.npz (930 MB)
@@ -23,9 +23,9 @@ J="ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de"
 OUT=~/Desktop/sector_maps/$RUN
 mkdir -p $OUT
 if [ -z "$FIGS" ]; then
-    $J slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/strip_maps.py $W/$P --res ${RES:-1} --zs-anomaly --cache $W/maps_cache --out $W/sector_maps.html'" || exit 1
-    rsync -av -e "$J" "slloyd@tethys-3g:$D/$W/sector_maps.html" $OUT/ || exit 1
-    open $OUT/sector_maps.html
+    $J slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 plots/strip_maps.py $W/$P --res ${RES:-1} --zs-anomaly --cache $W/maps_cache ${TMAX:+--t-max $TMAX} ${TMIN:+--t-min $TMIN} --out $W/sector_maps${TMAX:+_to$TMAX}.html'" || exit 1
+    rsync -av -e "$J" "slloyd@tethys-3g:$D/$W/sector_maps${TMAX:+_to$TMAX}.html" $OUT/ || exit 1
+    open $OUT/sector_maps${TMAX:+_to$TMAX}.html
 else
     if [ -n "$T" ]; then SEL="--t $T"; TAG=t$T; else SEL="--t-every ${EVERY:-5000}"; TAG=every${EVERY:-5000}; fi
     rm -rf /tmp/sector_figs/$RUN/$TAG && mkdir -p /tmp/sector_figs/$RUN/$TAG
