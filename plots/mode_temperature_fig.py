@@ -14,7 +14,7 @@ Two steps (the Arnoldi vectors stay on the cluster; only the chosen mode on a co
 
   2. on the Mac: the figure
         python3 plots/mode_temperature_fig.py a.npz b.npz [--x XMIN XMAX] [--imag] [--out-dir DIR] [--name NAME]
-     [--zs-amp 40: the perturbed surface z_s + eps dz_s drawn, eps such that its largest displacement is 40 m; 0 = not drawn]
+     [--zs-amp 80: the perturbed surface z_s + eps dz_s drawn, eps such that its largest displacement is 80 m; 0 = not drawn]
      -> DIR/NAME.pdf and .png; panels (a), (b), ... in the order given; a shared colour bar; the cold/temperate boundary dashed.
 """
 import os
@@ -139,7 +139,7 @@ def extract(folder, mode, nz, out, rock_m=200.0):
           + (f"; surface part: max |dzs| {np.abs(dzs).max():.3g} m per K of peak dT" if len(dzs) else "") + f" -> {out}")
 
 
-def figure(files, xwin, imag, out_dir, name, zs_amp=40.0):
+def figure(files, xwin, imag, out_dir, name, zs_amp=80.0):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -219,7 +219,7 @@ def main():
     a, out = opt(a, "--out", conv=str)
     a, xwin = opt(a, "--x", n=2)
     a, out_dir = opt(a, "--out-dir", conv=str, default=".")
-    a, zs_amp = opt(a, "--zs-amp", default=40.0)
+    a, zs_amp = opt(a, "--zs-amp", default=80.0)
     a, name = opt(a, "--name", conv=str, default="mode_temperature")
     imag = "--imag" in a
     a = [s for s in a if s != "--imag"]
