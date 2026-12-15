@@ -138,16 +138,33 @@ def main():
         print(f"grid {len(gx)} x {len(gy)} at {res:g} km, x {x0:g} .. {x1:g} km; strip width {W / 1e3:.2f} km")
     tri_cache = {}
 
+    if sector:                                     # sectors are sampled in the unrolled wedge: (r, arc at the mean radius)
+        RM = float(np.mean(np.hypot(allx, ally)))
+        QU, QV = np.hypot(GX, GY), np.arctan2(GY, GX) * RM
+    else:
+        QU, QV = GX, GY
+
     def sampler(d):
         key = (len(d["x"]), float(d["x"][0]), float(d["y"][0]), float(d["x"][-1]))
         if key not in tri_cache:
+            x_, y_ = np.asarray(d["x"], float), np.asarray(d["y"], float)
+            u_, v_ = (np.hypot(x_, y_), np.arctan2(y_, x_) * RM) if sector else (x_, y_)
             i, j, k = P3.triangles(d["x"], d["y"])
-            tr = mtri.Triangulation(d["x"], d["y"], np.c_[i, j, k])
-            tri_cache[key] = tr.get_trifinder(), tr
+            tr = mtri.Triangulation(u_, v_, np.c_[i, j, k])
+            try:
+                finder = tr.get_trifinder()
+            except RuntimeError:                   # overlapping / degenerate triangles (a sector's mapped Delaunay): a fresh
+                tr = mtri.Triangulation(u_, v_)    # Delaunay in the sampling coordinates, its long bridging edges masked
+                P = np.c_[u_, v_][tr.triangles]
+                e = np.max(np.linalg.norm(P - np.roll(P, 1, axis=1), axis=2), axis=1)
+                tr.set_mask(e > 4.0 * np.median(e))
+                finder = tr.get_trifinder()
+                print(f"  sampling triangulation rebuilt (Delaunay, {int((e > 4.0 * np.median(e)).sum())} long triangles masked)")
+            tri_cache[key] = finder, tr
         finder, tr = tri_cache[key]
 
         def f(v):
-            z = mtri.LinearTriInterpolator(tr, np.asarray(v, float), trifinder=finder)(GX, GY)
+            z = mtri.LinearTriInterpolator(tr, np.asarray(v, float), trifinder=finder)(QU, QV)
             return np.ma.filled(z, np.nan).astype(np.float32)
         return f
 
