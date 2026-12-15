@@ -53,15 +53,16 @@ if [ -n "$D3" ]; then
     python3 plots/plot_mode_3d.py /tmp/modes3d/$S3${SPN:+_n$SPN}${FAM:+_family}.npz ${MODE:-0}
     exit
 fi
-# the folder: state_$N (N = 01489, or a tagged one: 00989_T268p4). A run without stability.npz yet (still going) is read from its
-# Arnoldi checkpoint, at the state it linearised at (STATE, else found by plots/find_stability_state.py: the remesh point of that d, at the
-# tag's Tsurf). The page is always modes_$N.html.
-NM=${MODES:-$([ -n "$ALL" ] && echo 20 || echo 6)}        # the number of modes: 6, or 20 with ALL=1
+# the folder: state_$N (N = 01489, or a tagged one: 00989_T268p4). Every Ritz pair is read from the Arnoldi checkpoint (stability_all.npz,
+# plots/stability_all_modes.py: all of them, not only the 10 stability.npz keeps; a run still going: at the state it linearised at, STATE,
+# else found by plots/find_stability_state.py). The page: the leading MODES (6; ALL=1: 20) and every complex-conjugate pair beyond them
+# (the first pair always, and every converged one: plot_modes_2d.py --pairs), the slider labelled by the mode numbers. Page modes_$N.html.
+NM=${MODES:-$([ -n "$ALL" ] && echo 20 || echo 6)}
 F=$W/stability/state_$N
 OUT=$F/modes_$N.html
 PAGE=modes_$N.html
 if [ "${REMOTE:-1}" = 1 ]; then
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && if [ -z \"$ALL\" ] && [ -f $F/stability.npz ]; then FILE=$F/stability.npz; else ST=${STATE:-\$(python3 plots/find_stability_state.py $F)} || exit 1; python3 plots/stability_all_modes.py $F --modes $NM \${ST:+--state \$ST} || exit 1; FILE=$F/stability_all.npz; fi; python3 plots/plot_modes_2d.py \$FILE --modes $NM ${ROCK:+--rock} ${IMAG:+--imag} --out $OUT'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && ST=${STATE:-\$(python3 plots/find_stability_state.py $F)} || exit 1; python3 plots/stability_all_modes.py $F --modes ${KEEP:-40} \${ST:+--state \$ST} || exit 1; python3 plots/plot_modes_2d.py $F/stability_all.npz --modes $NM --pairs ${ROCK:+--rock} ${IMAG:+--imag} --out $OUT'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$OUT" ~/Downloads/ || exit 1
 open ~/Downloads/$PAGE

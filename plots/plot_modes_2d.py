@@ -5,8 +5,11 @@ title gives |mu|, the e-folding time and, for complex modes, the period. Eigenve
 each mode is shown normalised (its largest temperature component 1, Zs/Zb by their own largest). A complex mode: its
 real part and its imaginary part (the oscillation a quarter period later) in two panels at once, on one scale.
 
-    python3 plots/plot_modes_2d.py work/<case>/stability/<name>/stability.npz [--modes 8] [--rock] [--imag]
+    python3 plots/plot_modes_2d.py work/<case>/stability/<name>/stability.npz [--modes 8] [--pairs] [--rock] [--imag]
                                    [--nz 80] [--nx 600] [--x XMIN XMAX] [--out FILE.html]
+
+--pairs: also every complex-conjugate pair beyond the first --modes (one page per pair, its +Im member): the first pair of the file
+always, and every converged one. The slider labels are the modes' own numbers.
 """
 import os
 import sys
@@ -29,7 +32,8 @@ def main():
     args, out = opt(args, "--out", conv=str)
     rock = "--rock" in args
     imag = "--imag" in args
-    args = [a for a in args if a not in ("--rock", "--imag")]
+    pairs = "--pairs" in args
+    args = [a for a in args if a not in ("--rock", "--imag", "--pairs")]
     if len(args) != 1:
         raise SystemExit(__doc__)
     z = np.load(args[0])
@@ -69,7 +73,13 @@ def main():
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
     n = min(nm, V.shape[1])
-    n_ = n
+    n_ = V.shape[1]                                   # the spectrum panel: every Ritz value of the file
+    sel = list(range(n))
+    if pairs:
+        cx = [i for i in range(n, V.shape[1]) if complex(mu[i]).imag > 1e-10 * abs(complex(mu[i]))]
+        first = [i for i in range(V.shape[1]) if complex(mu[i]).imag > 1e-10 * abs(complex(mu[i]))][:1]
+        sel += [i for i in cx if bool(conv[i]) or i in first]
+    print("modes on the page: " + ", ".join(str(i) for i in sel))
     T = float(z["dt"]) * int(z["n_steps"])
     tsurf = float(z["p"]) if "p" in z.files else float("nan")          # the surface temperature of the state (K), in every title
     # a complex mode: its real part (the oscillation at one phase) and its imaginary part (a quarter period later)
@@ -94,7 +104,7 @@ def main():
     fig.add_vline(x=0, line=dict(dash="dash", color="#d62728"), row=4, col=1)
     static = list(range(len(fig.data)))
     titles, per = [], []
-    for i in range(n):
+    for j, i in enumerate(sel):
         vc = V[:, i].astype(complex)
         if imag:
             vc = -1j * vc                        # --imag: the imaginary part in the top panel
@@ -107,7 +117,7 @@ def main():
                 continue
             xg, zg, G = binned(xT[keepT], zT[keepT], comp[keepT] / a, nz, nx)
             tr.append((row, go.Heatmap(x=xg, y=zg, z=G, colorscale="RdBu_r", zmin=-1, zmax=1, zsmooth=False,
-                                       visible=(i == 0), showscale=(row == 1),
+                                       visible=(j == 0), showscale=(row == 1),
                                        colorbar=dict(title="T part", len=0.75, y=0.62), hoverongaps=False,
                                        hovertemplate="x %{x:.1f} km<br>z %{y:.0f} m<br>%{z:.3f}<extra></extra>")))
         for name, col in (("zs", "black"), ("zb", "#8e44ad")):
@@ -120,15 +130,15 @@ def main():
                 xs, vv = xs[m], vv[m]
             s_ = np.nanmax(np.abs(vv)) or 1.0
             tr.append((3, go.Scatter(x=xs, y=vv.real / s_, mode="lines", name=f"{name.capitalize()} real",
-                                     visible=(i == 0), line=dict(color=col, width=1.5), showlegend=(i == 0))))
+                                     visible=(j == 0), line=dict(color=col, width=1.5), showlegend=(j == 0))))
             if cplx:
                 tr.append((3, go.Scatter(x=xs, y=vv.imag / s_, mode="lines", name=f"{name.capitalize()} imag",
-                                         visible=(i == 0), line=dict(color=col, width=1.5, dash="dash"),
-                                         showlegend=(i == 0))))
+                                         visible=(j == 0), line=dict(color=col, width=1.5, dash="dash"),
+                                         showlegend=(j == 0))))
         sgi = complex(sigma[i])
         ring_x = [sgi.real] + ([sgi.real] if cplx else [])
         ring_y = [sgi.imag] + ([-sgi.imag] if cplx else [])            # a complex mode: its conjugate too
-        tr.append((4, go.Scatter(x=ring_x, y=ring_y, mode="markers", visible=(i == 0), showlegend=False, hoverinfo="skip",
+        tr.append((4, go.Scatter(x=ring_x, y=ring_y, mode="markers", visible=(j == 0), showlegend=False, hoverinfo="skip",
                                  marker=dict(size=16, color="rgba(0,0,0,0)", symbol="circle-open", line=dict(width=2.5, color="#d62728")))))
         per.append(tr)
         sg = sigma[i]
@@ -149,11 +159,11 @@ def main():
             fig.add_trace(t, row=row, col=1)
         idx.append(list(range(k0, len(fig.data))))
     steps = []
-    for i in range(n):
+    for j, i in enumerate(sel):
         vis = [False] * len(fig.data)
         for k in static:
             vis[k] = True
-        for k in idx[i]:
+        for k in idx[j]:
             vis[k] = True
         steps.append(dict(method="update", label=f"{i}", args=[{"visible": vis}, {"title.text": titles[i]}]))
     fig.update_layout(title=titles[0], template="plotly_white", height=1400, margin=dict(t=120),
