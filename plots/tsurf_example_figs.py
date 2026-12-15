@@ -12,7 +12,7 @@ check computes it (patch_hydrology_cs, integrated upstream from the grounding li
 sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, default 0), and DIR/PREFIX_melt_rate.pdf/.png:
 the basal melt rate on each patch (mm/yr of ice; negative: refreezing), the sheet's source in that calculation; and
 DIR/PREFIX_water_flux.pdf/.png: the steady water flux q (m^2/yr, positive towards the grounding line) along the patch of the
-states named in --flux (comma-separated labels, default cons_mid)
+states named in --flux (comma-separated labels, default cons_mid); --flux-x A,B: only x = A .. B km (y range fitted to it)
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
@@ -86,7 +86,7 @@ def main():
     a = sys.argv[1:]
     opts = {"--out-dir": os.path.expanduser("~/Downloads"), "--name": None, "--width": "6.5", "--height": "2.6", "--xmax-bed": None,
             "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42",
-            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid"}
+            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None}
     for k in list(opts):
         if k in a:
             i = a.index(k); opts[k] = a[i + 1]; del a[i:i + 2]
@@ -282,6 +282,15 @@ def main():
         ax.set_ylabel(r"water flux $q$ (m$^2$ yr$^{-1}$)")
         xmin = float(opts["--sheet-xmin"]) if opts["--sheet-xmin"] else 0.0
         ax.set_xlim(xmin, xgl if xgl is not None else ax.get_xlim()[1])
+        if opts["--flux-x"]:                                 # --flux-x A,B: zoom (the y range from the lines inside it)
+            fa, fb = (float(v) for v in opts["--flux-x"].split(","))
+            ax.set_xlim(fa, fb)
+            ins_ = [qv_[np.isfinite(qv_) & (xq_ >= fa) & (xq_ <= fb)] for _, (xq_, qv_) in fl]
+            ins_ = np.concatenate([v for v in ins_ if len(v)]) if any(len(v) for v in ins_) else None
+            if ins_ is not None:
+                lo_, hi_ = min(0.0, float(ins_.min())), max(0.0, float(ins_.max()))
+                pad_ = 0.06 * (hi_ - lo_ or 1.0)
+                ax.set_ylim(lo_ - pad_, hi_ + pad_)
         ax.minorticks_on()
         ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=len(fl), handlelength=2.6, columnspacing=1.2)
         for ext in ("pdf", "png"):
