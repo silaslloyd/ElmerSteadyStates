@@ -423,7 +423,7 @@ def main():
                   for d in data]
         dec = lambda lo_, hi_: list(range(int(np.floor(np.log10(lo_))), int(np.ceil(np.log10(hi_))) + 1))
         du, dt_ = dec(ulo, uhi), dec(tlo, thi)
-        zr = {"x": rngs["x"], "y": rngs["y"], "T": (-2.0, 0.05)}[zsel]
+        zr = {"x": rngs["x"], "y": rngs["y"], "T": (TLO, THI + 0.05)}[zsel]
         fig.update_layout(scene=dict(xaxis=dict(title="|u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)], tickvals=du,
                                                 ticktext=[f"{10.0 ** e:g}" for e in du]),
                                      yaxis=dict(title="tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)], tickvals=dt_,
@@ -468,7 +468,7 @@ def main():
                            layout=dict(title=f"tau_b, |u_b| and {zsel}: t = {d['t']:.0f} yr")) for k_, d in enumerate(data)]
         fig.update_xaxes(type="log", title="basal speed |u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)], visible=False)
         fig.update_yaxes(type="log", title="basal shear stress tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)], visible=False)
-        zr = {"x": rngs["x"], "y": rngs["y"], "T": (-2.0, 0.05)}[zsel]
+        zr = {"x": rngs["x"], "y": rngs["y"], "T": (TLO, THI + 0.05)}[zsel]
         fig.update_layout(scene=dict(xaxis=dict(type="log", title="|u_b| (m/yr)", range=[np.log10(ulo), np.log10(uhi)]),
                                      yaxis=dict(type="log", title="tau_b (kPa)", range=[np.log10(tlo), np.log10(thi)]),
                                      zaxis=dict(title={"x": "x (km)", "y": "y (km)", "T": "T_b - T_m (K)"}[zsel], range=list(zr)),
