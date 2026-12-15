@@ -690,6 +690,11 @@ def main():
     labels = "--labels" in a                           # the two region labels "no thermal / hydrology state consistent with ..." (off by default)
     if labels:
         a.remove("--labels")
+    ring = []                                          # --ring state_01489,state_00989: those Arnoldi points circled (their stability folders' names)
+    if "--ring" in a:
+        k_ = a.index("--ring")
+        ring = [t for t in a[k_ + 1].split(",") if t]
+        del a[k_:k_ + 2]
     green_only = "--green" in a                         # the consistent window plain green: no stability (timescale) shading, Arnoldi points or |mu| = 1 curve
     if green_only:
         a.remove("--green")
@@ -972,6 +977,15 @@ def main():
                                                      line=dict(color=["#1a9a2a" if p[3] else "#e01010" for p in sp], width=3)),
                                          hovertext=[f"{p[4]}: Tsurf {p[1]:.2f} K, x = {p[0]:.1f} km<br>|mu| = {p[2]:.4f} (oscillating), timescale {p[5] / np.log(p[2]) / 1000.0:+.1f} kyr" + ("" if p[3] else " - not converged") for p in sp],
                                          hoverinfo="text"))
+                rp = [p for p in sp if p[4] in ring]
+                if ring:
+                    miss = [r_ for r_ in ring if r_ not in [p[4] for p in sp]]
+                    if miss:
+                        print(f"--ring: no Arnoldi point named {', '.join(miss)} (names: {', '.join(p[4] for p in sp)})")
+                if rp:
+                    fig.add_trace(go.Scatter(x=[p[0] for p in rp], y=[p[1] for p in rp], mode="markers", name="the modes shown (circled)",
+                                             marker=dict(symbol="circle-open", size=30, color="black", line=dict(width=2.5)),
+                                             hoverinfo="skip"))
                 print("Arnoldi points: " + ", ".join(f"{p[4]} {p[1]:.2f} K x {p[0]:.1f} |mu| {p[2]:.4f}" for p in sp))
             else:
                 if sp:
