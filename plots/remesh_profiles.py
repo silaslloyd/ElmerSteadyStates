@@ -6,7 +6,7 @@ melting, negative refreezing, temperate grounded bed only: solid = the energy ba
 melt rate and the frictional heating C(T)|u_b|^2 (mW/m^2; the third panel below the melt) zoomed on the temperate head (markers = the
 mesh's nodes there, so the resolution shows). Original: black; remeshed: red.
 
-    python3 plots/remesh_profiles.py [ORIGINAL.npz] REMESHED.npz [--zoom KM] [--out FILE.html]
+    python3 plots/remesh_profiles.py [ORIGINAL.npz] REMESHED.npz [--zoom KM] [--label TEXT] [--colour C] [--out FILE.html]
 
 One file: only the remeshed state is drawn. --zoom: the half-width of the zoom window around the head x = x_gl - d (km, default 2).
 A state without Temperature Loads (saved without the heat diagnostics) gets no melt line.
@@ -24,14 +24,18 @@ from plot_melt import MW_PER_MPA_M_YR, melt_energy_profile, melt_profile  # noqa
 
 def main():
     a = sys.argv[1:]
-    out, zoom = "remesh_profiles.html", 2.0
-    for name in ("--out", "--zoom"):
+    out, zoom, label, colour = "remesh_profiles.html", 2.0, None, None
+    for name in ("--out", "--zoom", "--label", "--colour"):
         if name in a:
             i = a.index(name)
             v = a[i + 1]
             del a[i:i + 2]
             if name == "--out":
                 out = v
+            elif name == "--label":
+                label = v
+            elif name == "--colour":
+                colour = v
             else:
                 zoom = float(v)
     if len(a) not in (1, 2):
@@ -40,7 +44,7 @@ def main():
     from plotly.subplots import make_subplots
     labs = (("original mesh", "black"), ("remeshed", "red"))
     if len(a) == 1:
-        labs = labs[1:]
+        labs = ((label or "remeshed", colour or "red"),)      # --label / --colour: one state's name (page title, legend) and line colour
     items = []
     for (lab, col), p in zip(labs, a):
         d, xgl, surf, bed = one(p)[:4]
@@ -118,7 +122,7 @@ def main():
         fig.update_yaxes(title_text="m/yr", row=row, col=1)
     for row in (4, 7):
         fig.update_yaxes(title_text="mW/m^2", row=row, col=1)
-    t = f"Tsurf = {items[-1][7]:.2f} K" + (f", d = {d:.2f} km, temperate head at x = {head:.2f} km" if head is not None else "")
+    t = (f"{label}: " if label else "") + f"Tsurf = {items[-1][7]:.2f} K" + (f", d = {d:.2f} km, temperate head at x = {head:.2f} km" if head is not None else "")
     fig.update_layout(title=t, height=2000, hovermode="x unified", legend=dict(title="mesh"), plot_bgcolor="#eef1f8")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: {t}; bed columns " + " -> ".join(str(len(q[4][0])) for q in items))
