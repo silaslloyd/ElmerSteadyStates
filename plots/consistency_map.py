@@ -871,10 +871,14 @@ def main():
                 Z = np.where(dist < REACH, code[idx], np.nan).reshape(XX.shape)
             for cid, txt, colr in ((2, "no thermal state consistent<br>with temperate fraction", "#8b1a1a"),
                                    (1, "no hydrology state consistent<br>with temperate fraction", "#8a5200")):
-                jj, ii = np.nonzero(Z == cid)                       # the label sits on the cell of that class nearest its centroid, so always inside it
-                if len(jj) and labels:
-                    k = int(np.argmin(((jj - jj.mean()) / len(gt)) ** 2 + ((ii - ii.mean()) / len(gx)) ** 2))
-                    fig.add_annotation(x=float(gx[ii[k]]), y=float(gt[jj[k]]), xref="x", yref="y", text=txt, showarrow=False,
+                inc = (Z == cid)
+                if inc.any() and labels:
+                    # the label sits at the point of that class FARTHEST from any other class (the deepest part of the zone, in
+                    # axis-normalised distance), not at its centroid, which for an L-shaped zone lies near its edge
+                    from scipy.ndimage import distance_transform_edt
+                    dt_ = distance_transform_edt(np.pad(inc, 1, constant_values=False), sampling=(1.0 / len(gt), 1.0 / len(gx)))[1:-1, 1:-1]
+                    jk, ik = np.unravel_index(int(np.argmax(dt_)), dt_.shape)
+                    fig.add_annotation(x=float(gx[ik]), y=float(gt[jk]), xref="x", yref="y", text=txt, showarrow=False,
                                        font=dict(size=15, color=colr), bgcolor="rgba(255,255,255,0.55)")
             sp = [] if green_only else stability_points()
             if xvar:
