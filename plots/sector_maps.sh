@@ -1,7 +1,7 @@
 #!/bin/bash
 # On the Mac: the 2D map views of a SECTOR run (as the strip's k_maps.html / strip_maps_mpl.py figures), on the true
-# wedge footprint: surface elevation, basal speed, basal T, water sheet, melt rate, cold/temperate bed (the mean at
-# each radius; grounding line, cold/temperate boundary, streamlines and sheet flow lines.
+# wedge footprint: surface elevation, basal speed, basal T, water sheet, melt rate, cold/temperate bed; grounding line,
+# cold/temperate boundary, streamlines and sheet flow lines.
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/sector_maps.sh                  # the time-slider page
 #   FIGS=1 bash plots/sector_maps.sh                  # publication figures (matplotlib), one every 5000 yr (EVERY=..; T=.. one)
 #   RUN=coarse_sector_inv2_cut PACK=sectorinv2cut_latest_frames.npz bash plots/sector_maps.sh   # another run
