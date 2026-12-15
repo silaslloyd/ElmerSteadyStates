@@ -84,6 +84,8 @@ def main():
     args, meltmax = opt(args, "--melt-max")
     args, tsel = opt(args, "--t")
     args, tevery = opt(args, "--t-every")
+    no_tcap = "--no-tcap" in args                      # --no-tcap: basal T as computed (default: capped at melting, 273.15 K)
+    args = [x_ for x_ in args if x_ != "--no-tcap"]
     args, tmax = opt(args, "--t-max")                  # --t-max YEARS / --t-min YEARS: only the frames in that time range
     args, tmin = opt(args, "--t-min")              # --t-every E: the frames nearest E, 2E, 3E, .. yr (with --dump: one file each)
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
@@ -271,6 +273,10 @@ def main():
         print(f"  t {t:g} yr: {', '.join(m)}; lines: {', '.join(L)}")
     if cache:
         print(f"{nhit} of {len(items)} frames from the cache {cache}")
+    if not no_tcap:                                # basal T capped at melting (273.15 K): numerically warmer nodes show as T_m
+        for _, m_, _ in frames:
+            if "basal T" in m_:
+                m_["basal T"] = np.minimum(m_["basal T"], np.float32(273.15))
     if dump:                                       # the chosen frames' maps and lines for plots/strip_maps_mpl.py (no page)
         for t, m, L in frames:
             d = dict(t=float(t), gx=gx, gy=gy, strip_width_km=W / 1e3, frame_times=all_times, sector=sector,
