@@ -7,7 +7,7 @@ figure, all their bed temperatures T_b(x) (the ice base) on another. One line pe
 
 LABEL: cons_hydro | cons_mid | cons_thermal | inc_hydro | inc_thermal (the picks of jobs/tsurf_examples.py; they set the colour,
 line style and legend text) or any other text (drawn grey). Writes DIR/PREFIX_surface.pdf/.png and DIR/PREFIX_bed_temperature.pdf/.png
-and DIR/PREFIX_water_sheet.pdf/.png: each state's steady water sheet on its temperate patch (log h), as the consistency
+and DIR/PREFIX_water_sheet.pdf/.png: each state's steady water sheet on its temperate patch (linear h; down to h = 0 at its patch head, dotted: the transition), as the consistency
 check computes it (patch_hydrology_cs, integrated upstream from the grounding line; x where a sheet ran dry or flooded; --D0: another
 sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, default 0)
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
@@ -195,16 +195,22 @@ def main():
             continue
         x, h, status, end = sh
         m = np.isfinite(h) & (h > 0)
-        ax.plot(x[m], h[m], color=col, ls=ls, label=txt)
+        head = (it[3] - it[2]) if (it[2] is not None and it[3] is not None) else float(x[m].min())
+        xs_, hs_ = x[m], h[m]
+        o = np.argsort(xs_); xs_, hs_ = xs_[o], hs_[o]
+        if end is not None:                                 # ran dry: along h = 0 from where it ended back to the patch head
+            xs_ = np.r_[head, xs_[0], xs_]; hs_ = np.r_[0.0, 0.0, hs_]
+        else:                                               # reaches the head: a vertical drop to h = 0 at the boundary
+            xs_ = np.r_[xs_[0], xs_]; hs_ = np.r_[0.0, hs_]
+        ax.plot(xs_, hs_, color=col, ls=ls, label=txt)
+        ax.axvline(head, color=col, lw=0.6, ls=":", zorder=0)   # the cold / temperate transition
         drew += 1
-        if end is not None:                                 # where the sheet ran dry / flooded, and the patch head it should have reached
-            ax.plot([end], [h[m][np.argmin(x[m])]], marker="x", ms=5, mew=1.2, color=col, ls="none")
-            if it[2] is not None and it[3] is not None:
-                ax.axvline(it[3] - it[2], color=col, lw=0.6, ls=":", zorder=0)
         print(f"{it[0]}: steady sheet {status}, h {np.nanmin(h[m]):.3g} .. {np.nanmax(h[m]):.3g} m over x {x[m].min():.1f} .. {x[m].max():.1f} km"
               + (f"; ends at x = {end:.1f} km" if end is not None else ""))
     if drew:
-        ax.set_yscale("log")
+        top = ax.get_ylim()[1]
+        ax.set_ylim(-0.03 * top, top)                       # just below 0, so the h = 0 stretch is not hidden by the axis
+        ax.axhline(0.0, color="0.6", lw=0.5, zorder=0)
         ax.set_xlabel(r"$x$ (km)")
         ax.set_ylabel(r"water sheet thickness $h$ (m)")
         xmin = float(opts["--sheet-xmin"]) if opts["--sheet-xmin"] else 0.0
