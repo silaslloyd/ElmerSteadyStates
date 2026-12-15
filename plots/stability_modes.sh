@@ -3,7 +3,8 @@
 # section, and its Zs and Zb parts along x (slider picks the mode). Built on tethys over ssh (plots/plot_modes_2d.py), fetched and opened.
 # A finished Arnoldi has work/gl_ssa_gl549/stability/state_NNNNN/stability.npz (NNNNN = d in 100 m; x = 548.93 - d).
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/stability_modes.sh
-#   N=02739 bash plots/stability_modes.sh        # another state (default 05239: +3 K, x = 25 km)
+#   N=02739 bash plots/stability_modes.sh        # another state (default 05239: +3 K, x = 25 km); a tagged folder: N=00989_T268p4
+#   for N in 01489 00989 00989_T268p4; do N=$N bash plots/stability_modes.sh; done     # several
 #   MODES=10 ROCK=1 bash plots/stability_modes.sh   # more modes (default 6); ROCK=1 adds the bedrock
 #   IMAG=1 bash plots/stability_modes.sh         # the imaginary part in the top panel (only for oscillating modes)
 #   STATE=work/gl_ssa_gl549/remesh_R0500p/seg_R0500p/points/state_00489.npz N=00489 ALL=1 bash plots/stability_modes.sh   # a run still going (no stability.npz yet): the state it linearised at
@@ -52,17 +53,15 @@ if [ -n "$D3" ]; then
     python3 plots/plot_mode_3d.py /tmp/modes3d/$S3${SPN:+_n$SPN}${FAM:+_family}.npz ${MODE:-0}
     exit
 fi
-if [ -n "$ALL" ]; then
-    # ALL=1: plots/stability_all_modes.py first (stability_all.npz: the first MODES (20) Ritz pairs of arnoldi.npz, vectors included)
-    PRE="python3 plots/stability_all_modes.py $W/stability/state_$N --modes ${MODES:-20} ${STATE:+--state $STATE} &&"
-    FILE=stability_all.npz; PAGE=modes_all_$N.html
-else
-    PRE=""; FILE=stability.npz; PAGE=modes_$N.html
-fi
-OUT=$W/stability/state_$N/$PAGE
+# the folder: state_$N (N = 01489, or a tagged one: 00989_T268p4). A run without stability.npz yet (still going) is read from its
+# Arnoldi checkpoint, at the state it linearised at (STATE, else found by plots/find_stability_state.py: the remesh point of that d, at the
+# tag's Tsurf). The page is always modes_$N.html.
 NM=${MODES:-$([ -n "$ALL" ] && echo 20 || echo 6)}        # the number of modes: 6, or 20 with ALL=1
+F=$W/stability/state_$N
+OUT=$F/modes_$N.html
+PAGE=modes_$N.html
 if [ "${REMOTE:-1}" = 1 ]; then
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && $PRE python3 plots/plot_modes_2d.py $W/stability/state_$N/$FILE --modes $NM ${ROCK:+--rock} ${IMAG:+--imag} --out $OUT'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && if [ -z \"$ALL\" ] && [ -f $F/stability.npz ]; then FILE=$F/stability.npz; else ST=${STATE:-\$(python3 plots/find_stability_state.py $F)} || exit 1; python3 plots/stability_all_modes.py $F --modes $NM \${ST:+--state \$ST} || exit 1; FILE=$F/stability_all.npz; fi; python3 plots/plot_modes_2d.py \$FILE --modes $NM ${ROCK:+--rock} ${IMAG:+--imag} --out $OUT'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$OUT" ~/Downloads/ || exit 1
 open ~/Downloads/$PAGE
