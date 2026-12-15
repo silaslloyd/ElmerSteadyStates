@@ -15,7 +15,7 @@ DIR/PREFIX_water_flux.pdf/.png: the steady water flux q (m^2/yr, positive toward
 states named in --flux (comma-separated labels, default cons_mid); --flux-x A,B: only x = A .. B km (y range fitted to it); --flux-fit sqrt: a least-squares fit q = a - b sqrt(x - x_h)
 (x_h the state's transition) over that window, drawn black, a, b and R^2 in the legend; --flux-fit sqrt0: q = -b sqrt(x - x_h)
 (zero at the transition, b only); --melt-x A,B / --melt-fit isqrt|isqrt_a: the same zoom and a fit m = -c/sqrt(x - x_h)
-(or a - c/sqrt(x - x_h)) for the melt-rate figure
+(or a - c/sqrt(x - x_h)) for the melt-rate figure; --fit-skip KM: bins closer than this to x_h are left out of the fits (default 0.25)
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
@@ -89,7 +89,7 @@ def main():
     a = sys.argv[1:]
     opts = {"--out-dir": os.path.expanduser("~/Downloads"), "--name": None, "--width": "6.5", "--height": "2.6", "--xmax-bed": None,
             "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42",
-            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None, "--flux-fit": None, "--melt-x": None, "--melt-fit": None}
+            "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None, "--flux-fit": None, "--melt-x": None, "--melt-fit": None, "--fit-skip": "0.25"}
     for k in list(opts):
         if k in a:
             i = a.index(k); opts[k] = a[i + 1]; del a[i:i + 2]
@@ -257,7 +257,7 @@ def main():
                 # m = -c / sqrt(x - x_h)  (isqrt: the derivative of q = -b sqrt(x - x_h), c = b / 2 in mm/yr, km)
                 # or m = a - c / sqrt(x - x_h)  (isqrt_a); least squares over the --melt-x window (else the whole patch)
                 xh_ = it[3] - it[2]
-                sel_ = ok_ & (xm_ > xh_)
+                sel_ = ok_ & (xm_ > xh_ + float(opts["--fit-skip"]))   # bins at x_h itself (1/sqrt -> inf) would dominate the fit
                 if opts["--melt-x"]:
                     fa_, fb_ = (float(v) for v in opts["--melt-x"].split(","))
                     sel_ &= (xm_ >= fa_) & (xm_ <= fb_)
@@ -317,7 +317,7 @@ def main():
             if opts["--flux-fit"] in ("sqrt", "sqrt0") and it[2] is not None and it[3] is not None:
                 # q = a - b sqrt(x - x_h), x_h the transition; least squares over the --flux-x window (else the whole patch)
                 xh_ = it[3] - it[2]
-                sel_ = ok_ & (xq_ > xh_)
+                sel_ = ok_ & (xq_ > xh_ + float(opts["--fit-skip"]))
                 if opts["--flux-x"]:
                     fa_, fb_ = (float(v) for v in opts["--flux-x"].split(","))
                     sel_ &= (xq_ >= fa_) & (xq_ <= fb_)
