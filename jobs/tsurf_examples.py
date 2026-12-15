@@ -56,6 +56,9 @@ def main():
     ap.add_argument("--work", default="work/gl_ssa_gl549")
     ap.add_argument("--mid-x", type=float, default=None, help="km: the interior example's head position: the 20 m state nearest it "
                     "(within 5 km), else the consistent sweep point nearest it (on its own mesh)")
+    ap.add_argument("--hydro-frac", type=float, default=None, help="the hydrologically inconsistent example at this temperate fraction "
+                    "d / x_gl (e.g. 0.7): the hydrologically forbidden point nearest it (default: the one next to the edge)")
+    ap.add_argument("--only", default=None, help="comma-separated labels to print (default all five)")
     a = ap.parse_args()
     W = a.work
     def at_t(path):
@@ -126,8 +129,12 @@ def main():
     cons_heads = [v[0] for _, v in allr if v[2] == 1]
     hyd = [(sp, v) for sp, v in allr if v[2] == 0 and v[3] == 0]
     thr = [(sp, v) for sp, v in allr if v[2] == 0 and v[3] > 0]
-    inc_h = max((q for q in hyd if q[1][0] < min(cons_heads)), key=lambda q: q[1][0], default=None) or \
-        (min(hyd, key=lambda q: abs(q[1][0] - min(cons_heads))) if hyd else None)
+    if a.hydro_frac is not None and hyd:              # temperate fraction d / x_gl (x_gl = head + d of each row)
+        inc_h = min(hyd, key=lambda q: abs(q[1][1] / (q[1][0] + q[1][1]) - a.hydro_frac))
+        print(f"inc_hydro at temperate fraction {inc_h[1][1] / (inc_h[1][0] + inc_h[1][1]):.3f} (asked {a.hydro_frac:g})")
+    else:
+        inc_h = max((q for q in hyd if q[1][0] < min(cons_heads)), key=lambda q: q[1][0], default=None) or \
+            (min(hyd, key=lambda q: abs(q[1][0] - min(cons_heads))) if hyd else None)
     inc_t = min((q for q in thr if q[1][0] > max(cons_heads)), key=lambda q: q[1][0], default=None) or \
         (min(thr, key=lambda q: abs(q[1][0] - max(cons_heads))) if thr else None)
 
@@ -141,13 +148,14 @@ def main():
              ("cons_thermal", hi[2], hi[0], hi[1], "consistent, thermal edge, 20 m; " + stab(hi[2])) if hi is not lo else None,
              ("inc_hydro", inc_h[0], inc_h[1][0], inc_h[1][1], "hydrologically forbidden (sheet check failed)") if inc_h else None,
              ("inc_thermal", inc_t[0], inc_t[1][0], inc_t[1][1], f"thermally forbidden ({inc_t[1][3]} cold bed nodes above melting)") if inc_t else None]
+    keep = set(a.only.split(",")) if a.only else None
     for p in picks:
-        if p is None:
+        if p is None or (keep is not None and p[0] not in keep):
             continue
         lab, sp, h, d, note = p
         print(f"PICK {lab} {sp} head_km {h:.2f} d_km {d:.2f} {note}")
     for lab, ok in (("cons_mid", mid), ("inc_hydro", inc_h), ("inc_thermal", inc_t)):
-        if not ok:
+        if not ok and (keep is None or lab in keep):
             print(f"(no {lab} found)")
 
 

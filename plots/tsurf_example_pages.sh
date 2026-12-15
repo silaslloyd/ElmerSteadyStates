@@ -6,6 +6,8 @@
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/tsurf_example_pages.sh
 #   TSURF=269.15 bash plots/tsurf_example_pages.sh     # another surface temperature (default 270.15)
 #   MIDX=450 ...                                       # the interior example at this head x (km): its 20 m state if there is one, else the sweep point
+#   HFRAC=0.7 ...                                      # the hydrologically inconsistent example at this temperate fraction d / x_gl
+#   ONLY=cons_mid,inc_hydro,inc_thermal ...            # only these picks (cons_hydro cons_mid cons_thermal inc_hydro inc_thermal)
 #   ZOOM=5 ...                                         # the head zoom's half-width (km, default 2)
 #   REMOTE=0 ...                                       # reuse the files already copied
 #   PAGES=0 ...                                        # only the matplotlib figures (plots/tsurf_example_figs.py: all the states' surfaces on one
@@ -17,7 +19,7 @@ T=${TSURF:-270.15}
 L=/tmp/tsurf_examples_$T
 mkdir -p $L
 if [ "${REMOTE:-1}" = 1 ]; then
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 jobs/tsurf_examples.py --tsurf $T ${MIDX:+--mid-x $MIDX}'" | tee $L/picks.txt || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && python3 jobs/tsurf_examples.py --tsurf $T ${MIDX:+--mid-x $MIDX} ${HFRAC:+--hydro-frac $HFRAC} ${ONLY:+--only $ONLY}'" | tee $L/picks.txt || exit 1
     grep '^PICK' $L/picks.txt | while read -r _ lab path _rest; do
         rsync -a -e "$SSH" "slloyd@tethys-3g:$D/$path" "$L/$lab.npz" < /dev/null || echo "$lab: copy failed"
     done
