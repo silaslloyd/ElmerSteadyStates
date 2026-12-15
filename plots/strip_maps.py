@@ -9,7 +9,7 @@ plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 One panel per field, stacked, all in true aspect (x and y on one scale): the basal speed (the 3D page's colours: 0 ..
 --vmax, default 100 m/yr), the basal temperature, the water sheet, the melt rate (grounded; as the 3D page: red
 freeze-on, white 0, blue melt, its 2nd .. 98th percentile on the grounded temperate bed, or -M .. M with --melt-max);
---surface-panel: the surface speed on top as well; --zs-anomaly: on top, the surface elevation minus its mean
+--surface-panel: the surface speed on top as well; --zs: on top, the surface elevation; --zs-anomaly: on top, the surface elevation minus its mean
 across y at each x (red higher, blue lower); --ct-panel: the cold / temperate bed at the bottom as well.
 Lines, each with on / off buttons: the grounding line (red, every panel), the cold/temperate boundary of the grounded bed
 (magenta, every panel), the full-Stokes | SSA boundary (--fs-ssa KM beyond the grounding line, violet, both; default 10, 0:
@@ -95,7 +95,8 @@ def main():
     ct_panel = "--ct-panel" in args
     surf_panel = "--surface-panel" in args
     zs_panel = "--zs-anomaly" in args
-    args = [a for a in args if a not in ("--true-aspect", "--ct-panel", "--surface-panel", "--zs-anomaly")]
+    zs_elev = "--zs" in args                       # --zs: on top, the surface elevation itself (m)
+    args = [a for a in args if a not in ("--true-aspect", "--ct-panel", "--surface-panel", "--zs-anomaly", "--zs")]
     if not args:
         raise SystemExit(__doc__)
     import matplotlib.tri as mtri
@@ -184,7 +185,7 @@ def main():
         os.makedirs(cache, exist_ok=True)
         # everything a frame's maps and lines depend on besides the frame itself
         opts_key = repr((round(float(gx[0]), 6), round(float(gx[-1]), 6), len(gx), round(float(gy[0]), 6),
-                         round(float(gy[-1]), 6), len(gy), fsssa, skm, hkm, surf_panel, zs_panel, round(W, 3), sector))
+                         round(float(gy[-1]), 6), len(gy), fsssa, skm, hkm, surf_panel, zs_panel, round(W, 3), sector, zs_elev))
         nhit = 0
     for t, f, k in items:
         ckey = None
@@ -213,6 +214,8 @@ def main():
         top, base, _ = P3.frame_surfaces(f"{f}#{k}")
         st, sb = sampler(top), sampler(base)
         m = {"surface speed": st(np.hypot(top["vx"], top["vy"]))}
+        if zs_elev:                               # the surface elevation itself
+            m["surface elevation"] = st(top["v"])
         if zs_panel:                              # the surface elevation minus its mean across y at each x
             zs = st(top["v"])
             if sector:                            # a sector: minus its mean along the arc at the same radius (res-wide bins)
@@ -309,6 +312,10 @@ def main():
         style["water sheet"] = dict(colorscale="Blues", zmin=0,
                                     zmax=hwmax if hwmax else max(float(np.percentile(hv[hv > 0], 99)) if (hv > 0).any() else 1e-3, 1e-3),
                                     title="water sheet (m)")
+    if zs_elev:
+        ze = pool("surface elevation")
+        style["surface elevation"] = dict(colorscale="Viridis", zmin=float(ze.min()) if ze.size else 0.0,
+                                          zmax=float(ze.max()) if ze.size else 1.0, title="surface elevation (m)")
     if zs_panel:
         za = pool("surface anomaly")
         zm = float(np.percentile(np.abs(za), 99)) if za.size else 1.0
@@ -336,7 +343,8 @@ def main():
                                              zmin=-1.5, zmax=1.5, title="cold | floating | temperate")
     # one panel per field, stacked: basal speed, basal T, water sheet, melt rate (the surface speed on top with
     # --surface-panel, the cold/temperate bed at the bottom with --ct-panel), all in true aspect
-    pan = (["surface anomaly"] if zs_panel else []) + (["surface speed"] if surf_panel else []) + \
+    pan = (["surface elevation"] if zs_elev else []) + (["surface anomaly"] if zs_panel else []) + \
+        (["surface speed"] if surf_panel else []) + \
         [n for n in base_fields if n != "cold / temperate bed" or ct_panel]
     npn = len(pan)
     row_of = {n: r + 1 for r, n in enumerate(pan)}

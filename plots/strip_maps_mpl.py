@@ -7,7 +7,7 @@ boundary of the grounded bed (magenta) and optional basal-velocity streamlines (
         [--vmax 100] [--bedT-min -2] [--hw-max H] [--melt-max M] [--no-streamlines] [--fs-ssa] [--width 6.5]
         [--out-dir DIR] [--name NAME]
 
-Fields (any of those in the file): surface anomaly, surface speed, basal speed, basal T, water sheet, melt rate,
+Fields (any of those in the file): surface elevation, surface anomaly, surface speed, basal speed, basal T, water sheet, melt rate,
 cold / temperate bed. Panels are labelled (a), (b), ... with the model time in the first panel's title.
 -> DIR/NAME.pdf and .png (default ~/Downloads/strip_figs/strip_t<T>).
 """
@@ -88,6 +88,8 @@ def main():
             else:
                 m = float(np.percentile(np.abs(fin[fin != 0]), 98)) if (fin != 0).any() else 1e-3
             return plt.get_cmap("RdBu"), TwoSlopeNorm(0.0, -m, m), r"melt rate (m yr$^{-1}$)", "both"
+        if name == "surface elevation":
+            return plt.get_cmap("viridis"), Normalize(float(fin.min()), float(fin.max())), r"$z_s$ (m)", "neither"
         if name == "surface anomaly":
             m = float(np.percentile(np.abs(fin), 99)) if fin.size else 1.0
             return plt.get_cmap("RdBu_r"), TwoSlopeNorm(0.0, -m, m), r"$z_s - \langle z_s\rangle_y$ (m)", "both"

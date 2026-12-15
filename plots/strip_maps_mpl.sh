@@ -6,7 +6,7 @@
 #   cd ~/Desktop/ElmerSteadyStates && git pull -q && bash plots/strip_maps_mpl.sh                 # every 5000 yr
 #   T=25000 bash plots/strip_maps_mpl.sh                                                            # one frame
 #   EVERY=2500 X="250 450" FIELDS="basal speed,basal T,water sheet,melt rate" bash plots/strip_maps_mpl.sh
-#   FIELDS: any of "surface anomaly,surface speed,basal speed,basal T,water sheet,melt rate,cold / temperate bed"
+#   FIELDS: any of "surface elevation (sector_maps.sh), surface anomaly,surface speed,basal speed,basal T,water sheet,melt rate,cold / temperate bed"
 #   EXTRA="--vmax 60 --bedT-min -3 --fs-ssa --no-streamlines --sheet-every 1 --sheet-arrow-km 15" (more strip_maps_mpl.py options)
 #   FRAMES="ks_old ks_new" (the packs, in work/coarse_rect_gl549), RES=0.5
 # The model times of all frames are printed; the frame nearest each requested time is drawn.
