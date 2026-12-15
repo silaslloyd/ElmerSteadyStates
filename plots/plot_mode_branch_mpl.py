@@ -77,6 +77,7 @@ def main():
     fig, ax = plt.subplots(figsize=(5.0, 3.8), constrained_layout=True)
     STY = [("#1f5fbf", "o", "-"), ("#d95f02", "s", "--"), ("#2e8b57", "D", "-.")]
     kmax_all = 0.0
+    ypts = []                                                   # the points and fits (not the error bars) set the lower limit
     for di, d in enumerate(D):
         col, mk, ls = STY[di % len(STY)]
         k, sig, conv, nodes = d["k"], d["sig"] * 1e3, d["conv"], d["nodes"]
@@ -95,6 +96,7 @@ def main():
             print(f"{d['name']}: no mode of the {K}-node family")
             continue
         kk, ss, cc = k[idx], sig[idx], conv[idx]
+        ypts += list(ss)
         kmax_all = max(kmax_all, float(kk.max()))
         fx, fname = fit_curve(kk, ss, cc, err[idx])
         if fx is not None:
@@ -122,6 +124,9 @@ def main():
         ax.plot(kd, -pmb.KAPPA_ROCK * (kd * 1e-3) ** 2 * 1e3, ":", color="k", lw=0.8,
                 label=r"bedrock conduction, $-\kappa k^2$")
     ax.axhline(0, color="0.5", lw=0.5, zorder=0)
+    if ypts:                                                    # the bottom just below the lowest point (an error bar may run off the plot)
+        lo, hi = min(ypts), max(ypts)
+        ax.set_ylim(bottom=lo - 0.06 * (hi - lo))
     ax.set_xlim(0, kmax_all * 1.05)
     ax.set_xlabel(r"spanwise wavenumber $k$ (rad km$^{-1}$)")
     ax.set_ylabel(r"growth rate $\sigma$ (kyr$^{-1}$)")
