@@ -17,7 +17,7 @@ FR=""; for b in ${FRAMES:-ks_old ks_new}; do FR="$FR $W/${b}_seg*.npz"; done
 if [ -n "$T" ]; then SEL="--t $T"; TAG=t$T; else SEL="--t-every ${EVERY:-5000}"; TAG=every${EVERY:-5000}; fi
 rm -rf /tmp/strip_figs/$TAG && mkdir -p /tmp/strip_figs/$TAG
 $J slloyd@tethys-3g "bash -lc 'cd $D && git pull -q && mkdir -p $W/strip_dump && rm -f $W/strip_dump/${TAG}*.npz && python3 plots/strip_maps.py $FR --res ${RES:-0.5} --zs-anomaly --cache $W/k_maps_cache $SEL --dump $W/strip_dump/$TAG.npz'" || exit 1
-rsync -a -e "$J" "slloyd@tethys-3g:$D/$W/strip_dump/" --include "${TAG}*.npz" --exclude "*" /tmp/strip_figs/$TAG/ || exit 1
+rsync -a -e "$J" --include "${TAG}*.npz" --exclude "*" "slloyd@tethys-3g:$D/$W/strip_dump/" /tmp/strip_figs/$TAG/ || exit 1
 python3 -c "import numpy as np, glob; z = np.load(sorted(glob.glob('/tmp/strip_figs/$TAG/*.npz'))[0]); print('frames in the run (yr):', ' '.join(f'{v:g}' for v in z['frame_times']))"
 for f in /tmp/strip_figs/$TAG/*.npz; do
     python3 plots/strip_maps_mpl.py "$f" ${X:+--x $X} --fields "${FIELDS:-basal speed,basal T,water sheet,melt rate}" $EXTRA --out-dir ~/Downloads/strip_figs || exit 1
