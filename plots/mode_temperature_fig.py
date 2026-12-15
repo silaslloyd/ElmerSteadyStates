@@ -106,7 +106,7 @@ def figure(files, xwin, imag, out_dir, name):
                          "ytick.labelsize": 8, "xtick.direction": "in", "ytick.direction": "in", "xtick.top": True,
                          "ytick.right": True, "axes.linewidth": 0.6, "savefig.dpi": 300})
     n = len(files)
-    fig, axs = plt.subplots(n, 1, figsize=(6.5, 1.9 * n + 0.5), sharex=True, constrained_layout=True)
+    fig, axs = plt.subplots(n, 1, figsize=(6.5, 1.9 * n + 0.5), sharex=True, sharey=True, constrained_layout=True)
     axs = np.atleast_1d(axs)
     pc = None
     for i, (ax, f) in enumerate(zip(axs, files)):
