@@ -16,7 +16,9 @@ Two steps (the Arnoldi vectors stay on the cluster; only the chosen mode on a co
         python3 plots/mode_temperature_fig.py a.npz b.npz [--x XMIN XMAX] [--imag] [--out-dir DIR] [--name NAME]
      [--zs-amp 80: the perturbed surface z_s + eps dz_s drawn, eps such that its largest displacement is 80 m; 0 = not drawn;
       --arrows 60: that many vertical displacement arrows, evenly spaced over the x range (those shorter than 3 pt on the page left out)]
-     -> DIR/NAME.pdf and .png; panels (a), (b), ... in the order given; a shared colour bar; the cold/temperate boundary dashed.
+     -> DIR/NAME.pdf and .png;
+     --spectrum: instead the Ritz values of each run in the complex sigma plane, one panel per run (shared axes); --max-res 1: pairs
+     with residual / |mu| above it (spurious) left out panels (a), (b), ... in the order given; a shared colour bar; the cold/temperate boundary dashed.
 """
 import os
 import re
@@ -130,7 +132,9 @@ def extract(folder, mode, nz, out, rock_m=200.0):
     T = float(z["dt"]) * int(z["n_steps"])
     np.savez_compressed(out, x=ux[ok], zb=zb[ok], zs=zs[ok], zeta=zeta, Gr=G[:, ok].real.astype(np.float32),
                         Gi=G[:, ok].imag.astype(np.float32), eta=eta, rock_m=rock_m, Rr=R[:, ok].real.astype(np.float32),
-                        Ri=R[:, ok].imag.astype(np.float32), x_zs=xzs, dzs_r=dzs.real, dzs_i=dzs.imag, mu=complex(mu[mode]), sigma=complex(sigma[mode]), T=T,
+                        Ri=R[:, ok].imag.astype(np.float32), x_zs=xzs, dzs_r=dzs.real, dzs_i=dzs.imag,
+                        all_mu=np.asarray(mu, complex), all_sigma=np.asarray(sigma, complex), all_res=np.asarray(res, float),
+                        all_conv=np.asarray(conv, bool), mu=complex(mu[mode]), sigma=complex(sigma[mode]), T=T,
                         p=float(z["p"]), mode=mode, converged=bool(conv[mode]), residual=float(res[mode]),
                         x_head=X_GL - d_km, folder=folder)
     s = complex(sigma[mode])
@@ -140,14 +144,18 @@ def extract(folder, mode, nz, out, rock_m=200.0):
           + (f"; surface part: max |dzs| {np.abs(dzs).max():.3g} m per K of peak dT" if len(dzs) else "") + f" -> {out}")
 
 
-def figure(files, xwin, imag, out_dir, name, zs_amp=80.0, n_arrows=60):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+def _style(plt):
     plt.rcParams.update({"font.family": "serif", "font.serif": ["STIX Two Text", "STIXGeneral", "DejaVu Serif"],
                          "mathtext.fontset": "stix", "font.size": 9, "axes.labelsize": 9, "xtick.labelsize": 8,
                          "ytick.labelsize": 8, "xtick.direction": "in", "ytick.direction": "in", "xtick.top": True,
                          "ytick.right": True, "axes.linewidth": 0.6, "savefig.dpi": 300})
+
+
+def figure(files, xwin, imag, out_dir, name, zs_amp=80.0, n_arrows=60):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    _style(plt)
     n = len(files)
     fig, axs = plt.subplots(n, 1, figsize=(6.5, 1.9 * n + 0.5), sharex=True, sharey=True, constrained_layout=True)
     axs = np.atleast_1d(axs)
@@ -227,6 +235,51 @@ def figure(files, xwin, imag, out_dir, name, zs_amp=80.0, n_arrows=60):
         print(f"-> {p}")
 
 
+def spectrum(files, out_dir, name, max_res=1.0):
+    """the Ritz values of each run in the complex sigma plane (1/kyr), one panel per run, shared axes; converged filled, not
+    converged open, the mode of the temperature figure ringed; Re sigma = 0 dashed; Im sigma = +-pi/T dotted (beyond it the period
+    is aliased); pairs with residual / |mu| > max_res (spurious) left out"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    _style(plt)
+    n = len(files)
+    fig, axs = plt.subplots(n, 1, figsize=(4.5, 2.2 * n + 0.4), sharex=True, sharey=True, constrained_layout=True)
+    axs = np.atleast_1d(axs)
+    for i, (ax, f) in enumerate(zip(axs, files)):
+        z = np.load(f)
+        if "all_sigma" not in z.files:
+            raise SystemExit(f"{f}: no spectrum in it (an older extract): run the extract step again")
+        sg, res, mu, cv = z["all_sigma"] * 1e3, z["all_res"], z["all_mu"], z["all_conv"]
+        keep = res / np.maximum(np.abs(mu), 1e-300) <= max_res
+        if (~keep).any():
+            print(f"{f}: {int((~keep).sum())} spurious pair(s) left out (residual / |mu| > {max_res:g})")
+        T = float(z["T"])
+        lim = np.pi / T * 1e3
+        ax.axhspan(lim, 1e9, color="0.93", lw=0)
+        ax.axhspan(-1e9, -lim, color="0.93", lw=0)
+        ax.axvline(0, color="#d62728", lw=0.7, ls="--")
+        ax.axhline(0, color="0.6", lw=0.4)
+        c = keep & cv
+        o = keep & ~cv
+        ax.plot(sg.real[c], sg.imag[c], "o", ms=3.5, color="k", label="converged")
+        ax.plot(sg.real[o], sg.imag[o], "o", ms=3.5, mfc="none", mec="0.45", mew=0.7, label="not converged")
+        sm = complex(z["sigma"]) * 1e3
+        ax.plot([sm.real, sm.real], [sm.imag, -sm.imag], "o", ms=8, mfc="none", mec="#d95f02", mew=1.0,
+                label="mode in the temperature figure")
+        ax.set_title(rf"$\bf{{({chr(97 + i)})}}$  $T_s = {float(z['p']):.2f}$ K", loc="left", fontsize=9, pad=3)
+        ax.set_ylabel(r"$\mathrm{Im}\,\sigma$ (kyr$^{-1}$)")
+        ax.set_ylim(-1.15 * lim, 1.15 * lim)
+    axs[-1].set_xlabel(r"$\mathrm{Re}\,\sigma$ (kyr$^{-1}$): growth rate")
+    h, l = axs[0].get_legend_handles_labels()
+    fig.legend(h, l, loc="outside lower center", ncol=3, frameon=False, fontsize=7.5, handletextpad=0.3, columnspacing=1.2)
+    os.makedirs(out_dir, exist_ok=True)
+    for ext in ("pdf", "png"):
+        p = os.path.join(out_dir, f"{name}.{ext}")
+        fig.savefig(p, bbox_inches="tight")
+        print(f"-> {p}")
+
+
 def main():
     a = sys.argv[1:]
     a, mode = opt(a, "--mode", conv=int)
@@ -240,6 +293,11 @@ def main():
     a, name = opt(a, "--name", conv=str, default="mode_temperature")
     imag = "--imag" in a
     a = [s for s in a if s != "--imag"]
+    a, max_res = opt(a, "--max-res", default=1.0)
+    if "--spectrum" in a:
+        a.remove("--spectrum")
+        spectrum(a, os.path.expanduser(out_dir), name, max_res)
+        return
     if "--extract" in a:
         a.remove("--extract")
         if len(a) != 1 or not out:
