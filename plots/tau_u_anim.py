@@ -476,7 +476,10 @@ def main():
         ug = np.logspace(np.log10(ulo), np.log10(uhi), 100)
         traces = [pts(d0), medtr(d0),
                   go.Scatter(x=ug, y=fco * ug * 1e3, mode="lines", line=dict(color="#1f78b4", width=2, dash="dash"),
-                             name="temperate law tau = fcoeff u")]
+                             name="temperate law tau = fcoeff u (lower bound)")]
+        if cap > 0:                                # the cold cap: every bed point lies between the two lines
+            traces.append(go.Scatter(x=ug, y=fco * cap * ug * 1e3, mode="lines", line=dict(color="#b2182b", width=2, dash="dash"),
+                                     name=f"cold cap tau = {cap:g} fcoeff u (upper bound; T_b <= T_m - {dT * np.log(cap):.2f} K)"))
         for qq in (10, 30, 100):
             traces.append(go.Scatter(x=ug, y=qq * 1e-3 * YR / ug / 1e3, mode="lines", line=dict(color="grey", width=1, dash="dot"),
                                      name=f"tau u = {qq} mW/m2"))

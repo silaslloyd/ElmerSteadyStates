@@ -226,8 +226,12 @@ def main():
         fig.add_trace(SC(x=bc, y=med, mode="lines+markers", name="median tau_b in bins of log u",
                                  line=dict(color="black", width=3), marker=dict(size=6)))
     ug = np.logspace(np.log10(max(us.min(), 1e-4)), np.log10(us.max() * 1.5), 200)
-    fig.add_trace(SC(x=ug, y=fco * ug * 1e3, mode="lines", name=f"temperate law tau = fcoeff u",
+    fig.add_trace(SC(x=ug, y=fco * ug * 1e3, mode="lines", name=f"temperate law tau = fcoeff u (lower bound)",
                              line=dict(color="#1f78b4", width=2, dash="dash")))
+    if cap > 0:                                    # the cold cap: every bed point lies between the two lines
+        fig.add_trace(SC(x=ug, y=fco * cap * ug * 1e3, mode="lines",
+                         name=f"cold cap tau = {cap:g} fcoeff u (upper bound; T_b <= T_m - {dT * np.log(cap):.2f} K)",
+                         line=dict(color="#b2182b", width=2, dash="dash")))
     for qq in (10, 30, 100):
         fig.add_trace(SC(x=ug, y=qq * 1e-3 * YR / ug / 1e3, mode="lines", name=f"tau u = {qq} mW/m2",
                                  line=dict(color="grey", width=1, dash="dot")))
