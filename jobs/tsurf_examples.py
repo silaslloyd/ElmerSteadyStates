@@ -54,6 +54,8 @@ def main():
     ap.add_argument("--tsurf", type=float, default=270.15)
     ap.add_argument("--tol", type=float, default=0.02)
     ap.add_argument("--work", default="work/gl_ssa_gl549")
+    ap.add_argument("--mid-x", type=float, default=None, help="km: the interior example's head position: the 20 m state nearest it "
+                    "(within 5 km), else the consistent sweep point nearest it (on its own mesh)")
     a = ap.parse_args()
     W = a.work
     def at_t(path):
@@ -107,7 +109,19 @@ def main():
     print(f"{len(rem)} consistent 20 m states: " + ", ".join(f"head {h:.1f} km" for h, _, _ in rem))
     lo, hi = rem[0], rem[-1]
     mids = [r for r in rem if r not in (lo, hi)]
-    mid = min(mids, key=lambda r: abs(r[0] - 0.5 * (lo[0] + hi[0]))) if mids else None
+    mid_note = "20 m"
+    if a.mid_x is not None:
+        near = [r for r in rem if abs(r[0] - a.mid_x) <= 5.0]
+        if near:
+            mid = min(near, key=lambda r: abs(r[0] - a.mid_x))
+        else:
+            cons = [(v[0], v[1], sp) for sp, v in allr if v[2] == 1 and not v[4]]
+            mid = min(cons, key=lambda r: abs(r[0] - a.mid_x)) if cons else None
+            mid_note = "NO 20 m state there: the sweep point on its own mesh"
+            if mid:
+                print(f"no 20 m state within 5 km of x = {a.mid_x:g} km: using the consistent sweep point at head {mid[0]:.1f} km")
+    else:
+        mid = min(mids, key=lambda r: abs(r[0] - 0.5 * (lo[0] + hi[0]))) if mids else None
 
     cons_heads = [v[0] for _, v in allr if v[2] == 1]
     hyd = [(sp, v) for sp, v in allr if v[2] == 0 and v[3] == 0]
@@ -123,7 +137,7 @@ def main():
         return "Arnoldi " + ",".join(os.path.basename(f) for f in fo) if fo else "no Arnoldi folder"
 
     picks = [("cons_hydro", lo[2], lo[0], lo[1], "consistent, hydrological edge, 20 m; " + stab(lo[2])),
-             ("cons_mid", mid[2], mid[0], mid[1], "consistent, inside the window, 20 m; " + stab(mid[2])) if mid else None,
+             ("cons_mid", mid[2], mid[0], mid[1], f"consistent, inside the window, {mid_note}; " + stab(mid[2])) if mid else None,
              ("cons_thermal", hi[2], hi[0], hi[1], "consistent, thermal edge, 20 m; " + stab(hi[2])) if hi is not lo else None,
              ("inc_hydro", inc_h[0], inc_h[1][0], inc_h[1][1], "hydrologically forbidden (sheet check failed)") if inc_h else None,
              ("inc_thermal", inc_t[0], inc_t[1][0], inc_t[1][1], f"thermally forbidden ({inc_t[1][3]} cold bed nodes above melting)") if inc_t else None]
