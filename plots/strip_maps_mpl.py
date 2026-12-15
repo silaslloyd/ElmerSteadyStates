@@ -67,7 +67,8 @@ def main():
     n = len(fields)
     plot_w = a.width - 1.3                                         # room for the y label and the colour bars
     pan_h = plot_w * (gy[-1] - gy[0]) / (x1 - x0)
-    fig, axs = plt.subplots(n, 1, figsize=(a.width, n * (pan_h + 0.32) + 0.45), sharex=True, constrained_layout=True)
+    # no sharex: with shared axes matplotlib may keep the equal aspect by stretching the data limits instead of the box
+    fig, axs = plt.subplots(n, 1, figsize=(a.width, n * (pan_h + 0.32) + 0.45), constrained_layout=True)
     axs = np.atleast_1d(axs)
     speed_cm = LinearSegmentedColormap.from_list("speed", SPEED)
 
@@ -147,7 +148,9 @@ def main():
             draw_lines(ax, ["FS | SSA"], color="#7b3294", lw=0.6, ls="--")
         ax.set_xlim(x0, x1)
         ax.set_ylim(gy[0], gy[-1])
-        ax.set_aspect("equal")
+        ax.set_aspect("equal", adjustable="box")          # true aspect: 1 km in x = 1 km in y, the box adapts
+        if i < n - 1:
+            ax.tick_params(labelbottom=False)
         ax.set_ylabel(r"$y$ (km)")
         title = rf"$\bf{{({chr(97 + i)})}}$  {name}" + (rf",  $t = {t / 1e3:.1f}$ kyr" if i == 0 else "")
         ax.set_title(title, loc="left", fontsize=9, pad=2)
@@ -166,6 +169,13 @@ def main():
     if a.fs_ssa:
         h.append(Line2D([], [], color="#7b3294", lw=0.6, ls="--", label="full-Stokes | SSA"))
     fig.legend(handles=h, loc="outside lower center", ncol=min(len(h), 4), frameon=False, fontsize=7.5)
+    fig.canvas.draw()                                         # check the true aspect on the drawn page
+    for ax, name in zip(axs, fields):
+        bb = ax.get_window_extent()
+        (xa, xb), (ya, yb) = ax.get_xlim(), ax.get_ylim()
+        r = (bb.width / (xb - xa)) / (bb.height / (yb - ya))
+        print(f"{name}: {xb - xa:.0f} x {yb - ya:.0f} km, drawn {bb.width / fig.dpi:.2f} x {bb.height / fig.dpi:.2f} in, "
+              f"x/y scale ratio {r:.3f} (1 = true aspect)")
     out_dir = os.path.expanduser(a.out_dir)
     os.makedirs(out_dir, exist_ok=True)
     name = a.name or f"strip_t{t:.0f}"
