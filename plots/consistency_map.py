@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--hydro-D0 V [V ..] [--hydro-config CONFIG]] [--out FILE.html]\n\n--hydro-D0: re-solve every point's steady sheet with these D0 and draw the hydrological (left) edge each gives (dashed, through the bracket midpoints, the brackets drawn; cached in hydro_D0_cache.json beside the page)\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--green] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--hydro-D0 V [V ..] [--hydro-config CONFIG]] [--out FILE.html]\n\n--hydro-D0: re-solve every point's steady sheet with these D0 and draw the hydrological (left) edge each gives (dashed, through the bracket midpoints, the brackets drawn; cached in hydro_D0_cache.json beside the page)\n\n--green: the consistent window shaded plain green (no stability shading, Arnoldi points or |mu| = 1 curve)\n--labels: the two region labels (why each part is inconsistent)\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -690,6 +690,9 @@ def main():
     labels = "--labels" in a                           # the two region labels "no thermal / hydrology state consistent with ..." (off by default)
     if labels:
         a.remove("--labels")
+    green_only = "--green" in a                         # the consistent window plain green: no stability (timescale) shading, Arnoldi points or |mu| = 1 curve
+    if green_only:
+        a.remove("--green")
     grad_arrows = "--grad-arrows" in a                   # the black arrows along the gradient of ln|mu| in the timescale shading (off by default)
     if grad_arrows:
         a.remove("--grad-arrows")
@@ -873,7 +876,7 @@ def main():
                     k = int(np.argmin(((jj - jj.mean()) / len(gt)) ** 2 + ((ii - ii.mean()) / len(gx)) ** 2))
                     fig.add_annotation(x=float(gx[ii[k]]), y=float(gt[jj[k]]), xref="x", yref="y", text=txt, showarrow=False,
                                        font=dict(size=15, color=colr), bgcolor="rgba(255,255,255,0.55)")
-            sp = stability_points()
+            sp = [] if green_only else stability_points()
             if xvar:
                 sp = [(mapx(q[0], q[1]),) + tuple(q[1:]) for q in sp]
             green = (Z == 0.0)
