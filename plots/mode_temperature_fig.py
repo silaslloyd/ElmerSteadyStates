@@ -14,6 +14,7 @@ Two steps (the Arnoldi vectors stay on the cluster; only the chosen mode on a co
 
   2. on the Mac: the figure
         python3 plots/mode_temperature_fig.py a.npz b.npz [--x XMIN XMAX] [--imag] [--out-dir DIR] [--name NAME]
+     [--zs-amp 40: the perturbed surface z_s + eps dz_s drawn, eps such that its largest displacement is 40 m; 0 = not drawn]
      -> DIR/NAME.pdf and .png; panels (a), (b), ... in the order given; a shared colour bar; the cold/temperate boundary dashed.
 """
 import os
@@ -62,17 +63,35 @@ def extract(folder, mode, nz, out, rock_m=200.0):
     xo, zo, bo = (dict(zip(g.tolist(), v)) for g, v in ((gx, X), (gz, Z), (gb, B)))
     bT = next(b for b in lay.blocks if b.name.lower() == "temperature")
     sl = lay.slices()
-    vT = V[:, mode].astype(complex)[sl[bT.name]] / bT.scale
+    vfull = V[:, mode].astype(complex)
+    vT = vfull[sl[bT.name]] / bT.scale
     xT = np.array([xo.get(g, np.nan) for g in bT.gids]) / 1e3
     zT = np.array([zo.get(g, np.nan) for g in bT.gids])
     bT_ = np.array([bo.get(g, np.nan) for g in bT.gids])
     fin = np.isfinite(xT) & np.isfinite(zT)
     ice = (zT >= bT_ - 0.5) & fin
     rk = (zT < bT_ + 0.5) & (zT >= bT_ - rock_m - 0.5) & fin if rock_m > 0 else np.zeros_like(ice)
+    # only under the grounded ice: a column whose lowest ice node sits on the bed (not under the shelf, where the rock is the sea floor)
+    xk_ = np.round(xT, 4)
+    gr_cols = {xc for xc in np.unique(xk_[ice]) if abs(zT[ice & (xk_ == xc)].min() - bT_[ice & (xk_ == xc)][0]) < 1.0}
+    rk &= np.isin(xk_, list(gr_cols))
     shown = ice | rk
     k = np.argmax(np.where(shown, np.abs(vT), 0))
-    vT = vT * np.exp(-1j * np.angle(vT[k]))                 # the phase: the largest shown entry real and positive
-    vT = vT / np.abs(vT[shown]).max()                       # normalised over the ice and the bedrock shown
+    rot = np.exp(-1j * np.angle(vT[k])) / np.abs(vT[shown]).max()
+    vT = vT * rot                                           # the phase: the largest shown entry real and positive; max |dT| = 1
+    # the surface part with the same phase and factor: metres of surface per kelvin of the peak temperature perturbation
+    bZ = next((b for b in lay.blocks if b.name.lower() == "zs"), None)
+    if bZ is not None:
+        xzs = np.array([xo.get(g, np.nan) for g in bZ.gids]) / 1e3
+        dzs = vfull[sl[bZ.name]] / bZ.scale * rot
+        o = np.argsort(xzs)
+        xzs, dzs = xzs[o], dzs[o]
+        okz = np.isfinite(xzs)
+        xzs, dzs = xzs[okz], dzs[okz]
+        xzs, iu = np.unique(np.round(xzs, 4), return_index=True)
+        dzs = dzs[iu]
+    else:
+        xzs, dzs = np.zeros(0), np.zeros(0, complex)
     xR, zR, vR, bR = xT[rk], zT[rk], vT[rk], bT_[rk]
     xT, zT, vT = xT[ice], zT[ice], vT[ice]
     xk = np.round(xT, 4)
@@ -110,16 +129,17 @@ def extract(folder, mode, nz, out, rock_m=200.0):
     T = float(z["dt"]) * int(z["n_steps"])
     np.savez_compressed(out, x=ux[ok], zb=zb[ok], zs=zs[ok], zeta=zeta, Gr=G[:, ok].real.astype(np.float32),
                         Gi=G[:, ok].imag.astype(np.float32), eta=eta, rock_m=rock_m, Rr=R[:, ok].real.astype(np.float32),
-                        Ri=R[:, ok].imag.astype(np.float32), mu=complex(mu[mode]), sigma=complex(sigma[mode]), T=T,
+                        Ri=R[:, ok].imag.astype(np.float32), x_zs=xzs, dzs_r=dzs.real, dzs_i=dzs.imag, mu=complex(mu[mode]), sigma=complex(sigma[mode]), T=T,
                         p=float(z["p"]), mode=mode, converged=bool(conv[mode]), residual=float(res[mode]),
                         x_head=X_GL - d_km, folder=folder)
     s = complex(sigma[mode])
     print(f"{folder}: mode {mode}, mu {complex(mu[mode]):.6f}, |mu| {abs(complex(mu[mode])):.6f}, sigma {s.real * 1e3:+.4f}/kyr"
           + (f", period {2 * np.pi / abs(s.imag) / 1e3:.2f} kyr" if abs(s.imag) > 0 else "")
-          + f", {'converged' if conv[mode] else 'NOT converged'} -> {out}")
+          + f", {'converged' if conv[mode] else 'NOT converged'}"
+          + (f"; surface part: max |dzs| {np.abs(dzs).max():.3g} m per K of peak dT" if len(dzs) else "") + f" -> {out}")
 
 
-def figure(files, xwin, imag, out_dir, name):
+def figure(files, xwin, imag, out_dir, name, zs_amp=40.0):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -152,6 +172,20 @@ def figure(files, xwin, imag, out_dir, name):
             ax.plot(np.where(has, x, np.nan), np.where(has, zb - rm, np.nan), color="k", lw=0.4, ls=":")
         ax.plot(x, zs, color="k", lw=0.6)
         ax.plot(x, zb, color="k", lw=0.9)
+        if zs_amp > 0 and "x_zs" in z.files and len(z["x_zs"]):
+            # z_s + eps dz_s: eps so that the largest surface displacement is zs_amp metres (the same phase as the temperature shown)
+            xz = z["x_zs"]
+            dz = z["dzs_i"] if imag else z["dzs_r"]
+            amax = np.abs(z["dzs_r"] + 1j * z["dzs_i"]).max()
+            if amax > 0:
+                eps = zs_amp / amax
+                zs_i = np.interp(xz, z["x"], z["zs"])
+                kk = (xz >= x.min()) & (xz <= x.max())
+                ax.plot(xz[kk], zs_i[kk] + eps * dz[kk], color="#d95f02", lw=0.9,
+                        label=rf"$z_s + \epsilon\,\delta z_s$ (max displacement {zs_amp:g} m)")
+                if i == 0:
+                    ax.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="none", framealpha=1, fontsize=8, handlelength=1.8)
+                print(f"{f}: eps = {eps:.4g} (peak dT {eps:.4g} K for a {zs_amp:g} m surface displacement)")
         xh = float(z["x_head"])
         if np.isfinite(xh) and x.min() <= xh <= x.max():
             ax.axvline(xh, color="0.25", lw=0.7, ls="--")
@@ -185,6 +219,7 @@ def main():
     a, out = opt(a, "--out", conv=str)
     a, xwin = opt(a, "--x", n=2)
     a, out_dir = opt(a, "--out-dir", conv=str, default=".")
+    a, zs_amp = opt(a, "--zs-amp", default=40.0)
     a, name = opt(a, "--name", conv=str, default="mode_temperature")
     imag = "--imag" in a
     a = [s for s in a if s != "--imag"]
@@ -196,7 +231,7 @@ def main():
         return
     if not a:
         raise SystemExit(__doc__)
-    figure(a, xwin, imag, os.path.expanduser(out_dir), name)
+    figure(a, xwin, imag, os.path.expanduser(out_dir), name, zs_amp)
 
 
 if __name__ == "__main__":
