@@ -1096,7 +1096,7 @@ def main():
                 if an.ax is not None:
                     an.ax = 1.0 - an.ax / X_gl
         fig.update_xaxes(range=[-0.02, 1.02])
-        xtitle = "fraction of the grounded bed that is temperate (1 = all of it, head at the divide; 0 = none)"
+        xtitle = "temperate fraction"
     if xvar:
         xtitle = unmap_xvar(fig, xinfo, xvar)
     fig.update_layout(title="steady-state consistency of the sweep points", xaxis_title=xtitle,
