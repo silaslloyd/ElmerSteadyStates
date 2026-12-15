@@ -8,7 +8,8 @@ maximum (star). Filled symbols = converged, open = not.
             [--others] [--no-diffusion] [--names "A;B"] [--out-dir DIR] [--name NAME]
 
 --others: the modes of the other families as small grey points; --no-diffusion: without the bedrock-conduction line -kappa k^2;
---names: legend names, ;-separated (default from the file names). Env: NODES=k (the family), CONVONLY=1, FIT, DEG, FITFLOOR as plot_mode_branch.py.
+--names: legend names, ;-separated (default from the file names). Error bars: sigma_err of the table (the Arnoldi residual / (|mu| T));
+ERRSCALE=n enlarges them (they are tiny for converged modes). Env: NODES=k (the family), CONVONLY=1, FIT, DEG, FITFLOOR as plot_mode_branch.py.
 -> DIR/NAME.pdf and .png (default ~/Downloads/mode_figs/mode_branch).
 """
 import os
@@ -105,6 +106,12 @@ def main():
             print(f"{d['name']}: {fname} maximum at k = {xf[j]:.4f} rad/km (wavelength {2 * np.pi / xf[j]:.1f} km), "
                   f"sigma = {yf[j]:+.4f} /kyr (e-folding {1 / yf[j]:.2f} kyr)" if yf[j] > 0 else
                   f"{d['name']}: {fname} maximum at k = {xf[j]:.4f} rad/km, sigma = {yf[j]:+.4f} /kyr")
+        eb = np.where(np.isfinite(err[idx]), err[idx], 0.0) * pmb.ERRSCALE        # sigma_err = Arnoldi residual / (|mu| T), x ERRSCALE
+        ax.errorbar(kk, ss, yerr=eb, fmt="none", ecolor=col, elinewidth=0.7, capsize=2.0, capthick=0.7, zorder=2.5)
+        if not np.any(eb > 0):
+            print(f"{d['name']}: no error estimates in the table (sigma_err): no bars")
+        else:
+            print(f"{d['name']}: error bars up to {eb.max():.3g} /kyr" + (f" (x {pmb.ERRSCALE:g})" if pmb.ERRSCALE != 1 else ""))
         ax.plot(kk[cc], ss[cc], mk, ms=4.5, color=col, mec="k", mew=0.4, zorder=3, label=d["name"])
         if (~cc).any():
             ax.plot(kk[~cc], ss[~cc], mk, ms=4.5, mfc="white", mec=col, mew=0.9, zorder=3,
