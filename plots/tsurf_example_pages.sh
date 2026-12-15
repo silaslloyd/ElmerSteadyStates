@@ -27,7 +27,7 @@ fi
 FIGARGS=""
 while read -r _ lab _rest; do [ -f "$L/$lab.npz" ] && FIGARGS="$FIGARGS $lab=$L/$lab.npz"; done < <(grep '^PICK' $L/picks.txt)
 FD=$HOME/Downloads/tsurf_examples_$T
-python3 plots/tsurf_example_figs.py $FIGARGS --out-dir $FD && open $FD/tsurf${T}_surface.pdf $FD/tsurf${T}_bed_temperature.pdf $(ls $FD/tsurf${T}_water_sheet.pdf 2>/dev/null)
+python3 plots/tsurf_example_figs.py $FIGARGS --out-dir $FD && open $FD/tsurf${T}_surface.pdf $FD/tsurf${T}_bed_temperature.pdf $(ls $FD/tsurf${T}_water_sheet.pdf $FD/tsurf${T}_melt_rate.pdf 2>/dev/null)
 [ "${PAGES:-1}" = 0 ] && exit 0
 PAGES=""
 while read -r _ lab path _hk head _dk d note; do

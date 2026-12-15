@@ -9,7 +9,8 @@ LABEL: cons_hydro | cons_mid | cons_thermal | inc_hydro | inc_thermal (the picks
 line style and legend text) or any other text (drawn grey). Writes DIR/PREFIX_surface.pdf/.png and DIR/PREFIX_bed_temperature.pdf/.png
 and DIR/PREFIX_water_sheet.pdf/.png: each state's steady water sheet on its temperate patch (linear h; down to h = 0 at its patch head, dotted: the transition), as the consistency
 check computes it (patch_hydrology_cs, integrated upstream from the grounding line; x where a sheet ran dry or flooded; --D0: another
-sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, default 0)
+sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, default 0), and DIR/PREFIX_melt_rate.pdf/.png:
+the basal melt rate on each patch (mm/yr of ice; negative: refreezing), the sheet's source in that calculation
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
@@ -58,13 +59,18 @@ def steady_sheet(path, D0=None, dx=250.0):
     if status == "no-diag":
         return None
     gh, hv = hyd["Water Sheet Thickness"]
+    gm, mv = hyd["Melt Rate"]
     idx = {k: i for i, k in enumerate(g.tolist())}
     xs = np.round(xpos[[idx[k] for k in gh.tolist()]] / 1e3, 3)
+    xm = np.round(xpos[[idx[k] for k in gm.tolist()]] / 1e3, 3)
     ux = np.unique(xs)
     with np.errstate(invalid="ignore"):
         hc = np.array([np.nanmean(hv[xs == u]) if np.isfinite(hv[xs == u]).any() else np.nan for u in ux])
+        umx = np.unique(xm)
+        mc = np.array([np.nanmean(mv[xm == u]) if np.isfinite(mv[xm == u]).any() else np.nan for u in umx])
     fin = np.isfinite(hc) & (hc > 0)
     end = float(ux[fin].min()) if status in ("dry", "flood") and fin.any() else None
+    steady_sheet.melt = (umx, mc)                      # the melt rate on the patch (m/yr of ice), the sheet's source
     return ux, hc, status, end
 
 
@@ -183,6 +189,7 @@ def main():
     # --- steady water sheet on each temperate patch (log scale), as the consistency check computes it
     fig, ax = plt.subplots(figsize=(W, H))
     drew = 0
+    melts = []
     for it in items:
         txt, col, ls = lab_of(it)
         try:
@@ -194,6 +201,7 @@ def main():
             print(f"{it[0]}: no temperate patch / no hydrology diagnostics: no sheet line")
             continue
         x, h, status, end = sh
+        melts.append((it, getattr(steady_sheet, "melt", None)))
         m = np.isfinite(h) & (h > 0)
         head = (it[3] - it[2]) if (it[2] is not None and it[3] is not None) else float(x[m].min())
         xs_, hs_ = x[m], h[m]
@@ -219,7 +227,34 @@ def main():
         for ext in ("pdf", "png"):
             fig.savefig(os.path.join(opts["--out-dir"], f"{name}_water_sheet.{ext}"))
     plt.close(fig)
-    print(f"-> {opts['--out-dir']}/{name}_surface, _bed_temperature" + (", _water_sheet" if drew else "") + ".pdf/.png "
+
+    # --- basal melt rate on each temperate patch (positive melting, negative refreezing), the sheet's source
+    drew_m = False
+    if melts:
+        fig, ax = plt.subplots(figsize=(W, H))
+        for it, mm in melts:
+            if mm is None:
+                continue
+            txt, col, ls = lab_of(it)
+            xm_, mv_ = mm
+            ok_ = np.isfinite(mv_)
+            ax.plot(xm_[ok_], mv_[ok_] * 1e3, color=col, ls=ls, label=txt)
+            if it[2] is not None and it[3] is not None:
+                ax.axvline(it[3] - it[2], color=col, lw=0.6, ls=":", zorder=0)
+            print(f"{it[0]}: melt {np.nanmin(mv_) * 1e3:.3g} .. {np.nanmax(mv_) * 1e3:.3g} mm/yr, mean {np.nanmean(mv_) * 1e3:.3g} mm/yr")
+            drew_m = True
+        if drew_m:
+            ax.axhline(0.0, color="0.6", lw=0.5, zorder=0)
+            ax.set_xlabel(r"$x$ (km)")
+            ax.set_ylabel(r"basal melt rate $m$ (mm yr$^{-1}$)")
+            xmin = float(opts["--sheet-xmin"]) if opts["--sheet-xmin"] else 0.0
+            ax.set_xlim(xmin, xgl if xgl is not None else ax.get_xlim()[1])
+            ax.minorticks_on()
+            ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=len(items), handlelength=2.6, columnspacing=1.2)
+            for ext in ("pdf", "png"):
+                fig.savefig(os.path.join(opts["--out-dir"], f"{name}_melt_rate.{ext}"))
+        plt.close(fig)
+    print(f"-> {opts['--out-dir']}/{name}_surface, _bed_temperature" + (", _water_sheet" if drew else "") + (", _melt_rate" if drew_m else "") + ".pdf/.png "
           f"(Tsurf {ts:.2f} K)")
 
 
