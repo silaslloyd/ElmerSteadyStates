@@ -877,7 +877,10 @@ def main():
                     # axis-normalised distance), not at its centroid, which for an L-shaped zone lies near its edge
                     from scipy.ndimage import distance_transform_edt
                     dt_ = distance_transform_edt(np.pad(inc, 1, constant_values=False), sampling=(1.0 / len(gt), 1.0 / len(gx)))[1:-1, 1:-1]
-                    jk, ik = np.unravel_index(int(np.argmax(dt_)), dt_.shape)
+                    # a band of even width has many deepest points: take the middle of those within 5% of the deepest
+                    jt, it_ = np.nonzero(dt_ >= 0.95 * dt_.max())
+                    kk = int(np.argmin(((jt - jt.mean()) / len(gt)) ** 2 + ((it_ - it_.mean()) / len(gx)) ** 2))
+                    jk, ik = int(jt[kk]), int(it_[kk])
                     fig.add_annotation(x=float(gx[ik]), y=float(gt[jk]), xref="x", yref="y", text=txt, showarrow=False,
                                        font=dict(size=15, color=colr), bgcolor="rgba(255,255,255,0.55)")
             sp = [] if green_only else stability_points()
