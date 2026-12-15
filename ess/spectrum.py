@@ -129,6 +129,8 @@ def hydrology_steady(x_col, melt_col, phi0_col, hp):
     ph = np.asarray(phi0_col, float)
     n = len(xs)
     q = np.concatenate([[0.0], np.cumsum(0.5 * (ms[1:] + ms[:-1]) * np.diff(xs))]) if n > 1 else np.zeros(n)
+    if hp.get("q_head") is not None:            # hp["q_head"]: x of the patch head, where q = 0 (else q = 0 at the first point,
+        q = q + ms[0] * max(xs[0] - float(hp["q_head"]), 0.0)   # half a bin downstream of the head: its melt left out)
     h = np.full(n, np.nan)
     h[-1] = hp["h0"]
     if n < 2:
@@ -525,6 +527,8 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
     ph = np.asarray(phi0_prof, float)
     n = len(xs)
     q = np.concatenate([[0.0], np.cumsum(0.5 * (ms[1:] + ms[:-1]) * np.diff(xs))]) if n > 1 else np.zeros(n)
+    if hp.get("q_head") is not None:            # hp["q_head"]: x of the patch head, where q = 0 (else q = 0 at the first point,
+        q = q + ms[0] * max(xs[0] - float(hp["q_head"]), 0.0)   # half a bin downstream of the head: its melt left out)
     h = np.full(n, np.nan)
     h[-1] = hp["hr"]
     if n < 2:
@@ -629,12 +633,15 @@ def patch_hydrology_cs(diag, layout, x, frozen, xg, d, hp, *, rhoi, Lw, rhow, gr
     xb = 0.5 * (edges[:-1] + edges[1:])
     mb = fill_columns(xb, [m[inp][b == i] for i in range(len(xb))])
     pb = fill_columns(xb, [phi0[inp][b == i] for i in range(len(xb))])
-    h, q, ok, st = hydrology_cs(xb, mb, pb, hp)
+    # hp["flux_from_head"]: q = 0 AT the patch head (x = xg - d) and the first half-bin's melt counted; default (False): q = 0 at
+    # the first bin's centre, dx_bin / 2 downstream (what every sweep's consistency so far was judged with)
+    fh = bool(hp.get("flux_from_head", False))
+    h, q, ok, st = hydrology_cs(xb, mb, pb, {**hp, "q_head": (xg - d) if fh else None})
     hn = np.full(len(g_ct), np.nan)
     qn = np.full(len(g_ct), np.nan)
     hn[inp] = np.interp(xpos[inp], xb, np.nan_to_num(h, nan=-1.0))
     hn[inp & (hn < 0)] = np.nan
-    qn[inp] = np.interp(xpos[inp], xb, q)
+    qn[inp] = np.interp(xpos[inp], np.r_[xg - d, xb], np.r_[0.0, q]) if fh else np.interp(xpos[inp], xb, q)
     o = np.argsort(g_ct)
     hyd = {"Water Sheet Thickness": (g_ct[o], hn[o]), "Water Flux": (g_ct[o], qn[o]),
            "Melt Rate": (g_ct[o], np.where(inp, m, np.nan)[o])}

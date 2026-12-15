@@ -8,7 +8,8 @@ figure, all their bed temperatures T_b(x) (the ice base) on another. One line pe
 LABEL: cons_hydro | cons_mid | cons_thermal | inc_hydro | inc_thermal (the picks of jobs/tsurf_examples.py; they set the colour,
 line style and legend text) or any other text (drawn grey). Writes DIR/PREFIX_surface.pdf/.png and DIR/PREFIX_bed_temperature.pdf/.png
 and DIR/PREFIX_water_sheet.pdf/.png: each state's steady water sheet on its temperate patch (linear h; down to h = 0 at its patch head, dotted: the transition), as the consistency
-check computes it (patch_hydrology_cs, integrated upstream from the grounding line; x where a sheet ran dry or flooded; --D0: another
+check computes it (patch_hydrology_cs, integrated upstream from the grounding line; the flux from q = 0 AT the patch head,
+--old-flux: the sweeps' version, q = 0 half a bin (125 m) downstream of it; x where a sheet ran dry or flooded; --D0: another
 sheet conductivity, default Marine_Term's 1e7; --sheet-xmin: the x axis start, default 0), and DIR/PREFIX_melt_rate.pdf/.png:
 the basal melt rate on each patch (mm/yr of ice; negative: refreezing), the sheet's source in that calculation; and
 DIR/PREFIX_water_flux.pdf/.png: the steady water flux q (m^2/yr, positive towards the grounding line) along the patch of the
@@ -47,6 +48,7 @@ def steady_sheet(path, D0=None, dx=250.0):
     from ess.statefile import find_name, load_state
     root = os.path.dirname(HERE)
     hp = cs_sheet_params({})
+    hp["flux_from_head"] = not steady_sheet.old_flux   # q = 0 at the patch head itself (ess/spectrum.py patch_hydrology_cs)
     if D0 is not None:
         hp["D0"] = float(D0)
     P = eval_lua_parameters(os.path.join(root, "case", "parameters_fine2x.lua"))
@@ -85,8 +87,14 @@ def steady_sheet(path, D0=None, dx=250.0):
     return ux, hc, status, end
 
 
+steady_sheet.old_flux = False
+
+
 def main():
     a = sys.argv[1:]
+    if "--old-flux" in a:                                  # the sweeps' version: q = 0 half a bin downstream of the head
+        a.remove("--old-flux")
+        steady_sheet.old_flux = True
     opts = {"--out-dir": os.path.expanduser("~/Downloads"), "--name": None, "--width": "6.5", "--height": "2.6", "--xmax-bed": None,
             "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42",
             "--D0": None, "--sheet-xmin": None, "--flux": "cons_mid", "--flux-x": None, "--flux-fit": None, "--melt-x": None, "--melt-fit": None, "--fit-skip": "0.25"}
