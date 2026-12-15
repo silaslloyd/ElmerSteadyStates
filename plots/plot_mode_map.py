@@ -32,6 +32,9 @@ def label(i):
 def load_tables(args):
     """one or several eigenvalue tables (csv) as ONE dataset: the runs together form the surface. The 300 km table's modes get ids + 5000; its kx = 0 rows (the same 2D state) are dropped.
     Returns (structured array, list of the remaining args, e.g. the output html)"""
+    no_k0 = "--no-k0" in args or os.environ.get("NO_K0", "") not in ("", "0")      # leave out the kx = 0 (n = 0, 2D flowline) modes
+    conv_only = "--conv-only" in args or os.environ.get("CONV_ONLY", "") not in ("", "0")   # only the converged modes
+    args = [a for a in args if a not in ("--no-k0", "--conv-only")]
     files = [a for a in args if a.endswith(".csv")]
     rest = [a for a in args if not a.endswith(".csv")]
     parts = []
@@ -41,6 +44,10 @@ def load_tables(args):
         if j > 0:
             T = T[T["n"] > 0]
             T["mode"] = T["mode"] + 5000
+        if no_k0:
+            T = T[T["n"] > 0]
+        if conv_only:
+            T = T[T["converged"].astype(bool)]
         parts.append(T)
     names = set(parts[0].dtype.names)
     for q in parts[1:]:

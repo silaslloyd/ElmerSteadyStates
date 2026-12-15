@@ -11,6 +11,7 @@
 #   ALL=1 bash plots/stability_modes.sh          # every Ritz pair of the Arnoldi checkpoint (20, not only the 10 stability.npz keeps); MODES=n for fewer
 #   D3=1 bash plots/stability_modes.sh    # the 3D strip's (jobs/flowline_stability_spanwise.cmd) Ritz modes, also while it runs: the temperature at the bed and the
 #       surface perturbation over x and y, the across-flow spectrum, growth rate against wavelength (plots/plot_mode_3d.py, plotted HERE). MODES=n pairs (default 6);
+#       NO_K0=1: without the kx = 0 (2D flowline) modes; CONV_ONLY=1: only the converged modes (the map, the 3D map and the line plot)
 #       BRANCH=1 MAP=1: instead a colour map of the growth rate only (nodes along the flow against k, the lower panel of the 3D viewer, from the eigenvalue table only; plots/plot_mode_map.py); MODES=n pairs (default 30)
 #       BRANCH=1: the modes of the 2D flowline Arnoldi the strip is based on (D2=state_01489, work/gl_ssa_gl549/stability/state_01489, MODES2D pairs) are added as the kx = 0 modes (2D0, 2D1 ... in the plots); D2= leaves them out
 #       BRANCH=1 (no MAP): the line plot also takes the 300 km strip (S3B=Z0400w300n100s5h1g1_d01489; S3B= leaves it out), each run with its own fit and maximum

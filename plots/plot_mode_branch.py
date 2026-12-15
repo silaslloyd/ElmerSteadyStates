@@ -256,7 +256,11 @@ def branch_page(datasets, out, deg=DEG, label=""):
 def load_table(f):
     """one run's table: the arrays of branch_page (k with k = 0 for the n = 0 modes), a name from the file name (w300 in it: the 300 km strip)"""
     import re
-    T = np.genfromtxt(f, delimiter=",", names=True)
+    T = np.atleast_1d(np.genfromtxt(f, delimiter=",", names=True))
+    if os.environ.get("NO_K0", "") not in ("", "0"):                 # NO_K0=1: leave out the kx = 0 (n = 0, 2D flowline) modes
+        T = T[T["n"] > 0]
+    if os.environ.get("CONV_ONLY", "") not in ("", "0"):             # CONV_ONLY=1: only the converged modes
+        T = T[T["converged"].astype(bool)]
     sig, nsp, lam, conv, nodes, ids = T["sigma"], T["n"], T["wavelength_km"], T["converged"].astype(bool), T["nodes"], T["mode"].astype(int)
     k = np.where(nsp == 0, 0.0, np.where(np.isfinite(lam) & (lam > 0), 2 * np.pi / np.where(lam > 0, lam, np.nan), np.nan))      # n = 0: the 2D modes, k = 0
     m = re.search(r"w(\d+)", os.path.basename(f))
