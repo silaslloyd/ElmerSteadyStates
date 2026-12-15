@@ -5,9 +5,9 @@ at each k, a smoothing spline through the converged points and within the errors
 maximum (star). Filled symbols = converged, open = not.
 
     python3 plots/plot_mode_branch_mpl.py /tmp/modes3d/Z0400w300n100s5h1g1_d01489.csv /tmp/modes3d/Z0400w300n100s5h1g1_d01489_family.csv
-            [--others] [--no-diffusion] [--names "A;B"] [--out-dir DIR] [--name NAME]
+            [--others] [--diffusion] [--names "A;B"] [--out-dir DIR] [--name NAME]
 
---others: the modes of the other families as small grey points; --no-diffusion: without the bedrock-conduction line -kappa k^2;
+--others: the modes of the other families as small grey points; --diffusion: the bedrock-conduction line -kappa k^2 (default off);
 --names: legend names, ;-separated (default from the file names). Error bars: sigma_err of the table (the Arnoldi residual / (|mu| T));
 ERRSCALE=n enlarges them (they are tiny for converged modes). Env: NODES=k (the family), CONVONLY=1, FIT, DEG, FITFLOOR as plot_mode_branch.py.
 -> DIR/NAME.pdf and .png (default ~/Downloads/mode_figs/mode_branch).
@@ -51,7 +51,7 @@ def main():
     out_dir = os.path.expanduser(opt("--out-dir", "~/Downloads/mode_figs"))
     name = opt("--name", "mode_branch")
     names = opt("--names")
-    others, nodiff = "--others" in a, "--no-diffusion" in a
+    others, nodiff = "--others" in a, "--diffusion" not in a          # the bedrock-conduction line only with --diffusion
     files = [s for s in a if s.endswith(".csv")]
     if not files:
         raise SystemExit(__doc__)
