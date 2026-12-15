@@ -14,7 +14,7 @@ the basal melt rate on each patch (mm/yr of ice; negative: refreezing), the shee
 DIR/PREFIX_water_flux.pdf/.png: the steady water flux q (m^2/yr, positive towards the grounding line) along the patch of the
 states named in --flux (comma-separated labels, default cons_mid); --flux-x A,B: only x = A .. B km (y range fitted to it); --flux-fit sqrt: a least-squares fit q = a - b sqrt(x - x_h)
 (x_h the state's transition) over that window, drawn black, a, b and R^2 in the legend; --flux-fit sqrt0: q = -b sqrt(x - x_h)
-(zero at the transition, b only); --melt-x A,B / --melt-fit isqrt|isqrt_a: the same zoom and a fit m = -c/sqrt(x - x_h)
+(zero at the transition, b only); --flux-fit sqrtlin: q = a (x - x_h) - b sqrt(x - x_h) (the integral of the melt fit m = a - c/sqrt, b = 2c); --melt-x A,B / --melt-fit isqrt|isqrt_a: the same zoom and a fit m = -c/sqrt(x - x_h)
 (or a - c/sqrt(x - x_h)) for the melt-rate figure; --fit-skip KM: bins closer than this to x_h are left out of the fits (default 0.25)
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
 cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
@@ -314,7 +314,7 @@ def main():
             ax.plot(xq_[ok_], qv_[ok_], color=col, ls=ls, label=txt)
             if it[2] is not None and it[3] is not None:
                 ax.axvline(it[3] - it[2], color=col, lw=0.6, ls=":", zorder=0)
-            if opts["--flux-fit"] in ("sqrt", "sqrt0") and it[2] is not None and it[3] is not None:
+            if opts["--flux-fit"] in ("sqrt", "sqrt0", "sqrtlin") and it[2] is not None and it[3] is not None:
                 # q = a - b sqrt(x - x_h), x_h the transition; least squares over the --flux-x window (else the whole patch)
                 xh_ = it[3] - it[2]
                 sel_ = ok_ & (xq_ > xh_ + float(opts["--fit-skip"]))
@@ -326,18 +326,27 @@ def main():
                     if opts["--flux-fit"] == "sqrt0":           # through zero at the transition: q = -b sqrt(x - x_h)
                         A_ = np.c_[np.zeros(sel_.sum()), -r_]
                         a_, b_ = 0.0, float(-np.sum(qv_[sel_] * r_) / np.sum(r_ ** 2))
+                    elif opts["--flux-fit"] == "sqrtlin":     # q = a (x - x_h) - b sqrt(x - x_h): the integral of m = a - c/sqrt (b = 2c)
+                        A_ = np.c_[r_ ** 2, -r_]
+                        (a_, b_), *_ = np.linalg.lstsq(A_, qv_[sel_], rcond=None)
                     else:
                         A_ = np.c_[np.ones(sel_.sum()), -r_]
                         (a_, b_), *_ = np.linalg.lstsq(A_, qv_[sel_], rcond=None)
                     res_ = qv_[sel_] - A_ @ np.array([a_, b_])
                     r2_ = 1.0 - np.sum(res_ ** 2) / max(np.sum((qv_[sel_] - qv_[sel_].mean()) ** 2), 1e-30)
                     xf_ = np.linspace(xh_, xq_[sel_].max(), 300)
-                    ax.plot(xf_, a_ - b_ * np.sqrt(xf_ - xh_), color="k", lw=0.8, ls="-", zorder=6,
-                            label=(rf"fit $q = -b\sqrt{{x - x_h}}$: $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})"
+                    lin_ = opts["--flux-fit"] == "sqrtlin"
+                    ax.plot(xf_, (a_ * (xf_ - xh_) if lin_ else a_) - b_ * np.sqrt(xf_ - xh_), color="k", lw=0.8, ls="-", zorder=6,
+                            label=(rf"fit $q = a\,(x - x_h) - b\sqrt{{x - x_h}}$: $a$ = {a_:.3g} mm yr$^{{-1}}$, $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})"
+                                   if lin_ else
+                                   rf"fit $q = -b\sqrt{{x - x_h}}$: $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})"
                                    if opts["--flux-fit"] == "sqrt0" else
                                    rf"fit $q = a - b\sqrt{{x - x_h}}$: $a$ = {a_:.3g} m$^2$ yr$^{{-1}}$, $b$ = {b_:.3g} m$^2$ yr$^{{-1}}$ km$^{{-1/2}}$ ($R^2$ = {r2_:.3f})"))
-                    print(f"{it[0]}: fit q = a - b sqrt(x - x_h), x_h = {xh_:.3f} km, over {int(sel_.sum())} bins: a = {a_:.4g} m^2/yr, "
-                          f"b = {b_:.4g} m^2/yr/km^0.5, R^2 = {r2_:.4f}")
+                    form_ = {"sqrt": "a - b sqrt(x - x_h)", "sqrt0": "-b sqrt(x - x_h)", "sqrtlin": "a (x - x_h) - b sqrt(x - x_h)"}[opts["--flux-fit"]]
+                    print(f"{it[0]}: fit q = {form_}, x_h = {xh_:.3f} km, over {int(sel_.sum())} bins: a = {a_:.4g} "
+                          f"{'mm/yr' if opts['--flux-fit'] == 'sqrtlin' else 'm^2/yr'}, b = {b_:.4g} m^2/yr/km^0.5, R^2 = {r2_:.4f}"
+                          + (f" (the melt fit m = a - c/sqrt(x - x_h) implies the same a and b = 2c = {b_:.4g}, i.e. c = {b_ / 2:.4g})"
+                             if opts["--flux-fit"] == "sqrtlin" else ""))
                 else:
                     print(f"{it[0]}: too few bins for the sqrt fit")
             print(f"{it[0]}: water flux {np.nanmin(qv_):.3g} .. {np.nanmax(qv_):.3g} m^2/yr, at the grounding line {qv_[ok_][np.argmax(xq_[ok_])]:.3g}")
