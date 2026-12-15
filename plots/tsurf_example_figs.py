@@ -8,7 +8,7 @@ figure, all their bed temperatures T_b(x) (the ice base) on another. One line pe
 LABEL: cons_hydro | cons_mid | cons_thermal | inc_hydro | inc_thermal (the picks of jobs/tsurf_examples.py; they set the colour,
 line style and legend text) or any other text (drawn grey). Writes DIR/PREFIX_surface.pdf/.png and DIR/PREFIX_bed_temperature.pdf/.png
 (default DIR: ~/Downloads, PREFIX: tsurf<Tsurf>). The bed-temperature figure has an inset zoomed on the thermally inconsistent state's
-cold / temperate transition (x = x_gl - d, +- --inset-km, default 3 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
+cold / temperate transition (x = x_gl - d, +- --inset-km, default 0.5 km; --inset-km 0: none; --inset-loc: its box in axes fractions).
 """
 import os
 import sys
@@ -33,7 +33,7 @@ STYLE = {   # label: (legend text, colour, line style, order)
 def main():
     a = sys.argv[1:]
     opts = {"--out-dir": os.path.expanduser("~/Downloads"), "--name": None, "--width": "6.5", "--height": "2.6", "--xmax-bed": None,
-            "--inset-km": "3", "--inset-loc": "0.05,0.5,0.2,0.4"}
+            "--inset-km": "0.5", "--inset-loc": "0.74,0.08,0.22,0.42"}
     for k in list(opts):
         if k in a:
             i = a.index(k); opts[k] = a[i + 1]; del a[i:i + 2]
@@ -130,8 +130,12 @@ def main():
         ins.set_xlim(x0, x1)
         ins.axhline(0.0, color="0.6", lw=0.5, ls=":", zorder=0)
         ins.axvline(hx, color="0.6", lw=0.5, ls="--", zorder=0)
-        ins.tick_params(labelsize=6.5, length=2, labelleft=False, labelright=True)
+        right_side = bx[0] + 0.5 * bx[2] > 0.5                # tick labels on the side away from the main y axis
+        ins.tick_params(labelsize=6.5, length=2, labelleft=right_side, labelright=not right_side)
         ins.minorticks_on()
+        from matplotlib.ticker import MaxNLocator
+        ins.xaxis.set_major_locator(MaxNLocator(3))
+        ins.yaxis.set_major_locator(MaxNLocator(3))
         ins.set_facecolor("white")
 
     for ext in ("pdf", "png"):
