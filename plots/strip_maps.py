@@ -4,7 +4,7 @@ plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 
     python3 plots/strip_maps.py FRAMES_seg001.npz [FRAMES_seg002.npz ..] [--x XMIN XMAX] [--res KM] [--fs-ssa KM]
         [--stream-km KM] [--sheet-km KM] [--ct-panel] [--surface-panel] [--bedT-min T] [--bedT-max T] [--hw-max H]
-        [--melt-max M] [--vmax V] [--t YEARS] [--cache DIR] [--out FILE.html]
+        [--melt-max M] [--vmax V] [--t YEARS] [--cache DIR] [--out FILE.html] [--dump FILE.npz]
 
 One panel per field, stacked, all in true aspect (x and y on one scale): the basal speed (the 3D page's colours: 0 ..
 --vmax, default 100 m/yr), the basal temperature, the water sheet, the melt rate (grounded; as the 3D page: red
@@ -86,6 +86,7 @@ def main():
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
     args, cache = opt(args, "--cache", conv=str)
     args, arrow_km = opt(args, "--sheet-arrow-km", default=4.0)
+    args, dump = opt(args, "--dump", conv=str)          # --dump FILE.npz (with --t): the sampled maps and lines of that frame, no page
     ct_panel = "--ct-panel" in args
     surf_panel = "--surface-panel" in args
     zs_panel = "--zs-anomaly" in args
@@ -101,6 +102,7 @@ def main():
         for k, t in enumerate(P3._frames(f)["frame_times"]):
             items.append((float(t), f, k))
     items.sort()
+    all_times = np.array([it[0] for it in items])
     if tsel is not None:                           # --t YEARS: only the frame nearest that time (a page of one state)
         items = [min(items, key=lambda it: abs(it[0] - tsel))]
     print(f"{len(items)} frames, t {items[0][0]:g} .. {items[-1][0]:g} yr")
@@ -214,6 +216,17 @@ def main():
         print(f"  t {t:g} yr: {', '.join(m)}; lines: {', '.join(L)}")
     if cache:
         print(f"{nhit} of {len(items)} frames from the cache {cache}")
+    if dump:                                       # the chosen frame's maps and lines for plots/strip_maps_mpl.py (no page)
+        t, m, L = frames[-1]
+        d = dict(t=float(t), gx=gx, gy=gy, strip_width_km=W / 1e3, frame_times=all_times)
+        for n, v in m.items():
+            d["map::" + n] = v
+        for n, (xs, ys) in L.items():
+            d["line_x::" + n] = np.array([np.nan if v is None else v for v in xs], float)
+            d["line_y::" + n] = np.array([np.nan if v is None else v for v in ys], float)
+        np.savez_compressed(dump, **d)
+        print(f"-> {dump} (t {t:g} yr: {', '.join(m)}; lines {', '.join(L)})")
+        return
 
     # colour ranges over all frames
     def pool(name, sel=None):
