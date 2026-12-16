@@ -681,7 +681,7 @@ def patch_hydrology_cs(diag, layout, x, frozen, xg, d, hp, *, rhoi, Lw, rhow, gr
     h, q, ok, st = hydrology_cs(xb, mb, pb, {**hp, "q_head": (xg - d) if fh else None})
     hn = np.full(len(g_ct), np.nan)
     qn = np.full(len(g_ct), np.nan)
-    hn[inp] = np.interp(xpos[inp], xb, np.nan_to_num(h, nan=-1.0))
+    hn[inp] = np.interp(xpos[inp], xb, np.nan_to_num(h, nan=-1.0), left=-1.0)   # not held flat from the first bin centre to the head
     hn[inp & (hn < 0)] = np.nan
     qn[inp] = np.interp(xpos[inp], np.r_[xg - d, xb], np.r_[0.0, q]) if fh else np.interp(xpos[inp], xb, q)
     o = np.argsort(g_ct)
