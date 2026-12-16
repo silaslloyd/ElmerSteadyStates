@@ -491,22 +491,43 @@ def cs_sheet_params(cfg):
     """the CS sheet's parameters (elmer/ess_hydro.lua: Marine_Term's values), [hydrology] overriding"""
     hy = cfg.get("hydrology", {})
     g = lambda k, d: float(hy.get(k, d))
+    # Cm (MPa yr): the melt-opening term of N (cs_N), N = (N0 hr + Cm m) / sqrt(h^2 + eps^2); 0 = off (the model's own sheet)
     return dict(N0=g("N0", 1.0), hr=g("hr", 0.1), eps=g("eps_N", 1e-3), D0=g("D0", 1e7), k0=g("k0", 4.0 / 3.0),
-                h_max=g("h_max", 1e3))
+                h_max=g("h_max", 1e3), Cm=g("Cm", 0.0))
 
 
 def _sp(N):
     return np.logaddexp(0.0, 10.0 * N) / 10.0
 
 
-def cs_N(h, hp):
-    hpos = max(h, 0.0)
-    return hp["N0"] * hp["hr"] / np.sqrt(hpos * hpos + hp["eps"] ** 2)
+def _cs_num(hp, m):
+    """the numerator of N: N0 hr + Cm m (the melt-opening term, Cm = hp["Cm"], MPa yr; m the melt rate, m/yr of ice),
+    floored at 1e-3 N0 hr so that N stays positive under strong freezing (m < 0). Returns (value, floored?)"""
+    base = hp["N0"] * hp["hr"]
+    v = base + hp.get("Cm", 0.0) * m
+    lo = 1e-3 * base
+    return (v, False) if v > lo else (lo, True)
 
 
-def cs_dNdh(h, hp):
+def cs_N(h, hp, m=0.0):
+    """the effective pressure (MPa) of the CS sheet: N = N0 hr / sqrt(h^2 + eps^2) (Marine_Term), and with hp["Cm"] > 0
+    the melt-opening term of the steady cavity balance (Newtonian ice, closure h N / eta): N = (N0 hr + Cm m) / sqrt(h^2 + eps^2),
+    Cm = eta (MPa yr), m the melt rate (m/yr of ice): melt opens the sheet as sliding over bumps does"""
     hpos = max(h, 0.0)
-    return -hp["N0"] * hp["hr"] * hpos / (hpos * hpos + hp["eps"] ** 2) ** 1.5
+    return _cs_num(hp, m)[0] / np.sqrt(hpos * hpos + hp["eps"] ** 2)
+
+
+def cs_dNdh(h, hp, m=0.0):
+    hpos = max(h, 0.0)
+    return -_cs_num(hp, m)[0] * hpos / (hpos * hpos + hp["eps"] ** 2) ** 1.5
+
+
+def cs_dNdm(h, hp, m=0.0):
+    """dN/dm (MPa yr / m): Cm / sqrt(h^2 + eps^2), 0 where the numerator is floored"""
+    if not hp.get("Cm", 0.0) or _cs_num(hp, m)[1]:
+        return 0.0
+    hpos = max(h, 0.0)
+    return hp["Cm"] / np.sqrt(hpos * hpos + hp["eps"] ** 2)
 
 
 def cs_K(N, hp):
@@ -518,6 +539,8 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
     """The steady CS sheet on a patch, x_prof increasing from the patch head to the grounding line (last point).
     q(x) = int_head^x m; then h from h = hr at the grounding line upstream:
         q = -K(N(h)) (Phi0' - N'(h) h')   =>   dh/dx = (Phi0' + q / K(N(h))) / N'(h)
+    With the melt-opening term (hp["Cm"] > 0) N = N(h, m(x)), m linear on each bin:
+        q = -K(N) (Phi0' - N_h h' - N_m m')   =>   dh/dx = (Phi0' - N_m m' + q / K(N)) / N_h
     Integrated in ln h (h stays positive; stiff as h -> 0), bin by bin (Phi0' is constant on each bin, q linear: the
     right-hand side is smooth inside a bin, its jumps fall on the bin ends), implicit (Radau).
     Returns (h (NaN where not reached), q, ok, status: ok | dry | flood | fail)."""
@@ -538,17 +561,24 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
     ldry, lmax = np.log(hdry), np.log(hp["h_max"])
     verbose = hp.get("verbose")
 
+    use_m = bool(hp.get("Cm", 0.0))
+
     def make_rhs(j):                                 # bin j: from xs[j] to xs[j + 1]
         x0, x1, q0, q1, dp = xs[j], xs[j + 1], q[j], q[j + 1], dphi[j]
+        m0, m1 = ms[j], ms[j + 1]
+        dm = (m1 - m0) / (x1 - x0)
 
         def rhs(x, y):
             hh = float(np.exp(min(y[0], lmax + 1.0)))
-            qq = q0 + (q1 - q0) * (x - x0) / (x1 - x0)
-            K = cs_K(cs_N(hh, hp), hp)
-            dN = cs_dNdh(hh, hp)
+            w = (x - x0) / (x1 - x0)
+            qq = q0 + (q1 - q0) * w
+            mm = m0 + (m1 - m0) * w if use_m else 0.0
+            K = cs_K(cs_N(hh, hp, mm), hp)
+            dN = cs_dNdh(hh, hp, mm)
             if K <= 0 or dN == 0:
                 return [1e3]                         # empty sheet: h falls (going upstream) -> the dry event
-            return [(dp + qq / K) / dN / hh]         # d ln h / dx
+            Nm_dm = cs_dNdm(hh, hp, mm) * dm if use_m else 0.0
+            return [(dp - Nm_dm + qq / K) / dN / hh]  # d ln h / dx
         return rhs
 
     def dry(x, y):
@@ -590,7 +620,7 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
         npt = int(np.isfinite(h).sum())
         print(f"    hydrology_cs: {status} at x = {where / 1e3:.3f} km; h {np.nanmin(h):.3g} .. {np.nanmax(h):.3g} m on "
               f"{npt} of {n} points")
-        K0 = cs_K(cs_N(hp["hr"], hp), hp)
+        K0 = cs_K(cs_N(hp["hr"], hp, ms[-1] if hp.get("Cm") else 0.0), hp)
         for j in range(n - 1, max(n - 4, 0), -1):          # the first bins upstream of the grounding line
             print(f"      bin {xs[j - 1] / 1e3:.3f}..{xs[j] / 1e3:.3f} km: Phi0' {dphi[j - 1]:.3e} MPa/m, "
                   f"q {q[j]:.4g} m^2/yr, q/K(hr) {q[j] / K0:.3e} MPa/m, melt {ms[j]:.3e} m/yr")

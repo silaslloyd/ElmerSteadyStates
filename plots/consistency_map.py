@@ -4,7 +4,9 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--green] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--hydro-D0 V [V ..] [--hydro-config CONFIG]] [--out FILE.html]\n\n--hydro-D0: re-solve every point's steady sheet with these D0 and draw the hydrological (left) edge each gives (dashed, through the bracket midpoints, the brackets drawn; cached in hydro_D0_cache.json beside the page)\n\n--green: the consistent window shaded plain green (no stability shading, Arnoldi points or |mu| = 1 curve)\n--labels: the two region labels (why each part is inconsistent)\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--green] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--hydro-D0 V [V ..] [--hydro-config CONFIG] [--hydro-melt-N [CM]]] [--out FILE.html]\n\n--hydro-D0: re-solve every point's steady sheet with these D0 and draw the hydrological (left) edge each gives (dashed, through the bracket midpoints, the brackets drawn; cached in hydro_D0_cache.json beside the page)\n\n--green: the consistent window shaded plain green (no stability shading, Arnoldi points or |mu| = 1 curve)\n--labels: the two region labels (why each part is inconsistent)\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+--hydro-melt-N [CM]: the sheets re-solved with the melt-opening term in N, N = (N0 hr + Cm m)/sqrt(h^2 + eps^2) (ess/spectrum.py
+cs_N; CM in MPa yr, default the ice viscosity of the case parameters)
 
 A group headed Tsurf_auto takes each file's surface temperature from the state files beside it (points/state_*.npz, key p): for the
 margin trackers (jobs/gl_margin_track.py), whose steps run at many different Tsurf. The fully temperate check's temperate_check/hydro.csv
@@ -571,6 +573,9 @@ def swap_axes(fig):
     fig.update_yaxes(title_text=xt, range=list(xr) if xr is not None else None, autorange=None if xr is not None else True)
 
 
+HYDRO_CM = 0.0                                 # --hydro-melt-N: the melt-opening coefficient Cm of N (0 = off, -1 = the ice viscosity)
+
+
 def resolve_hydro(rowinfo, d0s, out, cfgf=None):
     """--hydro-D0: the steady CS sheet of every point's state re-solved with each D0 (ess/spectrum.py patch_hydrology_cs, the same
     integration the sweeps judged the points by, the other sheet parameters Marine_Term's / CONFIG [hydrology]'s). Returns
@@ -593,6 +598,10 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
             cfg = tomllib.load(fh)
     hp0 = cs_sheet_params(cfg)
     P = eval_lua_parameters(os.path.join(root, cfg.get("case", {}).get("parameters") or "case/parameters_fine2x.lua"))
+    if HYDRO_CM:                                 # the melt-opening term of N: Cm = eta (MPa yr) unless given
+        hp0["Cm"] = float(P["viscosity"]) if HYDRO_CM < 0 else HYDRO_CM
+        print(f"hydrology: N = (N0 hr + Cm m) / sqrt(h^2 + eps^2), Cm = {hp0['Cm']:.4g} MPa yr (m: melt rate, m/yr of ice)")
+    ctag = f"|Cm{hp0['Cm']:g}" if hp0.get("Cm") else ""     # the cache key: unchanged without the melt term
     cf = os.path.join(os.path.dirname(os.path.abspath(out)), "hydro_D0_cache.json")
     try:
         with open(cf) as fh:
@@ -607,7 +616,7 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
             nostate += 1
             continue
         mt = os.path.getmtime(sp)
-        todo = [d0 for d0 in d0s if f"{sp}|{mt:.0f}|{d0:g}" not in cache]
+        todo = [d0 for d0 in d0s if f"{sp}|{mt:.0f}|{d0:g}{ctag}" not in cache]
         if todo:
             s = load_state(sp)
             xg = gl_position(s.frozen, s.diag)
@@ -615,9 +624,9 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
                 hp = {**hp0, "D0": d0}
                 ok, st, _, _ = patch_hydrology_cs(s.diag, s.layout, s.x, s.frozen, xg, d * 1e3, hp, rhoi=P["rhoi"], Lw=P["Lw"],
                                                   rhow=P["rhow"], gravity=P["gravity"])
-                cache[f"{sp}|{mt:.0f}|{d0:g}"] = [bool(ok), st]
+                cache[f"{sp}|{mt:.0f}|{d0:g}{ctag}"] = [bool(ok), st]
         for d0 in d0s:
-            ok, st = cache[f"{sp}|{mt:.0f}|{d0:g}"]
+            ok, st = cache[f"{sp}|{mt:.0f}|{d0:g}{ctag}"]
             res[d0][(f, d)] = (ok, st)
     with open(cf + ".tmp", "w") as fh:
         json.dump(cache, fh)
@@ -725,6 +734,13 @@ def main():
         hydro_d0s = [float(v) for v in a[i + 1:j]]; del a[i:j]
     if "--hydro-config" in a:                    # the [hydrology] of this config for the other sheet parameters (default: Marine_Term's)
         i = a.index("--hydro-config"); hydro_cfg = a[i + 1]; del a[i:i + 2]
+    global HYDRO_CM
+    if "--hydro-melt-N" in a:                    # --hydro-melt-N [CM]: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2), the melt-opening term
+        i = a.index("--hydro-melt-N")            # (ess/spectrum.py cs_N); CM in MPa yr, default the ice viscosity (case parameters)
+        if i + 1 < len(a) and not a[i + 1].startswith("--"):
+            HYDRO_CM = float(a[i + 1]); del a[i:i + 2]
+        else:
+            HYDRO_CM = -1.0; del a[i:i + 1]      # -1: the viscosity, set in resolve_hydro
     groups, cur = [], []
     for t in a + ["--"]:
         if t == "--":
@@ -1019,6 +1035,7 @@ def main():
     if hydro_d0s and rowinfo:
         res = resolve_hydro(rowinfo, hydro_d0s, out, hydro_cfg)
         hcols = ["#6a3d9a", "#1f78b4", "#b15928", "#e7298a"]
+        mtag = ", melt term in N" if HYDRO_CM else ""
         for n_, d0 in enumerate(hydro_d0s):
             he, closed = hydro_edge(rowinfo, res[d0])
             c_ = hcols[n_ % len(hcols)]
@@ -1037,11 +1054,11 @@ def main():
                 pts = [(ri["x"], ri["ts"]) for ri in rowinfo if ri["cold"] == 0 and res[d0].get((ri["f"], ri["d"]), (None, None))[1] == stn]
                 if pts:
                     fig.add_trace(go.Scatter(x=[q[0] for q in pts], y=[q[1] for q in pts], mode="markers",
-                                             name=f"D0 = {d0:g}: sheet {stn} ({len(pts)})",
+                                             name=f"D0 = {d0:g}{mtag}: sheet {stn} ({len(pts)})",
                                              marker=dict(symbol=sym, size=14, color=scol, line=dict(width=2.5)),
                                              hovertext=[f"D0 = {d0:g}: sheet {stn}<br>Tsurf {q[1]:.2f} K" for q in pts], hoverinfo="text"))
             if closed:
-                fig.add_trace(go.Scatter(x=[(xgl or 548.93) * 0.98] * len(closed), y=closed, mode="markers", name=f"D0 = {d0:g}: no consistent point at this Tsurf",
+                fig.add_trace(go.Scatter(x=[(xgl or 548.93) * 0.98] * len(closed), y=closed, mode="markers", name=f"D0 = {d0:g}{mtag}: no consistent point at this Tsurf",
                                          marker=dict(color=c_, size=11, symbol="x"), hovertext=[f"D0 = {d0:g}: every point at {t:.2f} K hydrologically forbidden" for t in closed],
                                          hoverinfo="text"))
             if not he:
@@ -1050,7 +1067,7 @@ def main():
             et = sorted(he)
             mid = [0.5 * (he[t][0] + he[t][1]) for t in et]
             print(f"hydrological edge with D0 = {d0:g}: " + ", ".join(f"{t:.2f} K between x = {he[t][0]:.1f} and {he[t][1]:.1f} km" for t in et))
-            fig.add_trace(go.Scatter(x=mid, y=et, mode="lines+markers", name=f"left (hydrological) edge with D0 = {d0:g} (bracket midpoints)",
+            fig.add_trace(go.Scatter(x=mid, y=et, mode="lines+markers", name=f"left (hydrological) edge with D0 = {d0:g}{mtag} (bracket midpoints)",
                                      line=dict(color=c_, width=2.5, dash="dash"), marker=dict(color=c_, size=7, symbol="square"),
                                      hovertext=[f"D0 = {d0:g}, Tsurf {t:.2f} K: edge between x = {he[t][0]:.1f} (forbidden) and {he[t][1]:.1f} km (consistent)" for t in et],
                                      hoverinfo="text"))

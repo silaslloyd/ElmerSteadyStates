@@ -13,6 +13,7 @@ Status: ok; dry (h reaches 0 before the head: the patch cannot carry its water u
 
     python3 plots/sweep_hydrology.py STATE.npz [STATE2.npz ...] [--config configs/flowline_rect_coarse.toml]
                                      [--D0 1e7 [1e4 ..]] [--N0 1] [--hr 0.1] [--eps 0.001] [--k0 1.3333] [--h-max 1000]
+                                     [--melt-N [CM]]   (N with the melt-opening term: (N0 hr + Cm m)/sqrt(h^2 + eps^2), Cm default eta)
                                      [--dx 250] [--x XMIN XMAX] [--h-log] [--verbose] [--out FILE.html]
 
 Parameters: Marine_Term's (elmer/ess_hydro.lua), the config's [hydrology] overriding, the options overriding both.
@@ -58,6 +59,15 @@ def main():
         if v is not None:
             over[k] = v
     args, dx = opt(args, "--dx", default=250.0)
+    melt_n = "--melt-N" in args                   # --melt-N [CM]: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2) (Cm default the ice viscosity)
+    cm_val = None
+    if melt_n:
+        k = args.index("--melt-N")
+        if k + 1 < len(args) and not args[k + 1].startswith("--") and not args[k + 1].endswith(".npz"):
+            cm_val = float(args[k + 1])
+            del args[k:k + 2]
+        else:
+            del args[k]
     hlog = "--h-log" in args                      # the sheet thickness axis log at first (default linear; buttons switch)
     args = [a for a in args if a != "--h-log"]
     verbose = "--verbose" in args                 # how each integration ended, and the first bins' terms
@@ -79,6 +89,8 @@ def main():
     hp = {**cs_sheet_params(cfg), **over}
     pf = os.path.join(ROOT, (cfg.get("case", {}).get("parameters") or "case/parameters_fine2x.lua"))
     P = eval_lua_parameters(pf)
+    if melt_n:                                    # the melt-opening term of N (ess/spectrum.py cs_N)
+        hp["Cm"] = cm_val if cm_val is not None else float(P["viscosity"])
     hp0 = hp
     print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items() if not (k == "D0" and d0s[0] is not None))
           + (f", D0 {' '.join(f'{v:g}' for v in d0s)}" if d0s[0] is not None else "") + f"; rho_i, L, rho_w, g from {pf}")
@@ -123,7 +135,8 @@ def main():
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             hc, qc, mc = col(hv), col(qv), col(mv)
-        Nc = np.array([cs_N(h, hp) if np.isfinite(h) else np.nan for h in hc])
+        Nc = np.array([cs_N(h, hp, mm if hp.get("Cm") and np.isfinite(mm) else 0.0) if np.isfinite(h) else np.nan
+                       for h, mm in zip(hc, mc)])
         lab0 = (f"d = {float(s.meta['sweep_d']) / 1e3:.1f} km"
                 + (f", it {int(s.meta['newton_it'])}" if "newton_it" in s.meta else "")
                 if "sweep_d" in s.meta else os.path.basename(path))
