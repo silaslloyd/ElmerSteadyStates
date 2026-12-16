@@ -4,7 +4,7 @@ x_head (km, = grounding line - d) on x. Colours: green = consistent steady state
 orange = hydrologically forbidden (thermally fine, but the patch's water sheet is not positive / the hydrology check failed).
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
-    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--green] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--hydro-D0 V [V ..] [--hydro-config CONFIG] [--hydro-melt-N [CM]]] [--out FILE.html]\n\n--hydro-D0: re-solve every point's steady sheet with these D0 and draw the hydrological (left) edge each gives (dashed, through the bracket midpoints, the brackets drawn; cached in hydro_D0_cache.json beside the page)\n\n--green: the consistent window shaded plain green (no stability shading, Arnoldi points or |mu| = 1 curve)\n--labels: the two region labels (why each part is inconsistent)\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+    python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--green] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--hydro-D0 V [V ..] [--hydro-config CONFIG] [--hydro-melt-N [CM]] [--hydro-tsurf T [T ..]]] [--out FILE.html]\n\n--hydro-D0: re-solve every point's steady sheet with these D0 and draw the hydrological (left) edge each gives (dashed, through the bracket midpoints, the brackets drawn; cached in hydro_D0_cache.json beside the page)\n\n--green: the consistent window shaded plain green (no stability shading, Arnoldi points or |mu| = 1 curve)\n--labels: the two region labels (why each part is inconsistent)\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
 --hydro-melt-N [CM]: the sheets re-solved with the melt-opening term in N, N = (N0 hr + Cm m)/sqrt(h^2 + eps^2) (ess/spectrum.py
 cs_N; CM in MPa yr, default the ice viscosity of the case parameters)
 
@@ -573,6 +573,7 @@ def swap_axes(fig):
     fig.update_yaxes(title_text=xt, range=list(xr) if xr is not None else None, autorange=None if xr is not None else True)
 
 
+HYDRO_TS = None                                # --hydro-tsurf T [T ..]: re-solve only the points at these Tsurf (K)
 HYDRO_CM = 0.0                                 # --hydro-melt-N: the melt-opening coefficient Cm of N (0 = off, -1 = the ice viscosity)
 
 
@@ -610,7 +611,8 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
         cache = {}
     res = {d0: {} for d0 in d0s}
     nostate = 0
-    for f, d in sorted({(ri["f"], ri["d"]) for ri in rowinfo if ri["d"] is not None and ri["cold"] == 0}):   # thermally forbidden points stay red: not solved
+    for f, d in sorted({(ri["f"], ri["d"]) for ri in rowinfo if ri["d"] is not None and ri["cold"] == 0
+                         and (HYDRO_TS is None or any(abs(ri["ts"] - t) < 0.01 for t in HYDRO_TS))}):   # thermally forbidden points stay red: not solved
         sp = state_path(f, d)
         if not os.path.exists(sp):
             nostate += 1
@@ -734,7 +736,12 @@ def main():
         hydro_d0s = [float(v) for v in a[i + 1:j]]; del a[i:j]
     if "--hydro-config" in a:                    # the [hydrology] of this config for the other sheet parameters (default: Marine_Term's)
         i = a.index("--hydro-config"); hydro_cfg = a[i + 1]; del a[i:i + 2]
-    global HYDRO_CM
+    global HYDRO_CM, HYDRO_TS
+    if "--hydro-tsurf" in a:                     # --hydro-tsurf T [T ..]: only these Tsurf re-solved
+        i = a.index("--hydro-tsurf"); j = i + 1
+        while j < len(a) and not a[j].startswith("--"):
+            j += 1
+        HYDRO_TS = [float(v) for v in a[i + 1:j]]; del a[i:j]
     if "--hydro-melt-N" in a:                    # --hydro-melt-N [CM]: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2), the melt-opening term
         i = a.index("--hydro-melt-N")            # (ess/spectrum.py cs_N); CM in MPa yr, default the ice viscosity (case parameters)
         if i + 1 < len(a) and not a[i + 1].startswith("--"):
