@@ -611,8 +611,12 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
         cache = {}
     res = {d0: {} for d0 in d0s}
     nostate = 0
-    for f, d in sorted({(ri["f"], ri["d"]) for ri in rowinfo if ri["d"] is not None and ri["cold"] == 0
-                         and (HYDRO_TS is None or any(abs(ri["ts"] - t) < 0.01 for t in HYDRO_TS))}):   # thermally forbidden points stay red: not solved
+    import time
+    pts_ = sorted({(ri["f"], ri["d"]) for ri in rowinfo if ri["d"] is not None and ri["cold"] == 0
+                   and (HYDRO_TS is None or any(abs(ri["ts"] - t) < 0.01 for t in HYDRO_TS))})
+    t0_ = time.time()
+    print(f"hydrology: {len(pts_)} points to check" + (f" (Tsurf {' '.join(f'{t:g}' for t in HYDRO_TS)} K)" if HYDRO_TS else ""), flush=True)
+    for n_, (f, d) in enumerate(pts_, 1):   # thermally forbidden points stay red: not solved
         sp = state_path(f, d)
         if not os.path.exists(sp):
             nostate += 1
@@ -627,6 +631,8 @@ def resolve_hydro(rowinfo, d0s, out, cfgf=None):
                 ok, st, _, _ = patch_hydrology_cs(s.diag, s.layout, s.x, s.frozen, xg, d * 1e3, hp, rhoi=P["rhoi"], Lw=P["Lw"],
                                                   rhow=P["rhow"], gravity=P["gravity"])
                 cache[f"{sp}|{mt:.0f}|{d0:g}{ctag}"] = [bool(ok), st]
+                el = time.time() - t0_
+                print(f"  [{n_}/{len(pts_)}] d = {d:g} km, D0 = {d0:g}: {st}  ({el:.0f} s, ~{el / n_ * (len(pts_) - n_):.0f} s left)", flush=True)
         for d0 in d0s:
             ok, st = cache[f"{sp}|{mt:.0f}|{d0:g}{ctag}"]
             res[d0][(f, d)] = (ok, st)
