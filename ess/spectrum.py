@@ -501,12 +501,9 @@ def _sp(N):
 
 
 def _cs_num(hp, m):
-    """the numerator of N: N0 hr + Cm m (the melt-opening term, Cm = hp["Cm"], MPa yr; m the melt rate, m/yr of ice),
-    floored at 1e-3 N0 hr so that N stays positive under strong freezing (m < 0). Returns (value, floored?)"""
-    base = hp["N0"] * hp["hr"]
-    v = base + hp.get("Cm", 0.0) * m
-    lo = 1e-3 * base
-    return (v, False) if v > lo else (lo, True)
+    """the numerator of N: N0 hr + Cm m (the melt-opening term, Cm = hp["Cm"], MPa yr; m the melt rate, m/yr of ice).
+    Not floored: under strong freezing (Cm m < -N0 hr) N goes negative. Returns (value, False)"""
+    return (hp["N0"] * hp["hr"] + hp.get("Cm", 0.0) * m, False)
 
 
 def cs_N(h, hp, m=0.0):
@@ -523,8 +520,8 @@ def cs_dNdh(h, hp, m=0.0):
 
 
 def cs_dNdm(h, hp, m=0.0):
-    """dN/dm (MPa yr / m): Cm / sqrt(h^2 + eps^2), 0 where the numerator is floored"""
-    if not hp.get("Cm", 0.0) or _cs_num(hp, m)[1]:
+    """dN/dm (MPa yr / m): Cm / sqrt(h^2 + eps^2)"""
+    if not hp.get("Cm", 0.0):
         return 0.0
     hpos = max(h, 0.0)
     return hp["Cm"] / np.sqrt(hpos * hpos + hp["eps"] ** 2)
