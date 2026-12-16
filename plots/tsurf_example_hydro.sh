@@ -6,12 +6,14 @@
 #   D0=1e5 ...           # the sheet's D0 (default 1e7)
 #   MELTN=200 ...        # Cm of the melt term in N (MPa yr; default 1 = the ice viscosity; 0 = no melt term)
 #   DX=50 ...            # the sheet's bins (m, default 250)
+#   EPS=1e-3 ...  # the old regularisation of N (default 0: none)
 #   REMOTE=0 ...         # reuse the files already copied
 D=/SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates
 W=work/gl_ssa_gl549
 T=${TSURF:-270.15}
 D0=${D0:-1e7}
 MELTN=${MELTN:-1}
+EPS=${EPS:-0}                      # the regularisation of N (m); 0: none (N = num / h)
 DX=${DX:-250}
 L=/tmp/tsurf_examples_$T
 mkdir -p $L
@@ -22,5 +24,5 @@ if [ "${REMOTE:-1}" = 1 ]; then
     done
 fi
 MOPT=""; [ "$MELTN" = 1 ] && MOPT="--melt-N"; [ "$MELTN" != 0 ] && [ "$MELTN" != 1 ] && MOPT="--melt-N $MELTN"
-OUT=$HOME/Downloads/tsurf${T}_20m_hydro_D0${D0}$([ "$MELTN" != 0 ] && echo _Cm$MELTN)_dx$DX.html
-python3 plots/mask_slider.py $(grep '^PICK' $L/picks_cons.txt | while read -r _ lab _rest; do ls $L/$lab.npz 2>/dev/null; done) --D0 $D0 $MOPT --dx $DX --out $OUT && open $OUT
+OUT=$HOME/Downloads/tsurf${T}_20m_hydro_D0${D0}$([ "$MELTN" != 0 ] && echo _Cm$MELTN)_dx${DX}_eps$EPS.html
+python3 plots/mask_slider.py $(grep '^PICK' $L/picks_cons.txt | while read -r _ lab _rest; do ls $L/$lab.npz 2>/dev/null; done) --D0 $D0 $MOPT --dx $DX --eps $EPS --out $OUT && open $OUT

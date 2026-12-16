@@ -528,6 +528,8 @@ def cs_dNdm(h, hp, m=0.0):
 
 
 def cs_K(N, hp):
+    if hp["eps"] <= 0:                               # unregularised: N = num / h, N(0) infinite, its term 0
+        return hp["D0"] * _sp(N) ** (-hp["k0"])
     N0 = hp["N0"] * hp["hr"] / hp["eps"]            # N(0)
     return hp["D0"] * (_sp(N) ** (-hp["k0"]) - _sp(N0) ** (-hp["k0"]))
 
