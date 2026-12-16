@@ -33,7 +33,7 @@ for fo in sorted(glob.glob(f"{a.work}/stability/state_*")):
                 T, n = float(z["p"]), int(z["x"].size)
         elif os.path.exists(f"{fo}/arnoldi.npz"):
             with np.load(f"{fo}/arnoldi.npz") as z:
-                n = int(z["V"].shape[0]) if z["V"].ndim == 2 else None
+                n = int(z["V"].shape[1])           # as plots/find_stability_state.py
     except Exception as e:                       # noqa: BLE001
         print(f"# {fo}: {e}")
     if T is not None and abs(T - a.tsurf) > a.tol:
