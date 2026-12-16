@@ -19,9 +19,9 @@ if [ "${REMOTE:-1}" = 1 ]; then
     ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de slloyd@tethys-3g "bash -lc 'cd $D_ && git pull -q origin ssa-profile && python3 jobs/neighbour_state.py --d $DK --tsurf $T'" | tee $L/pick.txt || exit 1
     grep -q '^PICK' $L/pick.txt || { echo "no border picked"; exit 1; }
     grep '^PICK' $L/pick.txt | while read -r _ lab path _rest; do
-        rsync -a -e "ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de" "slloyd@tethys-3g:$D_/$path" "$L/$lab.npz" < /dev/null || echo "$lab: copy failed"
+        echo "copying $lab ($path)"; rsync -a --progress -e "ssh -J slloyd@sshproxy-m.geophysik.uni-muenchen.de" "slloyd@tethys-3g:$D_/$path" "$L/$lab.npz" < /dev/null || echo "$lab: copy failed"
     done
 fi
 MOPT=""; [ "$MELTN" = 1 ] && MOPT="--melt-N"; [ "$MELTN" != 0 ] && [ "$MELTN" != 1 ] && MOPT="--melt-N $MELTN"
 OUT=$HOME/Downloads/neighbour_${T}_d${DK}_Cm${MELTN}_fit${FIT:-0}_dxf${DXF:-0.2}.html
-python3 plots/mask_slider.py $(ls $L/below.npz $L/above.npz 2>/dev/null) --D0 $D0 $MOPT --dx $DX --eps $EPS ${KH:+--kh $KH} $([ "${FIT:-0}" != 0 ] && echo --melt-fit $FIT --dx-fine ${DXF:-0.2} --fit-skip ${FIT_SKIP:-0.05}) --out $OUT && open $OUT
+echo "re-solving the sheets (fit over ${FIT:-0} km, ${DXF:-0.2} m steps there)"; python3 -u plots/mask_slider.py $(ls $L/below.npz $L/above.npz 2>/dev/null) --D0 $D0 $MOPT --dx $DX --eps $EPS ${KH:+--kh $KH} $([ "${FIT:-0}" != 0 ] && echo --melt-fit $FIT --dx-fine ${DXF:-0.2} --fit-skip ${FIT_SKIP:-0.05}) --out $OUT && open $OUT
