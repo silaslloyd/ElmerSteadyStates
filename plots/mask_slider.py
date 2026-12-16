@@ -7,7 +7,7 @@ The sheet is re-solved for each state (ess/spectrum.py patch_hydrology_cs, from 
 D0 (default 1e7) and, with --melt-N, the melt-opening term in N: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2), Cm the ice viscosity (MPa yr)
 or the value given. The state's own stored sheet (as the sweep wrote it) is drawn dashed.
 
-  python3 plots/mask_slider.py STATE [STATE ...] [--D0 1e7] [--melt-N [CM]] [--dx 250] [--eps 0] [--config CONFIG] [--out page.html]
+  python3 plots/mask_slider.py STATE [STATE ...] [--D0 1e7] [--melt-N [CM]] [--dx 250] [--eps 0] [--kh 0.01 [--alpha 1.25] [--beta 1.5]] [--config CONFIG] [--out page.html]
 """
 import os
 import sys
@@ -50,6 +50,13 @@ def main():
         i = a.index("--eps"); eps = float(a[i + 1]); del a[i:i + 2]
     if "--dx" in a:                              # the sheet's bin width along x (m)
         i = a.index("--dx"); dx = float(a[i + 1]); del a[i:i + 2]
+    kh = None
+    if "--kh" in a:                              # the conductivity a function of h: q = -kh h^alpha |Phi'|^(beta-2) Phi' (SI)
+        i = a.index("--kh"); kh = float(a[i + 1]); del a[i:i + 2]
+    albe = {}
+    for o in ("--alpha", "--beta"):
+        if o in a:
+            i = a.index(o); albe[o[2:]] = float(a[i + 1]); del a[i:i + 2]
     if "--D0" in a:
         i = a.index("--D0"); d0 = float(a[i + 1]); del a[i:i + 2]
     if "--melt-N" in a:
@@ -74,6 +81,8 @@ def main():
     hp = {**cs_sheet_params(cfg), "D0": d0}
     if eps is not None:
         hp["eps"] = eps
+    if kh:
+        hp.update(kh=kh, **albe)
     if cm is not None:
         hp["Cm"] = float(P["viscosity"]) if cm < 0 else cm
     print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items()) + f", bins {dx:g} m")
@@ -153,7 +162,9 @@ def main():
 
 
 def title(tsurf, hp, lab):
-    return (f"Tsurf {tsurf:.2f} K: {lab}<br><sup>sheet re-solved: D0 {hp['D0']:g}"
+    kt = (f"q = -kh h^{hp.get('alpha', 1.25):g} |Phi'|^{hp.get('beta', 1.5) - 2:g} Phi', kh {hp['kh']:g} (SI)" if hp.get("kh")
+          else f"D0 {hp['D0']:g}")
+    return (f"Tsurf {tsurf:.2f} K: {lab}<br><sup>sheet re-solved: {kt}"
             + (f", N = (N0 hr + Cm m)/{'h' if hp['eps'] <= 0 else 'sqrt(h^2+eps^2)'}, Cm {hp['Cm']:.3g} MPa yr" if hp.get("Cm")
                 else f", N = N0 hr/{'h' if hp['eps'] <= 0 else 'sqrt(h^2+eps^2)'}") + "</sup>")
 

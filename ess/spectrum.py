@@ -561,6 +561,13 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
     verbose = hp.get("verbose")
 
     use_m = bool(hp.get("Cm", 0.0))
+    # hp["kh"] (SI, m^(7/4) kg^(-1/2) for the defaults): the conductivity a function of h, not of N (GlaDS / Marine_Term's k):
+    #   q = -kh h^alpha |Phi'|^(beta-2) Phi'   =>   |Phi'| = (|q| / (kh h^alpha))^(1/(beta-1))   (alpha 5/4, beta 3/2: turbulent;
+    #   beta 2: laminar, K = kh h^alpha); N(h) still gives Phi = Phi0 - N
+    kh = hp.get("kh")
+    if kh:
+        al, be = float(hp.get("alpha", 1.25)), float(hp.get("beta", 1.5))
+        SECYR = 365.25 * 86400.0
 
     def make_rhs(j):                                 # bin j: from xs[j] to xs[j + 1]
         x0, x1, q0, q1, dp = xs[j], xs[j + 1], q[j], q[j + 1], dphi[j]
@@ -572,12 +579,18 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
             w = (x - x0) / (x1 - x0)
             qq = q0 + (q1 - q0) * w
             mm = m0 + (m1 - m0) * w if use_m else 0.0
-            K = cs_K(cs_N(hh, hp, mm), hp)
             dN = cs_dNdh(hh, hp, mm)
-            if K <= 0 or dN == 0:
-                return [1e3]                         # empty sheet: h falls (going upstream) -> the dry event
+            if kh:                                   # -Phi' (MPa/m) from the flux, the conductivity kh h^alpha
+                fl = np.sign(qq) * 1e-6 * (abs(qq) / SECYR / (kh * hh ** al)) ** (1.0 / (be - 1.0))
+            else:
+                K = cs_K(cs_N(hh, hp, mm), hp)
+                if K <= 0:
+                    return [1e3]                     # empty sheet: h falls (going upstream) -> the dry event
+                fl = qq / K
+            if dN == 0:
+                return [1e3]
             Nm_dm = cs_dNdm(hh, hp, mm) * dm if use_m else 0.0
-            return [(dp - Nm_dm + qq / K) / dN / hh]  # d ln h / dx
+            return [(dp - Nm_dm + fl) / dN / hh]     # d ln h / dx
         return rhs
 
     def dry(x, y):
@@ -619,7 +632,7 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
         npt = int(np.isfinite(h).sum())
         print(f"    hydrology_cs: {status} at x = {where / 1e3:.3f} km; h {np.nanmin(h):.3g} .. {np.nanmax(h):.3g} m on "
               f"{npt} of {n} points")
-        K0 = cs_K(cs_N(hp["hr"], hp, ms[-1] if hp.get("Cm") else 0.0), hp)
+        K0 = cs_K(cs_N(hp["hr"], hp, ms[-1] if hp.get("Cm") else 0.0), hp) if not kh else float("nan")
         for j in range(n - 1, max(n - 4, 0), -1):          # the first bins upstream of the grounding line
             print(f"      bin {xs[j - 1] / 1e3:.3f}..{xs[j] / 1e3:.3f} km: Phi0' {dphi[j - 1]:.3e} MPa/m, "
                   f"q {q[j]:.4g} m^2/yr, q/K(hr) {q[j] / K0:.3e} MPa/m, melt {ms[j]:.3e} m/yr")
