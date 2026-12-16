@@ -551,6 +551,8 @@ def hydrology_cs(x_prof, melt_prof, phi0_prof, hp):
     q = np.concatenate([[0.0], np.cumsum(0.5 * (ms[1:] + ms[:-1]) * np.diff(xs))]) if n > 1 else np.zeros(n)
     if hp.get("q_head") is not None:            # hp["q_head"]: x of the patch head, where q = 0 (else q = 0 at the first point,
         q = q + ms[0] * max(xs[0] - float(hp["q_head"]), 0.0)   # half a bin downstream of the head: its melt left out)
+    if hp.get("q_prof") is not None:            # the flux given (patch_hydrology_cs with the melt fit: exact near the head)
+        q = np.asarray(hp["q_prof"], float)
     h = np.full(n, np.nan)
     h[-1] = hp["hr"]
     if n < 2:
@@ -670,7 +672,32 @@ def patch_hydrology_cs(diag, layout, x, frozen, xg, d, hp, *, rhoi, Lw, rhow, gr
     if m is None or phi0 is None:
         return False, "no-diag", {"note": "no Temperature Loads / Boundary Weights / Pressure in the diagnostics"}, {}
     inp = grounded & (xpos >= xg - d - 1.0)
-    edges = np.arange(xg - d, xg + dx_bin, dx_bin) if d > 0 else np.array([xg - dx_bin, xg])
+    xh = xg - d                                      # the patch head
+    fit = None
+    L = float(hp.get("melt_fit_km", 0.0)) * 1e3
+    if L > 0 and d > 0:
+        # the melt near the head: m = a + b / sqrt(s), s = x - x_h (the square-root singularity of the cold/temperate transition),
+        # least squares on the bed nodes with melt_fit_skip_km < s < melt_fit_km; that window then binned at dx_fine (default 1 m),
+        # melt and flux from the fit (q = a s + 2 b sqrt(s), exact), beyond it the data at dx_bin
+        L = min(L, d)
+        sn = xpos - xh
+        skip = float(hp.get("melt_fit_skip_km", 0.05)) * 1e3
+        sel = inp & np.isfinite(m) & (sn > skip) & (sn < L)
+        if sel.sum() >= 3:
+            Amat = np.c_[np.ones(sel.sum()), 1.0 / np.sqrt(sn[sel])]
+            (fa, fb), *_ = np.linalg.lstsq(Amat, m[sel], rcond=None)
+            pred = Amat @ np.array([fa, fb])
+            r2 = 1.0 - np.sum((m[sel] - pred) ** 2) / max(np.sum((m[sel] - m[sel].mean()) ** 2), 1e-300)
+            fit = dict(a=float(fa), b=float(fb), r2=float(r2), L=L, skip=skip, n=int(sel.sum()))
+    if fit:
+        dxf = float(hp.get("dx_fine", 1.0))
+        e1 = np.arange(xh, xh + fit["L"] + 0.5 * dxf, dxf)
+        e2 = np.arange(e1[-1] + dx_bin, xg + 0.5 * dx_bin, dx_bin)
+        edges = np.r_[e1, e2]
+        if edges[-1] < xg - 1e-6:
+            edges = np.r_[edges, xg]
+    else:
+        edges = np.arange(xh, xg + dx_bin, dx_bin) if d > 0 else np.array([xg - dx_bin, xg])
     b = np.clip(np.digitize(xpos[inp], edges) - 1, 0, len(edges) - 2)
     xb = 0.5 * (edges[:-1] + edges[1:])
     mb = fill_columns(xb, [m[inp][b == i] for i in range(len(xb))])
@@ -678,7 +705,22 @@ def patch_hydrology_cs(diag, layout, x, frozen, xg, d, hp, *, rhoi, Lw, rhow, gr
     # hp["flux_from_head"]: q = 0 AT the patch head (x = xg - d) and the first half-bin's melt counted; default (False): q = 0 at
     # the first bin's centre, dx_bin / 2 downstream (what every sweep's consistency so far was judged with)
     fh = bool(hp.get("flux_from_head", False))
-    h, q, ok, st = hydrology_cs(xb, mb, pb, {**hp, "q_head": (xg - d) if fh else None})
+    hp2 = {**hp, "q_head": xh if fh else None}
+    if fit:
+        sb = xb - xh
+        w = sb <= fit["L"]
+        mb[w] = fit["a"] + fit["b"] / np.sqrt(sb[w])
+        qfit = lambda s_: fit["a"] * s_ + 2.0 * fit["b"] * np.sqrt(s_)
+        qb = np.empty(len(xb))
+        qb[w] = qfit(sb[w])
+        k = np.flatnonzero(~w)
+        if k.size:                                   # beyond the window: the fit's flux at its end, then the data (trapezoid)
+            xx = np.r_[xh + fit["L"], xb[k]]
+            mm = np.r_[fit["a"] + fit["b"] / np.sqrt(fit["L"]), mb[k]]
+            qb[k] = qfit(fit["L"]) + np.cumsum(0.5 * (mm[1:] + mm[:-1]) * np.diff(xx))
+        hp2["q_prof"] = qb
+        fh = True
+    h, q, ok, st = hydrology_cs(xb, mb, pb, hp2)
     hn = np.full(len(g_ct), np.nan)
     qn = np.full(len(g_ct), np.nan)
     hn[inp] = np.interp(xpos[inp], xb, np.nan_to_num(h, nan=-1.0), left=-1.0)   # not held flat from the first bin centre to the head
@@ -689,6 +731,8 @@ def patch_hydrology_cs(diag, layout, x, frozen, xg, d, hp, *, rhoi, Lw, rhow, gr
            "Melt Rate": (g_ct[o], np.where(inp, m, np.nan)[o])}
     row = dict(h_head=float(h[0]), h_min=float(np.nanmin(h)) if np.isfinite(h).any() else np.nan,
                q_gl=float(q[-1]), q_min=float(np.min(q)), melt_mean=float(np.nanmean(mb)), hydro_status=st)
+    if hp.get("return_bins"):                       # the solve itself (bin centres; the melt fit near the head), for plots
+        row.update(bins=dict(x=xb, m=mb, q=q, h=h), melt_fit=fit)
     return ok, st, row, hyd
 
 

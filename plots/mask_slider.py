@@ -7,7 +7,8 @@ The sheet is re-solved for each state (ess/spectrum.py patch_hydrology_cs, from 
 D0 (default 1e7) and, with --melt-N, the melt-opening term in N: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2), Cm the ice viscosity (MPa yr)
 or the value given. The state's own stored sheet (as the sweep wrote it) is drawn dashed.
 
-  python3 plots/mask_slider.py STATE [STATE ...] [--D0 1e7] [--melt-N [CM]] [--dx 250] [--eps 0] [--kh 0.01 [--alpha 1.25] [--beta 1.5]] [--config CONFIG] [--out page.html]
+  python3 plots/mask_slider.py STATE [STATE ...] [--D0 1e7] [--melt-N [CM]] [--dx 250] [--eps 0] [--kh 0.01 [--alpha 1.25] [--beta 1.5]]
+         [--melt-fit KM [--fit-skip 0.05] [--dx-fine 1]]  (m = a + b/sqrt(x - x_h) fitted over KM from the head, extrapolated to it, the sheet solved at dx-fine m there) [--config CONFIG] [--out page.html]
 """
 import os
 import sys
@@ -50,6 +51,16 @@ def main():
         i = a.index("--eps"); eps = float(a[i + 1]); del a[i:i + 2]
     if "--dx" in a:                              # the sheet's bin width along x (m)
         i = a.index("--dx"); dx = float(a[i + 1]); del a[i:i + 2]
+    fitkm, skipkm, dxf = 0.0, 0.05, 1.0
+    for o in ("--melt-fit", "--fit-skip", "--dx-fine"):     # the melt fit m = a + b/sqrt(x - x_h) over --melt-fit KM from the head
+        if o in a:                                           # (nodes closer than --fit-skip KM left out), solved at --dx-fine M there
+            i = a.index(o); v = float(a[i + 1]); del a[i:i + 2]
+            if o == "--melt-fit":
+                fitkm = v
+            elif o == "--fit-skip":
+                skipkm = v
+            else:
+                dxf = v
     kh = None
     if "--kh" in a:                              # the conductivity a function of h: q = -kh h^alpha |Phi'|^(beta-2) Phi' (SI)
         i = a.index("--kh"); kh = float(a[i + 1]); del a[i:i + 2]
@@ -85,7 +96,10 @@ def main():
         hp.update(kh=kh, **albe)
     if cm is not None:
         hp["Cm"] = float(P["viscosity"]) if cm < 0 else cm
-    print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items()) + f", bins {dx:g} m")
+    if fitkm > 0:
+        hp.update(melt_fit_km=fitkm, melt_fit_skip_km=skipkm, dx_fine=dxf)
+    hp["return_bins"] = True
+    print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items() if k != "return_bins") + f", bins {dx:g} m")
 
     from state_pick import prefer_fine
     paths = prefer_fine(a)
@@ -104,13 +118,22 @@ def main():
             dd = d * 1e3 if d is not None else xg - float(xpos[grounded].min())
             ok, st, row, hyd = patch_hydrology_cs(s.diag, s.layout, s.x, s.frozen, xg, dd, hp, rhoi=P["rhoi"], Lw=P["Lw"],
                                                   rhow=P["rhow"], gravity=P["gravity"], dx_bin=dx)
+            fit, fitc = row.get("melt_fit"), None
             if hyd:
-                hx, hv = binned(g_ct, xpos, hyd["Water Sheet Thickness"])
+                hx, hv = row["bins"]["x"] / 1e3, row["bins"]["h"]       # the solve's own points (1 m near the head with the fit)
                 mx, mv = binned(g_ct, xpos, hyd["Melt Rate"])
+                if fit:
+                    sx = np.r_[np.geomspace(0.1, 10.0, 40), np.linspace(10.0, fit["L"], 200)]
+                    fitc = ((xg - dd + sx) / 1e3, fit["a"] + fit["b"] / np.sqrt(sx))
+                    print(f"    melt fit m = a + b/sqrt(x - x_h) over {fit['skip']:g}..{fit['L']:g} m ({fit['n']} nodes): "
+                          f"a {fit['a']:.4g} m/yr, b {fit['b']:.4g} m^1.5/yr, R^2 {fit['r2']:.4f}; Cm|m| = N0 hr at "
+                          + (f"x - x_h = {(hp['Cm'] * fit['b'] / (-hp['N0'] * hp['hr'] - hp['Cm'] * fit['a'])) ** 2:.3g} m"
+                             if hp.get("Cm") and fit["b"] < 0 and -hp["N0"] * hp["hr"] - hp["Cm"] * fit["a"] < 0 else "nowhere"),
+                          flush=True)
             else:
                 hx = hv = np.array([])
                 mx, mv = melt0 if melt0 is not None else (np.array([]), np.array([]))
-            pts.append(dict(p=p, d=dd / 1e3, xg=xg / 1e3, surf=surf, bedT=bedT, hstore=hstore, h=(hx, hv), m=(mx, mv), st=st,
+            pts.append(dict(p=p, d=dd / 1e3, xg=xg / 1e3, surf=surf, bedT=bedT, hstore=hstore, h=(hx, hv), m=(mx, mv), mfit=fitc, st=st,
                             cons=consistency(p)))
             el = time.time() - t0
             print(f"  [{n}/{len(paths)}] d = {dd / 1e3:.1f} km: sheet {st}  ({el:.0f} s, ~{el / n * (len(paths) - n):.0f} s left)",
@@ -140,6 +163,10 @@ def main():
         for r_, (x, y), nm in ((1, q["surf"], "Zs"), (2, q["bedT"], "Tb"), (3, q["m"], "m"), (4, q["h"], "h")):
             fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=c, width=2.2), visible=vis, showlegend=False,
                                      hovertemplate=f"{lab}<br>x %{{x:.2f}} km<br>{nm} %{{y:.4g}}<extra></extra>"), row=r_, col=1)
+        if q.get("mfit") is not None:
+            fig.add_trace(go.Scatter(x=q["mfit"][0], y=q["mfit"][1], mode="lines", line=dict(color="black", width=1.4, dash="dash"),
+                                     visible=vis, showlegend=False,
+                                     hovertemplate=f"{lab}: melt fit<br>x %{{x:.4f}} km<br>m %{{y:.4g}}<extra></extra>"), row=3, col=1)
         if q["hstore"] is not None:
             fig.add_trace(go.Scatter(x=q["hstore"][0], y=q["hstore"][1], mode="lines", line=dict(color="#2166ac", width=1.6, dash="dash"),
                                      visible=vis, showlegend=False,
