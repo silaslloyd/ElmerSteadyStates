@@ -7,7 +7,7 @@ The sheet is re-solved for each state (ess/spectrum.py patch_hydrology_cs, from 
 D0 (default 1e7) and, with --melt-N, the melt-opening term in N: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2), Cm the ice viscosity (MPa yr)
 or the value given. The state's own stored sheet (as the sweep wrote it) is drawn dashed.
 
-  python3 plots/mask_slider.py STATE [STATE ...] [--D0 1e7] [--melt-N [CM]] [--config CONFIG] [--out page.html]
+  python3 plots/mask_slider.py STATE [STATE ...] [--D0 1e7] [--melt-N [CM]] [--dx 250] [--config CONFIG] [--out page.html]
 """
 import os
 import sys
@@ -45,6 +45,9 @@ def main():
         i = a.index("--out"); out = a[i + 1]; del a[i:i + 2]
     if "--config" in a:
         i = a.index("--config"); cfgf = a[i + 1]; del a[i:i + 2]
+    dx = 250.0
+    if "--dx" in a:                              # the sheet's bin width along x (m)
+        i = a.index("--dx"); dx = float(a[i + 1]); del a[i:i + 2]
     if "--D0" in a:
         i = a.index("--D0"); d0 = float(a[i + 1]); del a[i:i + 2]
     if "--melt-N" in a:
@@ -69,7 +72,7 @@ def main():
     hp = {**cs_sheet_params(cfg), "D0": d0}
     if cm is not None:
         hp["Cm"] = float(P["viscosity"]) if cm < 0 else cm
-    print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items()))
+    print("sheet: " + ", ".join(f"{k} {v:g}" for k, v in hp.items()) + f", bins {dx:g} m")
 
     from state_pick import prefer_fine
     paths = prefer_fine(a)
@@ -87,7 +90,7 @@ def main():
             xg = float(xpos[grounded].max())
             dd = d * 1e3 if d is not None else xg - float(xpos[grounded].min())
             ok, st, row, hyd = patch_hydrology_cs(s.diag, s.layout, s.x, s.frozen, xg, dd, hp, rhoi=P["rhoi"], Lw=P["Lw"],
-                                                  rhow=P["rhow"], gravity=P["gravity"])
+                                                  rhow=P["rhow"], gravity=P["gravity"], dx_bin=dx)
             if hyd:
                 hx, hv = binned(g_ct, xpos, hyd["Water Sheet Thickness"])
                 mx, mv = binned(g_ct, xpos, hyd["Melt Rate"])
