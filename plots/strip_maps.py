@@ -129,8 +129,14 @@ def main():
     allx = np.concatenate([P3._frames(f)["base_x"] for f in args]).astype(float)
     ally = np.concatenate([P3._frames(f)["base_y"] for f in args]).astype(float)
     x0, x1 = (xwin if xwin else (allx.min() / 1e3, allx.max() / 1e3))
+    # the grid on whole multiples of res (outward), so it stays the same when frames are added and each frame's
+    # cached maps (--cache) stay valid; the old grid started at the exact data minimum, which moved with every new
+    # pack's margin nodes (and printed -2.8e-22 for 0)
+    snap = lambda v, f: float(f(round(v, 6) / res) * res) + 0.0
+    if not xwin:
+        x0, x1 = snap(x0, np.floor), snap(x1, np.ceil)
     gx = np.arange(x0, x1 + res / 2, res)
-    gy = np.arange(ally.min() / 1e3, ally.max() / 1e3 + res / 2, res)
+    gy = np.arange(snap(ally.min() / 1e3, np.floor), snap(ally.max() / 1e3, np.ceil) + res / 2, res)
     GX, GY = np.meshgrid(gx * 1e3, gy * 1e3)
     F0 = P3._frames(args[0])
     # a SECTOR (configs/coarse_sector*.toml, normal or inverted, mirrored or cut): the maps on the true footprint (x, y;
