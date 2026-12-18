@@ -5,6 +5,9 @@ orange = hydrologically forbidden (thermally fine, but the patch's water sheet i
 A point failing both is red. Points: the sweeps' sweep.csv and the bisections' bisect.csv.
 
     python3 plots/consistency_map.py Tsurf_268.15_K(base) FILE.csv [FILE.csv ...] -- Tsurf_269.15_K FILE.csv ... [--frac] [--xvar area|tb|theta|deficit|phi [--cache FILE] [--phi-k K]] [--grad-arrows] [--labels] [--green] [--noswap] [--flip] [--deg N] [--sia] [--sia-tsurf K] [--hydro-D0 V [V ..] [--hydro-config CONFIG] [--hydro-melt-N [CM]] [--hydro-tsurf T [T ..]]] [--out FILE.html]\n\n--hydro-D0: re-solve every point's steady sheet with these D0 and draw the hydrological (left) edge each gives (dashed, through the bracket midpoints, the brackets drawn; cached in hydro_D0_cache.json beside the page)\n\n--green: the consistent window shaded plain green (no stability shading, Arnoldi points or |mu| = 1 curve)\n--labels: the two region labels (why each part is inconsistent)\n\n--deg N: force the degree of the polynomial edge fits (default: chosen per edge by AIC)\n\n--local K / --local-deg N: the edges are continued beyond their last rows by a local fit (degree N, default 2) to the last K (default 5) rows at that end, joined to the global curve at its end; --local 0: the global polynomial continues\n\n--frac: the x axis is the fraction of the grounded bed that is temperate, 1 - x_head / x_gl (1 = fully temperate, head at the divide), not the head position
+--singularity [NEAR_KM]: no page; per Tsurf, the head singularity's coefficient b (m = a + b/sqrt(x - x_h)) and the cold side's C
+(T - Tm = c0 + C sqrt(x_h - x)) of the points within NEAR_KM (default 40) of the thermal edge, and where b changes sign against
+that edge (--hydro-tsurf limits the Tsurf)
 --hydro-melt-N [CM]: the sheets re-solved with the melt-opening term in N, N = (N0 hr + Cm m)/sqrt(h^2 + eps^2) (ess/spectrum.py
 cs_N; CM in MPa yr, default the ice viscosity of the case parameters)
 
@@ -679,6 +682,102 @@ def hydro_edge(rowinfo, res_d0, bracket=55.0):
     return edge, closed
 
 
+
+def singularity_check(rowinfo, out, near=40.0, fit_km=2.0, skip_km=0.05, ts_only=None):
+    """--singularity: the strength of the head singularity next to the THERMAL edge. Near the cold/temperate transition the bed
+    temperature is locally T - Tm ~ C r^(1/2) sin(theta/2) (Dirichlet T = Tm downstream, flux continuity upstream), so ONE
+    coefficient sets both sides: the melt m ~ a + b / sqrt(s) downstream of the head (b ~ C) and T - Tm ~ C sqrt(-s) upstream of it.
+    C > 0: the cold bed just upstream is above melting (thermally forbidden) and the head melts (b > 0); C < 0: the cold side is
+    fine but the head refreezes (b < 0: negative melt, N < 0 with the melt-opening term). So the thermal edge should sit where
+    b = 0. Per point within `near` km (in d) of each Tsurf's thermal edge: b and a of the melt fit (patch_hydrology_cs, the window
+    skip_km .. fit_km downstream of the head) and C of T - Tm = c0 + C sqrt(-s) on the cold bed nodes skip_km .. fit_km upstream of
+    it; then per Tsurf the bracket of the thermal edge (last red d, first not-red d) against the bracket of b's sign change.
+    Cached in singularity_cache.json beside OUT."""
+    import json
+    import numpy as np
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from ess.case import eval_lua_parameters
+    from ess.spectrum import T0, _bed, basal_temperature, cs_sheet_params, gl_position, patch_hydrology_cs
+    from ess.statefile import load_state
+    P = eval_lua_parameters(os.path.join(root, "case/parameters_fine2x.lua"))
+    hp = {**cs_sheet_params({}), "melt_fit_km": fit_km, "melt_fit_skip_km": skip_km, "return_bins": True}
+    cf = os.path.join(os.path.dirname(os.path.abspath(out)), "singularity_cache.json")
+    try:
+        with open(cf) as fh:
+            cache = json.load(fh)
+    except (OSError, ValueError):
+        cache = {}
+    byT = {}
+    for ri in rowinfo:
+        if ri["d"] is None or (ts_only and not any(abs(ri["ts"] - t) < 0.01 for t in ts_only)):
+            continue
+        byT.setdefault(round(ri["ts"], 3), []).append(ri)
+    summary = []
+    for t, pts in sorted(byT.items()):
+        reds = [ri["d"] for ri in pts if ri["cold"] > 0]
+        if not reds:
+            print(f"Tsurf {t:.2f} K: no thermally forbidden point: no thermal edge")
+            continue
+        dr = max(reds)                                     # red at small d (the head too close to the grounding line)
+        oks = [ri["d"] for ri in pts if ri["cold"] == 0 and ri["d"] > dr]
+        do = min(oks) if oks else None
+        sel = [ri for ri in pts if abs(ri["d"] - dr) <= near or (do is not None and abs(ri["d"] - do) <= near)]
+        rows = []
+        for ri in sorted({(r_["f"], r_["d"]): r_ for r_ in sel}.values(), key=lambda r_: r_["d"]):
+            sp = state_path(ri["f"], ri["d"])
+            if not os.path.exists(sp):
+                continue
+            key = f"{sp}|{os.path.getmtime(sp):.0f}|{fit_km:g}|{skip_km:g}"
+            if key not in cache:
+                s = load_state(sp)
+                xg = gl_position(s.frozen, s.diag)
+                d = ri["d"] * 1e3
+                _, _, hrow, _ = patch_hydrology_cs(s.diag, s.layout, s.x, s.frozen, xg, d, hp, rhoi=P["rhoi"], Lw=P["Lw"],
+                                                   rhow=P["rhow"], gravity=P["gravity"])
+                fit = hrow.get("melt_fit") or {}
+                g_ct, xpos, grounded = _bed(s.frozen, s.diag)
+                Tb = basal_temperature(s.layout, s.x, g_ct)
+                xh = xg - d
+                up = xh - xpos
+                w = grounded & np.isfinite(Tb) & (up > skip_km * 1e3) & (up < fit_km * 1e3)
+                C = c0 = tmax = np.nan
+                if w.sum() >= 3:
+                    A = np.c_[np.ones(w.sum()), np.sqrt(up[w])]
+                    (c0, C), *_ = np.linalg.lstsq(A, Tb[w] - T0, rcond=None)
+                    tmax = float(np.max(Tb[w] - T0))
+                cache[key] = dict(a=fit.get("a"), b=fit.get("b"), r2=fit.get("r2"), n=fit.get("n"), C=float(C), c0=float(c0),
+                                  tmax=tmax)
+                with open(cf + ".tmp", "w") as fh:
+                    json.dump(cache, fh)
+                os.replace(cf + ".tmp", cf)
+            v = cache[key]
+            rows.append((ri["d"], "red" if ri["cold"] > 0 else "ok", v))
+        print(f"\nTsurf {t:.2f} K: thermal edge between d = {dr:g} km (last red) and "
+              + (f"{do:g} km (first not red)" if do is not None else "(no not-red point beyond)"))
+        print("   d (km)  thermal     b (m/yr m^1/2)      a (m/yr)   r2     C (K/m^1/2)   c0 (K)  max(T-Tm) upstream (K)")
+        for d, k, v in rows:
+            f_ = lambda z, fmt: (format(z, fmt) if z is not None and z == z else "   n/a")
+            print(f"  {d:7.2f}  {k:7s}  {f_(v['b'], '12.4e')}  {f_(v['a'], '11.3e')}  {f_(v['r2'], '5.2f')}  "
+                  f"{f_(v['C'], '12.4e')}  {f_(v['c0'], '8.4f')}  {f_(v['tmax'], '8.4f')}")
+        bs = [(d, v["b"]) for d, _, v in rows if v.get("b") is not None]
+        flip = [(d1, d2) for (d1, b1), (d2, b2) in zip(bs, bs[1:]) if b1 > 0 >= b2]
+        if flip:
+            lo, hi = flip[0]
+            agree = do is not None and lo <= do and hi >= dr
+            print(f"  b changes sign (+ to -) between d = {lo:g} and {hi:g} km; thermal edge between {dr:g} and "
+                  + (f"{do:g}" if do is not None else "?") + f" km: {'overlap' if agree else 'NO overlap'}")
+            summary.append((t, lo, hi, dr, do, agree))
+        else:
+            sg = sorted({np.sign(b) for _, b in bs})
+            print(f"  b does not change sign from + to - over these points (signs {sg})")
+            summary.append((t, None, None, dr, do, False))
+    print("\nsummary: Tsurf, b sign change bracket (km), thermal edge bracket (km), overlap")
+    for t, lo, hi, dr, do, ag in summary:
+        print(f"  {t:.2f} K: b {'%g..%g' % (lo, hi) if lo is not None else 'no change'}; thermal {dr:g}..{do if do is not None else '?'}; "
+              f"{'yes' if ag else 'no'}")
+
 def main():
     a = sys.argv[1:]
     out = "consistency_map.html"
@@ -754,6 +853,13 @@ def main():
             HYDRO_CM = float(a[i + 1]); del a[i:i + 2]
         else:
             HYDRO_CM = -1.0; del a[i:i + 1]      # -1: the viscosity, set in resolve_hydro
+    sing = None
+    if "--singularity" in a:                     # --singularity [NEAR_KM]: b of the head singularity next to the thermal edge (no page)
+        i = a.index("--singularity")
+        if i + 1 < len(a) and not a[i + 1].startswith("--") and not a[i + 1].startswith("Tsurf_"):
+            sing = float(a[i + 1]); del a[i:i + 2]
+        else:
+            sing = 40.0; del a[i:i + 1]
     groups, cur = [], []
     for t in a + ["--"]:
         if t == "--":
@@ -817,6 +923,9 @@ def main():
             counts[k] += 1
             allp.append((xh, ts, k))
             rowinfo.append(dict(f=f, d=d, x=xh, ts=ts, cold=cold))
+    if sing is not None:
+        singularity_check(rowinfo, out, near=sing, ts_only=HYDRO_TS)
+        return
     fig = go.Figure()
     # the two edges of the consistent window, per Tsurf. A row only marks an edge where that edge is BRACKETED by the data: the left edge
     # (the smallest consistent x) needs a not-consistent point within BRACKET km to its left (or the divide, x ~ 0), the right edge (the largest
