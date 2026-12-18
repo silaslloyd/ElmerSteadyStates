@@ -29,7 +29,12 @@ fi
 echo "Elmer: ${ELMER_MODULE:-elmerfem/2026-07-13} -> $(command -v ElmerSolver)"
 build_libs() {
     local cur; cur=$(command -v ElmerSolver)
-    if [ ! -f elmer/SteadyStateIO.so ] || [ ! -f elmer/Buoyancy.so ] || [ elmer/SteadyStateIO.F90 -nt elmer/SteadyStateIO.so ] \
+    # any solver source newer than its library (one .F90 per .so; ResidualMap.F90 goes into GLDistance.so): the
+    # list below missed SheetSolverhwCS, ColdTempMask, SheetSolverhw (job 32797 ran the 11 Dec SheetSolverhwCS.so)
+    local stale; stale=$(for f in elmer/*.F90; do s_=${f%.F90}.so; [ -f "$s_" ] && [ "$f" -nt "$s_" ] && echo "$f"; done; \
+                         [ elmer/ResidualMap.F90 -nt elmer/GLDistance.so ] && echo elmer/ResidualMap.F90)
+    [ -n "$stale" ] && echo "rebuilding: sources newer than their libraries: $(echo $stale)"
+    if [ -n "$stale" ] || [ ! -f elmer/SteadyStateIO.so ] || [ ! -f elmer/Buoyancy.so ] || [ elmer/SteadyStateIO.F90 -nt elmer/SteadyStateIO.so ] \
        || [ ! -f elmer/RotateGuess.so ] || [ elmer/RotateGuess.F90 -nt elmer/RotateGuess.so ] \
        || [ ! -f elmer/GLDistance.so ] || [ elmer/GLDistance.F90 -nt elmer/GLDistance.so ] \
        || [ ! -f elmer/PeriodicGL.so ] || [ -n "$(find elmer -maxdepth 1 -name '*Periodic*.F90' -newer elmer/PeriodicGL.so)" ] \
