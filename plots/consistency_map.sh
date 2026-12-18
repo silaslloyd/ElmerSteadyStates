@@ -53,14 +53,15 @@ if [ "${REMOTE:-1}" = 1 ]; then
             t) S="$S Tsurf_272.15_K $W/branch_gl549s100t/check.csv $W/sweep_gl549s100t/seg_*/sweep.csv $W/sweep_gl549s100t/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t/seg_*/bisect.csv $W/extrap_sweep_gl549s100t*_h*/newton/sweep.csv $W/sweep_gl549s100t_x/seg_*/sweep.csv $W/sweep_gl549s100t_x/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100t_x/seg_*/bisect.csv $W/sweep_gl549s100tx/seg_*/sweep.csv $W/sweep_gl549s100tx/seg_*/bisect_*/bisect.csv $W/sweep_gl549s100tx/seg_*/bisect.csv";;
         esac
     done
+    if [ -n "$SING" ]; then                                  # SING=1 (or SING=<km>): the head-singularity check against the thermal edge, printed (no page)
+        CMD="python3 plots/consistency_map.py $S --singularity $([ "$SING" != 1 ] && echo $SING) ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} --out $W/$NAME.html"
+        if [ "${LOCAL:-0}" = 1 ]; then $CMD; else $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; $CMD'"; fi
+        exit $?
+    fi
     if [ "${LOCAL:-0}" = 1 ]; then                           # no cluster: build from the csv files that are already on this machine (the same work/ paths), no trackers, no temperate_check
         python3 plots/consistency_map.py $S ${FRAC:+--frac} ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} --out $W/$NAME.html || exit 1
         mkdir -p ~/Downloads && cp $W/$NAME.html ~/Downloads/ && open ~/Downloads/$NAME.html
         exit 0
-    fi
-    if [ -n "$SING" ]; then                                  # SING=1 (or SING=<km>): the head-singularity check against the thermal edge, printed (no page)
-        $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 plots/consistency_map.py $S --singularity $([ "$SING" != 1 ] && echo $SING) ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} --out $W/$NAME.html'"
-        exit $?
     fi
     $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} --out $W/$NAME.html'" || exit 1
 fi
