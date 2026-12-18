@@ -47,13 +47,21 @@ end
 -- dN/dh = 0 there, and it sends no water anywhere (with h itself, N was even in h and a negative sheet kept draining
 -- at the K of +|h|, making water: job 31687). Otherwise the Marine_Term form, unchanged.
 ess_N_hr_over_h = ess_N_hr_over_h or 0
+-- ESS: ess_Cm (MPa yr; set by ess/elmer.py from [elmer] sheet_melt_n / ESS_SHEET_MELT_N, default 0 = off): the
+-- melt-opening term of the hr_over_h N, N = (N0 hr + Cm m)/sqrt(h+^2 + eps^2), m the melt rate (getmeltrate; passed as
+-- N's fifth argument, dNdh's fifth, d2Ndh2's fourth; nil = 0). Not floored: strong freezing (Cm m < -N0 hr) makes N < 0,
+-- as in the steady flowline sheet (ess/spectrum.py cs_N). SheetSolverhwCS adds the flux's -N_m grad m term itself.
+ess_Cm = ess_Cm or 0
+local function ess_Nnum(N0, hr, m)
+  return N0*hr + ess_Cm*(m or 0)
+end
 
-function N(h, sigma, N0, hr)
+function N(h, sigma, N0, hr, m)
   --epsilon = N0*hr/(-sigma)
   epsilon = 0.001
   if ess_N_hr_over_h == 1 then
     local hp = math.max(h, 0)
-    return N0*hr/(hp^2 + epsilon^2)^0.5
+    return ess_Nnum(N0, hr, m)/(hp^2 + epsilon^2)^0.5
   end
   effectivePressure = N0*(hr - h)/(h^2 + epsilon^2)^0.5 + 0.01
   return effectivePressure
@@ -74,22 +82,22 @@ function dkappadN(EP)
   return -k0*D0*sp^(-(k0+1))/(1 + math.exp(-10*EP))
 end
 
-function dNdh(h, sigma, N0, hr)
+function dNdh(h, sigma, N0, hr, m)
   --epsilon = N0*hr/(-sigma)
   epsilon = 0.001
   if ess_N_hr_over_h == 1 then
     local hp = math.max(h, 0)
-    return -N0*hr*hp/(hp^2 + epsilon^2)^1.5
+    return -ess_Nnum(N0, hr, m)*hp/(hp^2 + epsilon^2)^1.5
   end
   return -N0*(hr*h + epsilon^2)/(h^2 + epsilon^2)^1.5
 end
 
 -- the second derivative (used by a Newton linearisation only)
-function d2Ndh2(h, N0, hr)
+function d2Ndh2(h, N0, hr, m)
   epsilon = 0.001
   if ess_N_hr_over_h == 1 then
     if h <= 0 then return 0 end
-    return N0*hr*(2*h^2 - epsilon^2)/(h^2 + epsilon^2)^2.5
+    return ess_Nnum(N0, hr, m)*(2*h^2 - epsilon^2)/(h^2 + epsilon^2)^2.5
   end
   return 2*N0*(hr + eps)/((h + eps)^3)
 end

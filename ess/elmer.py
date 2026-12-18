@@ -453,6 +453,20 @@ class ElmerModel(Model):
         self.sheet_n = str(os.environ.get("ESS_SHEET_N") or e.get("sheet_n", "hr_over_h" if cs_ else "marine_term"))
         if self.sheet_n not in ("hr_over_h", "marine_term"):
             raise ValueError(f"[elmer] sheet_n must be 'hr_over_h' or 'marine_term', not {self.sheet_n!r}")
+        # the melt-opening term of the CS sheet's N (env ESS_SHEET_MELT_N, jobs SHEET_MELT_N; [elmer] sheet_melt_n):
+        # N = (N0 hr + Cm m)/sqrt(h+^2 + eps^2), as the steady flowline sheet's (ess/spectrum.py cs_N, sweep_hydrology
+        # --melt-N). "1" / "eta": Cm = the ice viscosity of parameters.lua (MPa yr), a number: Cm itself, "0": off.
+        _mn = str(os.environ.get("ESS_SHEET_MELT_N") or e.get("sheet_melt_n", "0")).strip()
+        self.sheet_melt_cm = 0.0
+        if cs_ and _mn not in ("", "0", "false", "off"):
+            if self.sheet_n != "hr_over_h":
+                raise ValueError("[elmer] sheet_melt_n needs sheet_n = 'hr_over_h'")
+            if _mn in ("1", "eta", "true"):
+                from .case import eval_lua_parameters
+                self.sheet_melt_cm = float(eval_lua_parameters(cfg["_path"](cfg.get("case", {}).get(
+                    "parameters", "case/parameters.lua")))["viscosity"])
+            else:
+                self.sheet_melt_cm = float(_mn)
         self.thermal_libs = {k: cfg["_path"](e.get(f"{k}_lib", v)) for k, v in
                              (("coldtemp", "elmer/ColdTempMask"), ("sheet", sheet_default),
                               ("nowater", "elmer/NoWaterSheet"))}
@@ -535,6 +549,9 @@ class ElmerModel(Model):
         if getattr(self, "thermal", "") == "elmerstreams" and getattr(self, "sheet_n", "") == "hr_over_h":
             txt += "\n-- [elmer] sheet_n = hr_over_h: the sheet's effective pressure N0 hr / h (elmer/ess_hydro.lua)\n" \
                    "ess_N_hr_over_h = 1\n"
+            if getattr(self, "sheet_melt_cm", 0.0):
+                txt += ("-- [elmer] sheet_melt_n: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2), Cm (MPa yr)\n"
+                        f"ess_Cm = {self.sheet_melt_cm!r}\n")
         return txt
 
     def _friction_heat_block(self) -> str:
@@ -1959,7 +1976,10 @@ Solver {stress}
                      + ("\n  Sheet Newton = Logical True   ! Newton once the change < 1e-2 or after 3 Picard "
                         "iterations (SheetSolverhwCS)" if getattr(self, "sheet_newton", False) else "")
                      + ("\n  Sheet Open At Grounding Line = Logical True   ! floating nodes not cold for the flux "
-                        "(SheetSolverhwCS)" if getattr(self, "sheet_gl_open", False) else ""))
+                        "(SheetSolverhwCS)" if getattr(self, "sheet_gl_open", False) else "")
+                     + (f"\n  Sheet Melt Opening Coefficient = Real {self.sheet_melt_cm!r}   ! N = (N0 hr + Cm m)/"
+                        "sqrt(h^2 + eps^2): the flux's -N_m grad m (SheetSolverhwCS)"
+                        if getattr(self, "sheet_melt_cm", 0.0) else ""))
         blocks.append(f"""
 Solver {sheet}
   Exec Solver = "After Timestep"
@@ -2029,6 +2049,23 @@ End
   Szz Output = Equals "Stress 3"
   Basal Velocity 2 = Equals Velocity 2
   Basal Velocity 3 = Equals Velocity 3""")
+        if getattr(self, "sheet_melt_cm", 0.0):
+            # the melt-opening term: N, dN/dh, d2N/dh2 also of the melt rate m (as the Melt Source: getmeltrate)
+            mv = f'"{loads}", "{weights}", "Friction Loads", "GroundedMask", "Time", "Coordinate 2"'
+            mm = lambda k0: (f"getmeltrate(tx[{k0}],tx[{k0 + 1}],tx[{k0 + 2}],tx[{k0 + 3}],tx[{k0 + 4}],"
+                             f"{f'tx[{k0 + 5}]' if halve else 'W'}, W)")
+            n_kw = (f'  Effective Pressure = Variable "Water Sheet Thickness", "Stress 3", {mv}\n'
+                    f'    Real Lua "N(tx[0], tx[1], N0, hr, {mm(2)})"\n'
+                    '  Hydraulic Conductivity = Variable "Effective Pressure"\n'
+                    '    Real LUA "conductivity(tx[0])"\n'
+                    f'  Effective Pressure First Derivative = Variable "Water Sheet Thickness", "Stress 3", {mv}\n'
+                    f'    Real LUA "dNdh(tx[0],tx[1], N0, hr, {mm(2)})"\n'
+                    f'  Effective Pressure Second Derivative = Variable "Water Sheet Thickness", {mv}\n'
+                    f'     Real LUA "d2Ndh2(tx[0], N0, hr, {mm(1)})"')
+            n_out = (f'  Effective Pressure Output = Variable "Water Sheet Thickness", "Stress 3", {mv}\n'
+                     f'    Real Lua "N(tx[0], tx[1], N0, hr, {mm(2)})"')
+        else:
+            n_kw = None
         text = self._insert_in(text, 'Name = "ice material"', """  ! Hydrology model (ElmerStreams)
   Density Water = Real #rhow
   Diffusion coefficient = Real #k
@@ -2046,6 +2083,20 @@ End
      Real LUA "d2Ndh2(tx[0], N0, hr)"
   Hydraulic Conductivity First Derivative = Variable "Effective Pressure"
     Real LUA "dkappadN(tx[0])"\n""")
+        if n_kw:
+            old_n = ('  Effective Pressure = Variable "Water Sheet Thickness", "Stress 3"\n'
+                     '    Real Lua "N(tx[0], tx[1], N0, hr)"\n'
+                     '  Hydraulic Conductivity = Variable "Effective Pressure"\n'
+                     '    Real LUA "conductivity(tx[0])"\n'
+                     '  Effective Pressure First Derivative = Variable "Water Sheet Thickness", "Stress 3"\n'
+                     '    Real LUA "dNdh(tx[0],tx[1], N0, hr)"\n'
+                     '  Effective Pressure Second Derivative = Variable "Water Sheet Thickness"\n'
+                     '     Real LUA "d2Ndh2(tx[0], N0, hr)"')
+            old_o = ('  Effective Pressure Output = Variable "Water Sheet Thickness", "Stress 3"\n'
+                     '    Real Lua "N(tx[0], tx[1], N0, hr)"')
+            if text.count(old_n) != 1 or text.count(old_o) != 1:
+                raise ValueError("sheet_melt_n: the sheet's Effective Pressure keywords not found once in the sif")
+            text = text.replace(old_n, n_kw).replace(old_o, n_out)
         text = self._insert_in(text, "Initial Condition 4", '  Water Sheet Thickness = Variable "Coordinate 1"\n'
                                '    Real Lua "InitialSheet(tx[0])"')
         # bed: the sheet at hr under floating ice; friction heating from the (periodic) loads

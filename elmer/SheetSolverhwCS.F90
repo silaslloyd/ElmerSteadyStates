@@ -58,6 +58,7 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
   LOGICAL :: hasMin, capD, implAdv, upwAdv, glOpen
   LOGICAL :: useNewton, newtonOn                 ! ESS: Sheet Newton (requested / active in this call)
   REAL(KIND=dp) :: newtonTol, khFloor            ! ESS: Sheet Newton After Change, Sheet K Over H Floor
+  REAL(KIND=dp) :: cmMelt, epsMeltN              ! ESS: Sheet Melt Opening Coefficient, Sheet Melt Opening Epsilon
   INTEGER :: newtonAfter                         ! ESS: Sheet Newton After Iterations
   TYPE(Variable_t), POINTER :: gmVar
   REAL(KIND=dp), POINTER :: gmvals(:)
@@ -200,6 +201,21 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
   ! (K ~ h^2 as h -> 0, so K/h -> 0 smoothly; 0 below h = 1e-9 m): no kink at the floor (needed by Newton)
   khFloor = ListGetConstReal( SolverParams, 'Sheet K Over H Floor', Found )
   IF ( .NOT. Found ) khFloor = 1.0e-3_dp
+  ! ESS: "Sheet Melt Opening Coefficient" Cm (MPa yr, default 0 = off): the melt-opening term of the effective pressure,
+  ! N = (N0 hr + Cm m) / sqrt(h+^2 + eps^2) (m the melt rate, the Melt Source; the steady flowline sheet's
+  ! ess/spectrum.py cs_N). The nodal N, N' = dN/dh and K(N) come from the material (elmer/ess_hydro.lua, with m);
+  ! here the flux's extra term from the gradient of the melt rate: q = -K grad(Phi0 - N) with
+  ! grad N = N_h grad h + N_m grad m, N_m = Cm / sqrt(h+^2 + eps^2): grad(Phi0) -> grad(Phi0) - N_m grad(m) wherever
+  ! grad(Phi0) drives the flux (the potential-gradient flux, its implicit advection form, the Newton terms).
+  ! "Sheet Melt Opening Epsilon": eps (m, default 1e-3, as in ess_hydro.lua)
+  cmMelt = ListGetConstReal( SolverParams, 'Sheet Melt Opening Coefficient', Found )
+  IF ( .NOT. Found ) cmMelt = 0.0_dp
+  epsMeltN = ListGetConstReal( SolverParams, 'Sheet Melt Opening Epsilon', Found )
+  IF ( .NOT. Found ) epsMeltN = 1.0e-3_dp
+  IF ( cmMelt /= 0.0_dp ) THEN
+    WRITE( Message, '(A,ES10.3,A,ES9.2,A)' ) 'melt-opening term in N: Cm ', cmMelt, ' MPa yr, eps ', epsMeltN, ' m'
+    CALL Info( 'SheetSolver', Message, Level=3 )
+  END IF
   ! ESS: "Sheet Newton" (logical, with Implicit Sheet Advection): Newton instead of Picard once the change is below
   ! "Sheet Newton After Change" (default 1e-2) or after "Sheet Newton After Iterations" (default 3) Picard iterations.
   ! The residual R(h) = A(h) h - b; Newton solves [A(h_k) + A_N(h_k)] h_{k+1} = b + A_N(h_k) h_k, with
@@ -784,6 +800,9 @@ CONTAINS
 
       !Gradient Values at IPs
       gradPhi0AtIP = MATMUL( Phi0(1:n) , dBasisdx(1:n,1:dimsheet) )  ! where N = Phi0 - Phi
+      ! ESS: the melt-opening term's -N_m grad(m) (Sheet Melt Opening Coefficient; LOAD = the nodal Melt Source)
+      IF ( cmMelt /= 0.0_dp ) gradPhi0AtIP = gradPhi0AtIP - cmMelt / SQRT( MAX( hwAtIP, 0.0_dp )**2 + epsMeltN**2 ) &
+          * MATMUL( LOAD(1:n), dBasisdx(1:n,1:dimsheet) )
       gradNAtIP = MATMUL( EffectivePressure(1:n) , dBasisdx(1:n,1:dimsheet) )
       graddNdhAtIP = MATMUL( dEffectivePressuredh(1:n) , dBasisdx(1:n,1:dimsheet) )
 
