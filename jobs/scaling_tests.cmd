@@ -309,6 +309,8 @@ if [ -n "$DT_ADAPT" ]; then export ESS_DT_ADAPT=$DT_ADAPT ESS_STEP_CHECK=1; STEP
 [ -n "$SHEET_N" ] && export ESS_SHEET_N=$SHEET_N && echo "  water sheet effective pressure: $SHEET_N"
 # SHEET_MELT_N=1|<Cm MPa yr>: the melt-opening term of N, N = (N0 hr + Cm m)/sqrt(h^2 + eps^2) (1: Cm = the ice viscosity)
 [ -n "$SHEET_MELT_N" ] && export ESS_SHEET_MELT_N=$SHEET_MELT_N && echo "  water sheet N with the melt-opening term: Cm $SHEET_MELT_N"
+# SHEET_MELT_N_FLOOR=f: its numerator at least f N0 hr (default 1e-6: N > 0, K bounded)
+[ -n "$SHEET_MELT_N_FLOOR" ] && export ESS_SHEET_MELT_N_FLOOR=$SHEET_MELT_N_FLOOR && echo "  ... floored at $SHEET_MELT_N_FLOOR N0 hr"
 # HEAT_SOLVER=METHOD:PREC or direct: the heat solve's linear solver (default BiCGStabL:ILU1), e.g. GCR:ILU0, GCR:ILU0:0.1 (ILU factor: diagonal shift), direct (MUMPS), hypre (BiCGStab + BoomerAMG)
 [ -n "$HEAT_SOLVER" ] && export ESS_HEAT_SOLVER=$HEAT_SOLVER && echo "  heat linear solver: $HEAT_SOLVER"
 # NO_ABORT=1: no solver ends the run when its linear system does not converge (it carries on unconverged)

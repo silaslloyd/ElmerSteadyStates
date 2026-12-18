@@ -467,6 +467,8 @@ class ElmerModel(Model):
                     "parameters", "case/parameters.lua")))["viscosity"])
             else:
                 self.sheet_melt_cm = float(_mn)
+        # its floor (env ESS_SHEET_MELT_N_FLOOR, jobs SHEET_MELT_N_FLOOR): the numerator at least floor x N0 hr
+        self.sheet_melt_floor = float(os.environ.get("ESS_SHEET_MELT_N_FLOOR") or e.get("sheet_melt_n_floor", 1e-6))
         self.thermal_libs = {k: cfg["_path"](e.get(f"{k}_lib", v)) for k, v in
                              (("coldtemp", "elmer/ColdTempMask"), ("sheet", sheet_default),
                               ("nowater", "elmer/NoWaterSheet"))}
@@ -550,8 +552,8 @@ class ElmerModel(Model):
             txt += "\n-- [elmer] sheet_n = hr_over_h: the sheet's effective pressure N0 hr / h (elmer/ess_hydro.lua)\n" \
                    "ess_N_hr_over_h = 1\n"
             if getattr(self, "sheet_melt_cm", 0.0):
-                txt += ("-- [elmer] sheet_melt_n: N = (N0 hr + Cm m)/sqrt(h^2 + eps^2), Cm (MPa yr)\n"
-                        f"ess_Cm = {self.sheet_melt_cm!r}\n")
+                txt += ("-- [elmer] sheet_melt_n: N = max(N0 hr + Cm m, floor N0 hr)/sqrt(h^2 + eps^2), Cm (MPa yr)\n"
+                        f"ess_Cm = {self.sheet_melt_cm!r}\ness_Cm_floor = {self.sheet_melt_floor!r}\n")
         return txt
 
     def _friction_heat_block(self) -> str:
@@ -1978,7 +1980,7 @@ Solver {stress}
                      + ("\n  Sheet Open At Grounding Line = Logical True   ! floating nodes not cold for the flux "
                         "(SheetSolverhwCS)" if getattr(self, "sheet_gl_open", False) else "")
                      + (f"\n  Sheet Melt Opening Coefficient = Real {self.sheet_melt_cm!r}   ! N = (N0 hr + Cm m)/"
-                        "sqrt(h^2 + eps^2): the flux's -N_m grad m (SheetSolverhwCS)"
+                        "sqrt(h^2 + eps^2), floored: the flux's -N_m grad m (SheetSolverhwCS)"
                         if getattr(self, "sheet_melt_cm", 0.0) else ""))
         blocks.append(f"""
 Solver {sheet}
@@ -2061,7 +2063,9 @@ End
                     f'  Effective Pressure First Derivative = Variable "Water Sheet Thickness", "Stress 3", {mv}\n'
                     f'    Real LUA "dNdh(tx[0],tx[1], N0, hr, {mm(2)})"\n'
                     f'  Effective Pressure Second Derivative = Variable "Water Sheet Thickness", {mv}\n'
-                    f'     Real LUA "d2Ndh2(tx[0], N0, hr, {mm(1)})"')
+                    f'     Real LUA "d2Ndh2(tx[0], N0, hr, {mm(1)})"\n'
+                    f'  Effective Pressure Melt Derivative = Variable "Water Sheet Thickness", {mv}\n'
+                    f'     Real LUA "dNdm(tx[0], N0, hr, {mm(1)})"')
             n_out = (f'  Effective Pressure Output = Variable "Water Sheet Thickness", "Stress 3", {mv}\n'
                      f'    Real Lua "N(tx[0], tx[1], N0, hr, {mm(2)})"')
         else:

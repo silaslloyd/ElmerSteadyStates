@@ -58,7 +58,7 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
   LOGICAL :: hasMin, capD, implAdv, upwAdv, glOpen
   LOGICAL :: useNewton, newtonOn                 ! ESS: Sheet Newton (requested / active in this call)
   REAL(KIND=dp) :: newtonTol, khFloor            ! ESS: Sheet Newton After Change, Sheet K Over H Floor
-  REAL(KIND=dp) :: cmMelt, epsMeltN              ! ESS: Sheet Melt Opening Coefficient, Sheet Melt Opening Epsilon
+  REAL(KIND=dp) :: cmMelt                        ! ESS: Sheet Melt Opening Coefficient
   INTEGER :: newtonAfter                         ! ESS: Sheet Newton After Iterations
   TYPE(Variable_t), POINTER :: gmVar
   REAL(KIND=dp), POINTER :: gmvals(:)
@@ -202,18 +202,15 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
   khFloor = ListGetConstReal( SolverParams, 'Sheet K Over H Floor', Found )
   IF ( .NOT. Found ) khFloor = 1.0e-3_dp
   ! ESS: "Sheet Melt Opening Coefficient" Cm (MPa yr, default 0 = off): the melt-opening term of the effective pressure,
-  ! N = (N0 hr + Cm m) / sqrt(h+^2 + eps^2) (m the melt rate, the Melt Source; the steady flowline sheet's
-  ! ess/spectrum.py cs_N). The nodal N, N' = dN/dh and K(N) come from the material (elmer/ess_hydro.lua, with m);
-  ! here the flux's extra term from the gradient of the melt rate: q = -K grad(Phi0 - N) with
-  ! grad N = N_h grad h + N_m grad m, N_m = Cm / sqrt(h+^2 + eps^2): grad(Phi0) -> grad(Phi0) - N_m grad(m) wherever
+  ! N = max(N0 hr + Cm m, floor) / sqrt(h+^2 + eps^2) (m the melt rate, the Melt Source; the steady flowline sheet's
+  ! ess/spectrum.py cs_N). The nodal N, N' = dN/dh, K(N) and N_m = dN/dm (0 where floored) come from the material
+  ! (elmer/ess_hydro.lua; N_m: Effective Pressure Melt Derivative); here the flux's extra term from the gradient of the
+  ! melt rate: q = -K grad(Phi0 - N), grad N = N_h grad h + N_m grad m: grad(Phi0) -> grad(Phi0) - N_m grad(m) wherever
   ! grad(Phi0) drives the flux (the potential-gradient flux, its implicit advection form, the Newton terms).
-  ! "Sheet Melt Opening Epsilon": eps (m, default 1e-3, as in ess_hydro.lua)
   cmMelt = ListGetConstReal( SolverParams, 'Sheet Melt Opening Coefficient', Found )
   IF ( .NOT. Found ) cmMelt = 0.0_dp
-  epsMeltN = ListGetConstReal( SolverParams, 'Sheet Melt Opening Epsilon', Found )
-  IF ( .NOT. Found ) epsMeltN = 1.0e-3_dp
   IF ( cmMelt /= 0.0_dp ) THEN
-    WRITE( Message, '(A,ES10.3,A,ES9.2,A)' ) 'melt-opening term in N: Cm ', cmMelt, ' MPa yr, eps ', epsMeltN, ' m'
+    WRITE( Message, '(A,ES10.3,A)' ) 'melt-opening term in N: Cm ', cmMelt, ' MPa yr'
     CALL Info( 'SheetSolver', Message, Level=3 )
   END IF
   ! ESS: "Sheet Newton" (logical, with Implicit Sheet Advection): Newton instead of Picard once the change is below
@@ -700,7 +697,7 @@ CONTAINS
     REAL(KIND=dp) :: QQhAtIp
     REAL(KIND=dp) :: dqdhAtIP(dimsheet), q0AtIP(dimsheet), dhwdxAtIP(dimsheet), gradPhi0AtIP(dimsheet), graddNdhAtIP(dimsheet)
     REAL(KIND=dp) :: qhAtIP(dimsheet), gradNAtIP(dimsheet)
-    REAL(KIND=dp) :: KoverH(n), wAtIP(dimsheet), he, wn, Dif, Pe, tau
+    REAL(KIND=dp) :: KoverH(n), wAtIP(dimsheet), he, wn, Dif, Pe, tau, NmNodal(n)
     REAL(KIND=dp) :: dKdh(n), dcdh(n), hj, gPhiq, gHq, nwAdv(n), nwDif(n), DAtIP
     REAL(KIND=dp) :: Basis(nd),dBasisdx(nd,dim),DetJ
     REAL(KIND=dp) :: MASS(nd,nd), STIFF(nd,nd), FORCE(nd), LOAD(n)
@@ -731,6 +728,14 @@ CONTAINS
     ! Get material property parameter values (at nodes for this element) from sif file
     CALL GetParameters(Element, Material, n, DensityWater, LatentHeat, Phi0, EffectivePressure, HydraulicConductivity, &
       dEffectivePressuredh, ddEffectivePressuredh, dHydraulicConductivitydx)
+    ! ESS: N_m = dN/dm of the melt-opening term (Sheet Melt Opening Coefficient), nodal, 0 where the numerator is floored
+    NmNodal = 0.0_dp
+    IF ( cmMelt /= 0.0_dp ) THEN
+      Material => GetMaterial()
+      NmNodal(1:n) = ListGetReal( Material, 'Effective Pressure Melt Derivative', n, Element % NodeIndexes, Found )
+      IF ( .NOT. Found ) CALL Fatal( 'SheetSolver', 'Sheet Melt Opening Coefficient set but no '// &
+          'Effective Pressure Melt Derivative in the material' )
+    END IF
 
       
     ! Calculate the linearised components of the water flux (Newton or Picard)
@@ -801,7 +806,7 @@ CONTAINS
       !Gradient Values at IPs
       gradPhi0AtIP = MATMUL( Phi0(1:n) , dBasisdx(1:n,1:dimsheet) )  ! where N = Phi0 - Phi
       ! ESS: the melt-opening term's -N_m grad(m) (Sheet Melt Opening Coefficient; LOAD = the nodal Melt Source)
-      IF ( cmMelt /= 0.0_dp ) gradPhi0AtIP = gradPhi0AtIP - cmMelt / SQRT( MAX( hwAtIP, 0.0_dp )**2 + epsMeltN**2 ) &
+      IF ( cmMelt /= 0.0_dp ) gradPhi0AtIP = gradPhi0AtIP - SUM( NmNodal(1:n) * Basis(1:n) ) &
           * MATMUL( LOAD(1:n), dBasisdx(1:n,1:dimsheet) )
       gradNAtIP = MATMUL( EffectivePressure(1:n) , dBasisdx(1:n,1:dimsheet) )
       graddNdhAtIP = MATMUL( dEffectivePressuredh(1:n) , dBasisdx(1:n,1:dimsheet) )

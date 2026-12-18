@@ -49,11 +49,22 @@ end
 ess_N_hr_over_h = ess_N_hr_over_h or 0
 -- ESS: ess_Cm (MPa yr; set by ess/elmer.py from [elmer] sheet_melt_n / ESS_SHEET_MELT_N, default 0 = off): the
 -- melt-opening term of the hr_over_h N, N = (N0 hr + Cm m)/sqrt(h+^2 + eps^2), m the melt rate (getmeltrate; passed as
--- N's fifth argument, dNdh's fifth, d2Ndh2's fourth; nil = 0). Not floored: strong freezing (Cm m < -N0 hr) makes N < 0,
--- as in the steady flowline sheet (ess/spectrum.py cs_N). SheetSolverhwCS adds the flux's -N_m grad m term itself.
+-- N's fifth argument, dNdh's fifth, d2Ndh2's fourth, dNdm's fourth; nil = 0). The numerator is floored at
+-- ess_Cm_floor N0 hr (default 1e-6; ESS_SHEET_MELT_N_FLOOR): strong freezing (Cm m < -N0 hr) would make N < 0, where
+-- K(N) grows exponentially and the diffusion -K dN/dh turns backward; with the floor N stays positive and K bounded
+-- (K(N -> 0+) = D0 [(ln 2/10)^(-k0) - ...], ~3.5e8 for D0 = 1e7). dNdm (= 0 where floored) is the flux's N_m, used by
+-- SheetSolverhwCS (Effective Pressure Melt Derivative) for the -N_m grad m term.
 ess_Cm = ess_Cm or 0
+ess_Cm_floor = ess_Cm_floor or 1e-6
 local function ess_Nnum(N0, hr, m)
-  return N0*hr + ess_Cm*(m or 0)
+  return math.max(N0*hr + ess_Cm*(m or 0), ess_Cm_floor*N0*hr)
+end
+
+function dNdm(h, N0, hr, m)
+  epsilon = 0.001
+  if ess_Cm == 0 or N0*hr + ess_Cm*(m or 0) <= ess_Cm_floor*N0*hr then return 0 end
+  local hp = math.max(h, 0)
+  return ess_Cm/(hp^2 + epsilon^2)^0.5
 end
 
 function N(h, sigma, N0, hr, m)
