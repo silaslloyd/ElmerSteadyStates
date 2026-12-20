@@ -336,8 +336,11 @@ def main():
         v = v[np.isfinite(v)]
         pad = 0.03 * (v.max() - v.min() or 1.0)
         fig.update_yaxes(range=[float(v.min() - pad), float(v.max() + pad)], row=row, col=1)
-    fig.update_layout(title=titles[k0], height=1600, legend=dict(title="patch length d"), hovermode="x unified",
-                      sliders=[dict(active=k0, steps=steps, currentvalue=dict(prefix="Tsurf (K) = "), pad=dict(t=40))])
+    # the slider at the top, above the first panel (below the title)
+    fig.update_layout(title=dict(text=titles[k0], y=0.995, yanchor="top"), height=1700, legend=dict(title="patch length d"),
+                      hovermode="x unified", margin=dict(t=210),
+                      sliders=[dict(active=k0, steps=steps, currentvalue=dict(prefix="Tsurf (K) = "), x=0.0, len=1.0,
+                                    y=1.035, yanchor="bottom", pad=dict(t=0, b=0))])
     if mapf:
         write_with_map(fig, mapf, marks, [ts for ts, _ in sweeps], k0, out)
     else:
