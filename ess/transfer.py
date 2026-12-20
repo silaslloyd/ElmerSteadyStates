@@ -108,6 +108,42 @@ def _columns(s: SavedState):
     return ux, cols
 
 
+def _field_columns(s: SavedState, rec):
+    """a field on the ice nodes (velocity, pressure: gids, values) per column (unique x): sorted (zeta, value)"""
+    g, v = rec
+    f = _all_fields(s)
+    x = _lookup(f, "coordinate 1", g)
+    z = _lookup(f, "coordinate 3", g)
+    b = _base(s, g, x)
+    sx, szs = _surface(s)
+    zs = np.interp(x, sx, szs)
+    ice = z >= b - 1e-3
+    x, v = x[ice], np.asarray(v, float)[ice]
+    zeta = np.clip((z[ice] - b[ice]) / np.maximum(zs[ice] - b[ice], 1e-6), 0, 1)
+    xr = np.round(x, 3)
+    ux, inv = np.unique(xr, return_inverse=True)
+    order = np.lexsort((zeta, inv))
+    bounds = np.searchsorted(inv[order], np.arange(len(ux) + 1))
+    cols = [(zeta[order[bounds[k]:bounds[k + 1]]], v[order[bounds[k]:bounds[k + 1]]]) for k in range(len(ux))]
+    return ux, cols
+
+
+def _sample_field(ux, cols, x, c):
+    """the field at (x, zeta = c), linear in x between the two neighbouring source columns, in zeta within each"""
+    i = np.clip(np.searchsorted(ux, x) - 1, 0, len(ux) - 2)
+    d = ux[i + 1] - ux[i]
+    w = np.clip((x - ux[i]) / np.where(d > 0, d, 1.0), 0, 1)
+    out = np.empty(len(x))
+    o = np.argsort(i, kind="stable")
+    cuts = np.searchsorted(i[o], np.arange(len(ux) + 1))
+    for k in np.nonzero(np.diff(cuts))[0]:
+        m = o[cuts[k]:cuts[k + 1]]
+        a = np.interp(c[m], *cols[k])
+        bb = np.interp(c[m], *cols[k + 1])
+        out[m] = (1 - w[m]) * a + w[m] * bb
+    return out
+
+
 def _sample(xs, cols, x, ice, c):
     i = int(np.clip(np.searchsorted(xs, x) - 1, 0, len(xs) - 2))
     x0, x1 = xs[i], xs[i + 1]
@@ -190,6 +226,29 @@ def transfer(src: SavedState, dst: SavedState, x_end_m: float | None = None, edg
             T[k] = _sample(xs, cols, x[k], False, b[k] - z[k])
     tname = next(b_.name for b_ in dst.layout.blocks if b_.name.lower() == "temperature")
     x_new[sl[tname]] = T
+
+    # the velocity and the pressure (the Stokes initial guess of a warm start: --warm-start / START_STATE): the
+    # source's, on the target's ice nodes at the same x and the same fraction of the ice thickness (a flowline: the
+    # same at every y); written into dst.diag
+    ice = z >= b - 1e-3
+    zeta = np.clip((z - b) / np.maximum(zs - b, 1e-6), 0, 1)
+    got = []
+    for nm in ("Velocity 1", "Velocity 2", "Velocity 3", "Pressure"):
+        try:
+            rec = src.diag[find_name(src.diag, nm)]
+        except KeyError:
+            continue
+        try:
+            ux, cols = _field_columns(src, rec)
+        except KeyError as e:
+            log.warning(f"transfer: {nm} not carried ({e})")
+            continue
+        val = _sample_field(ux, cols, x[ice], zeta[ice])
+        for k in [k for k in dst.diag if k.lower() == nm.lower()]:
+            del dst.diag[k]
+        dst.diag[nm] = (gT[ice], val)
+        got.append(f"{nm} {np.nanmin(val):.3g}..{np.nanmax(val):.3g}")
+    log.info("transfer: warm start " + ("; ".join(got) if got else "NONE: the source has no Velocity / Pressure"))
 
     # surface
     gZ, _ = _block(dst, "Zs")
