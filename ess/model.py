@@ -23,6 +23,11 @@ class ModelFailure(RuntimeError):
     """The model could not be evaluated (solver crash, non-convergence, ...)."""
 
 
+class SlowStokes(ModelFailure):
+    """The first Stokes linear solve of an Elmer run needed more iterations than allowed (ESS_STOKES_ITER_REMESH):
+    the run was stopped so that `ess run --remesh-auto` remeshes its start state (see ElmerModel._launch)."""
+
+
 @dataclass(frozen=True)
 class MapSpec:
     dt: float

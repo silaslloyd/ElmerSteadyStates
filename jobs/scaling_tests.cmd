@@ -267,6 +267,10 @@ if [ -n "$DT_ADAPT" ]; then export ESS_DT_ADAPT=$DT_ADAPT ESS_STEP_CHECK=1; STEP
 [ -n "$REMESH_CT_FRACTION" ] && export ESS_REMESH_CT_FRACTION=$REMESH_CT_FRACTION
 # REMESH_MIN_STEPS=N: at least N steps on a mesh before the next remesh (each Elmer run counts from its start; default 100)
 [ -n "$REMESH_MIN_STEPS" ] && export ESS_REMESH_MIN_STEPS=$REMESH_MIN_STEPS
+# STOKES_ITER_REMESH=N (with REMESH_AUTO=1): stop a run whose first Stokes solve passes N GCR iterations and remesh its
+# start state (at most STOKES_ITER_REMESH_MAX, default 2, in a row; then it carries on without the check)
+[ -n "$STOKES_ITER_REMESH" ] && export ESS_STOKES_ITER_REMESH=$STOKES_ITER_REMESH && echo "  remesh if the first Stokes solve passes $STOKES_ITER_REMESH GCR iterations"
+[ -n "$STOKES_ITER_REMESH_MAX" ] && export ESS_STOKES_ITER_REMESH_MAX=$STOKES_ITER_REMESH_MAX
 [ "${CHUNKS:-1}" -gt 1 ] && opts="$opts --save-every ${SAVE_EVERY:-1} --add-diag Pressure" && echo "long run: $CHUNKS chunks of ${STEPS:-2} steps, states every ${SAVE_EVERY:-1} chunk(s)"
 # HEAT_LEGACY=1: the heat solver's legacy assembly (HeatSolveLegacy.so) instead of the vectorised HeatSolve
 [ -n "$HEAT_LEGACY" ] && export ESS_HEAT_LEGACY=1 && echo "  heat: legacy assembly"

@@ -23,7 +23,7 @@ import uuid
 
 import numpy as np
 
-from .model import MapSpec, Model, ModelFailure
+from .model import MapSpec, Model, ModelFailure, SlowStokes
 from .statefile import (Records, StateLayout, find_name, merge_partitions, partition_files,
                         write_state_file)
 
@@ -2322,8 +2322,7 @@ End
             t0 = time.time()
             with open(logf, "w") as f:
                 try:
-                    ret = subprocess.run(cmd, cwd=run_dir, stdout=f, stderr=subprocess.STDOUT,
-                                         timeout=self.timeout).returncode
+                    ret = self._run_watched(cmd, run_dir, f, logf, tag)
                 except subprocess.TimeoutExpired:
                     raise ModelFailure(f"{tag}: Elmer timed out after {self.timeout:.0f} s (log {logf})")
                 except FileNotFoundError as e:
@@ -2343,6 +2342,63 @@ End
                 raise ModelFailure(f"{tag}: Elmer failed (exit {ret}) after {dt:.0f} s; see {logf}"
                                    + ("\n  " + "\n  ".join(err) if err else ""))
             return dt
+
+    def _run_watched(self, cmd, run_dir, f, logf, tag):
+        """run Elmer (cmd, output to f); returns its exit code. With stokes_iter_limit > 0 (ess run --remesh-auto with
+        ESS_STOKES_ITER_REMESH=N) the log is read every 10 s during the run's FIRST Stokes linear solve: its GCR
+        iteration lines ("   gcr:  k ...", printed with Linear System Residual Output = 1) are the first GCR solve of
+        the log (Stokes is the first time-step solver to use GCR; the mesh update before it uses BiCGStabl). When k
+        passes N, Elmer is stopped (SIGTERM, then SIGKILL after 60 s) and SlowStokes raised: the driver remeshes the
+        start state. The check ends when that solve ends (k starts again from 1, or the Stokes solver's time line)."""
+        lim = int(getattr(self, "stokes_iter_limit", 0) or 0)
+        if lim <= 0:
+            return subprocess.run(cmd, cwd=run_dir, stdout=f, stderr=subprocess.STDOUT,
+                                  timeout=self.timeout).returncode
+        t0 = time.time()
+        pr = subprocess.Popen(cmd, cwd=run_dir, stdout=f, stderr=subprocess.STDOUT)
+        pos, kmax, rest, watching = 0, 0, "", True
+        gcr = re.compile(r"^\s*gcr:\s*(\d+)")
+        while True:
+            try:
+                return pr.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            if self.timeout and time.time() - t0 > self.timeout:
+                pr.kill()
+                pr.wait()
+                raise subprocess.TimeoutExpired(cmd, self.timeout)
+            if not watching:
+                continue
+            with open(logf, errors="replace") as g:
+                g.seek(pos)
+                chunk = g.read()
+                pos = g.tell()
+            lines = (rest + chunk).split("\n")
+            rest = lines.pop()                                   # a line not finished yet
+            for ln in lines:
+                if "Solver time" in ln and "stokes-vec" in ln.lower():
+                    watching = False
+                    break
+                m = gcr.match(ln)
+                if not m:
+                    continue
+                k = int(m.group(1))
+                if k < kmax:                                     # a new GCR solve started: the first one is done
+                    watching = False
+                    break
+                kmax = k
+                if k > lim:
+                    log.warning(f"{tag}: the first Stokes solve passed {lim} GCR iterations ({k} after "
+                                f"{time.time() - t0:.0f} s): stopping Elmer to remesh (ESS_STOKES_ITER_REMESH)")
+                    pr.terminate()
+                    try:
+                        pr.wait(timeout=60)
+                    except subprocess.TimeoutExpired:
+                        pr.kill()
+                        pr.wait()
+                    raise SlowStokes(f"{tag}: first Stokes solve over {lim} GCR iterations (log {logf})")
+            if not watching:
+                log.info(f"{tag}: first Stokes solve {kmax} GCR iterations (limit {lim})")
 
     def _read_out(self, run_dir, base, tag) -> Records:
         files = partition_files(os.path.join(run_dir, base))

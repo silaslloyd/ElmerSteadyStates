@@ -29,7 +29,7 @@ import numpy as np
 from .config import (build_model, continuation_options, fd_settings, load_config, map_spec, newton_options,
                      setup_logging, stability_options)
 from .continuation import BranchStore, continuation
-from .model import FixedPointProblem, rms
+from .model import FixedPointProblem, SlowStokes, rms
 from .newton import newton_krylov
 from .stability import stability
 from .statefile import SavedState, find_name, load_state, save_state
@@ -461,6 +461,7 @@ def _auto_remesh(args, cfg, model, out, t_abs, rm, dc=None):
     a2.state, a2.warm_start, a2.steps, a2.dt = start, start, left, dtn
     a2.time_offset = t_abs
     a2.remesh_count = nrem + 1
+    a2.slow_remeshes = 0
     log.info(f"run: continuing on {name} from {start} (MESH_DB={name}), {left} steps")
     del src, layout, x, frozen, diag                 # the old and new states (GB each): not kept for the next run
     return _Next(a2)
@@ -534,6 +535,18 @@ def _cmd_run_once(args):
         log.info(f"run: starting on {name} from {start} (MESH_DB={name})")
         del layout, x_, frozen_, diag_, saved
         return _Next(a2)
+    # ESS_STOKES_ITER_REMESH=N (with --remesh-auto): stop the run when its first Stokes solve passes N GCR iterations and
+    # remesh the start state (ElmerModel._launch); at most ESS_STOKES_ITER_REMESH_MAX (default 2) such remeshes in a row,
+    # then the run carries on on the last mesh without the check
+    lim = int(os.environ.get("ESS_STOKES_ITER_REMESH") or 0) if getattr(args, "remesh_auto", False) else 0
+    nslow = getattr(args, "slow_remeshes", 0)
+    if lim > 0 and nslow >= int(os.environ.get("ESS_STOKES_ITER_REMESH_MAX") or 2):
+        log.warning(f"run: {nslow} remeshes in a row for a slow first Stokes solve: carrying on on {model.mesh_db} "
+                    f"without the check")
+        lim = 0
+    model.stokes_iter_limit = lim
+    if lim > 0:
+        log.info(f"run: remesh the start state if the first Stokes solve passes {lim} GCR iterations")
     if getattr(args, "until", None) is not None:   # run to a model time, not a number of steps
         import math
         dt_ = model_dt(cfg, args)
@@ -751,7 +764,17 @@ def _cmd_run_once(args):
             model.slide_ybump_end = A0 * max(0.0, 1 - (c + 1) / nr)
             model.slide_ybump_horizon = prob.spec.horizon
             log.info(f"run: chunk {c + 1}: sliding y bump {model.slide_ybump:.4g} -> {model.slide_ybump_end:.4g}")
-        yn = prob.phi(y, p, tag=f"run{c}", want_diag=True)
+        try:
+            yn = prob.phi(y, p, tag=f"run{c}", want_diag=True)
+        except SlowStokes as e:
+            if c > 0:
+                raise
+            import copy
+            log.warning(f"run: {e}: remeshing the start state {args.state} (on {model.mesh_db})")
+            a2 = copy.copy(args)
+            a2.remesh_first = True
+            a2.slow_remeshes = nslow + 1
+            return _Next(a2)
         t = (c + 1) * prob.spec.horizon
         rm = getattr(model, "last_remesh", None)
         dc = getattr(model, "last_dtchange", None)
