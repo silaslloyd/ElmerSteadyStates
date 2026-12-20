@@ -49,32 +49,45 @@ def fnum(r, k, default=None):
         return default
 
 
-def edges(W):
-    """the thermal-edge consistent state at every Tsurf (see --edges)"""
-    best = {}
+def edges(W, tol=10.0):
+    """the thermal-edge consistent state at every Tsurf (see --edges): only where the edge is BRACKETED, i.e. a thermally
+    forbidden converged state (cold bed nodes above melting) lies within tol km beyond the consistent state's head; Tsurf
+    without such a bracket (a fixed-d scan, a tracker step, a sweep that never reached the edge) are left out and listed"""
+    cons, therm = {}, {}
     for csvf in glob.glob(f"{W}/**/sweep.csv", recursive=True) + glob.glob(f"{W}/**/bisect.csv", recursive=True):
         pdir = os.path.join(os.path.dirname(csvf), "points")
         for r in rows_of(csvf):
             d = fnum(r, "d_km")
-            if d is None or int(fnum(r, "converged", 1) or 0) != 1 or fnum(r, "consistent") != 1:
+            if d is None or int(fnum(r, "converged", 1) or 0) != 1:
                 continue
-            head = fnum(r, "x_head_km")
+            head, c = fnum(r, "x_head_km"), fnum(r, "consistent")
             sp = os.path.join(pdir, f"state_{int(round(d * 10)):05d}.npz")
-            if head is None or not os.path.exists(sp):
+            if head is None or c is None or not os.path.exists(sp):
                 continue
             t = fnum(r, "p")
             t = tsurf_of(sp) if t is None else t
             if t is None:
                 continue
             key = round(t, 2)
-            cand = (head, "remesh" in sp, d, sp)
-            if key not in best or cand[:2] > best[key][:2]:
-                best[key] = cand
-    if not best:
+            if int(c) == 1:
+                cand = (head, "remesh" in sp, d, sp)
+                if key not in cons or cand[:2] > cons[key][:2]:
+                    cons[key] = cand
+            elif (fnum(r, "n_cold_above_Tm", 0) or 0) > 0:
+                therm.setdefault(key, []).append(head)
+    if not cons:
         raise SystemExit(f"no converged consistent sweep / bisect states under {W}")
-    for t in sorted(best):
-        head, _, d, sp = best[t]
-        print(f"EDGE {t:.2f} {sp} head_km {head:.2f} d_km {d:.2f}")
+    skipped = []
+    for t in sorted(cons):
+        head, _, d, sp = cons[t]
+        beyond = [h for h in therm.get(t, []) if h > head]
+        if not beyond or min(beyond) - head > tol:
+            skipped.append(f"{t:.2f} (consistent up to {head:.1f} km, " +
+                           (f"thermally forbidden from {min(beyond):.1f} km)" if beyond else "no thermally forbidden state beyond)"))
+            continue
+        print(f"EDGE {t:.2f} {sp} head_km {head:.2f} d_km {d:.2f} bracket_km {min(beyond) - head:.2f}")
+    if skipped:
+        print(f"not bracketed within {tol:g} km, left out: " + "; ".join(skipped))
 
 
 def main():
@@ -89,11 +102,13 @@ def main():
     ap.add_argument("--edges", action="store_true", help="instead: at EVERY Tsurf the consistent state next to the thermal edge "
                     "(the largest head x of the converged consistent sweep / bisect rows; a 20 m remeshed one when it has the same head): "
                     "one line 'EDGE <Tsurf> <state path> head_km <x> d_km <d>' per Tsurf, coldest first")
+    ap.add_argument("--edge-tol", type=float, default=10.0, help="--edges: the largest gap (km) between the consistent state and the "
+                    "nearest thermally forbidden one beyond it for a Tsurf to count")
     ap.add_argument("--only", default=None, help="comma-separated labels to print (default all five)")
     a = ap.parse_args()
     W = a.work
     if a.edges:
-        return edges(W)
+        return edges(W, a.edge_tol)
     def at_t(path):
         t = tsurf_of(path)
         return t is not None and abs(t - a.tsurf) <= a.tol

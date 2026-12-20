@@ -833,6 +833,9 @@ def main():
         i = a.index("--deg"); POLY_DEG = int(a[i + 1]); del a[i:i + 2]
     if "--out" in a:
         i = a.index("--out"); out = a[i + 1]; del a[i:i + 2]
+    json_out = None                                     # --json FILE: the finished figure as JSON too (plots/sweep_profiles.py --map)
+    if "--json" in a:
+        i = a.index("--json"); json_out = a[i + 1]; del a[i:i + 2]
     hydro_d0s, hydro_cfg = [], None              # --hydro-D0 V [V ..]: the hydrological edge again with the sheet re-solved at each D0
     if "--hydro-D0" in a:
         i = a.index("--hydro-D0"); j = i + 1
@@ -1264,6 +1267,12 @@ def main():
             fig.update_xaxes(autorange="reversed")
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: " + ", ".join(f"{k} {n}" for k, n in counts.items()))
+    if json_out:
+        import json
+        with open(json_out, "w") as fh:
+            json.dump({"fig": json.loads(fig.to_json()), "swap": bool(swap), "frac": bool(frac), "flip": bool(flip),
+                       "xvar": xvar, "xgl": 548.93}, fh)
+        print(f"{json_out}: the figure as JSON (swap {swap}, frac {frac})")
 
 
 if __name__ == "__main__":

@@ -204,6 +204,45 @@ def add_sia(fig, go, owner, k, xgl, ref, path=SIA_FILE, vis=False):
             f"translated {c:+.0f} m, rms surface misfit {rms:.1f} m over {xt:.0f} .. {xgl:.0f} km")
 
 
+def write_with_map(fig, mapf, marks, tsurfs, k0, out):
+    """the profiles (left) and the consistency map (right, plots/consistency_map.py --json; stays in view while scrolling) on one page;
+    the map carries a marker at (Tsurf, head x) of the state on the slider (marks: Tsurf -> head km), moved when the slider moves"""
+    import json
+    import plotly
+    m = json.load(open(mapf))
+    md = m["fig"]
+    pos = []
+    for t in tsurfs:
+        x = marks.get(round(t, 2))
+        if x is not None and m.get("frac"):
+            x = 1.0 - x / m.get("xgl", 548.93)
+        pos.append((t, x) if m.get("swap") else (x, t))
+    md["data"].append(dict(type="scatter", mode="markers", name="this state", x=[pos[k0][0]], y=[pos[k0][1]], showlegend=True,
+                           marker=dict(symbol="star", size=20, color="black", line=dict(color="white", width=1.5)),
+                           hovertemplate="this state<extra></extra>"))
+    imark = len(md["data"]) - 1
+    md["layout"]["height"] = 900
+    ver = plotly.offline.get_plotlyjs_version()
+    page = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{os.path.basename(out)}</title>
+<script src="https://cdn.plot.ly/plotly-{ver}.min.js"></script></head>
+<body style="margin:0"><div style="display:flex;align-items:flex-start">
+<div id="prof" style="flex:1 1 55%;min-width:0"></div>
+<div id="cmap" style="flex:1 1 45%;min-width:0;position:sticky;top:0"></div></div>
+<script>
+const P = {fig.to_json()};
+const M = {json.dumps(md)};
+const POS = {json.dumps(pos)};
+Plotly.newPlot("prof", P.data, P.layout, {{responsive: true}});
+Plotly.newPlot("cmap", M.data, M.layout, {{responsive: true}});
+document.getElementById("prof").on("plotly_sliderchange", function (e) {{
+  const p = POS[e.slider.active] || [null, null];
+  Plotly.restyle("cmap", {{x: [[p[0]]], y: [[p[1]]]}}, [{imark}]);
+}});
+</script></body></html>"""
+    with open(out, "w") as fh:
+        fh.write(page)
+
+
 def main():
     a = sys.argv[1:]
     out = "sweep_profiles.html"
@@ -214,6 +253,12 @@ def main():
         i = a.index("--sia-tsurf"); sia_T = float(a[i + 1]); del a[i:i + 2]
     if "--out" in a:
         i = a.index("--out"); out = a[i + 1]; del a[i:i + 2]
+    mapf, marks = None, {}                       # --map FIG.json (plots/consistency_map.py --json) --marks T:X,T:X..: the map beside
+    if "--map" in a:                             # the profiles, a marker at (Tsurf, head x km) of the slider's Tsurf
+        i = a.index("--map"); mapf = a[i + 1]; del a[i:i + 2]
+    if "--marks" in a:
+        i = a.index("--marks"); marks = {round(float(u.split(":")[0]), 2): float(u.split(":")[1]) for u in a[i + 1].split(",") if u}
+        del a[i:i + 2]
     groups, cur = [], []
     for t in a + ["--"]:
         if t == "--":
@@ -293,7 +338,10 @@ def main():
         fig.update_yaxes(range=[float(v.min() - pad), float(v.max() + pad)], row=row, col=1)
     fig.update_layout(title=titles[k0], height=1600, legend=dict(title="patch length d"), hovermode="x unified",
                       sliders=[dict(active=k0, steps=steps, currentvalue=dict(prefix="Tsurf (K) = "), pad=dict(t=40))])
-    fig.write_html(out, include_plotlyjs="cdn")
+    if mapf:
+        write_with_map(fig, mapf, marks, [ts for ts, _ in sweeps], k0, out)
+    else:
+        fig.write_html(out, include_plotlyjs="cdn")
     print(f"{out}: {len(sweeps)} sweeps, Tsurf " + ", ".join(f"{ts:.2f}" for ts, _ in sweeps))
 
 
