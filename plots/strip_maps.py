@@ -70,6 +70,40 @@ def arrow_points(xs, ys, every):
     return ax_, ay_, sz
 
 
+def state_pack(path):
+    """a full state (.npz, not a frames file) as a one-frame pack <state>_frame.npz (made once, again if the state is
+    newer): its surface and base as plot_state_3d.surfaces reads them (Zs, Zb, velocity, temperature, masks, bed) and
+    the base records the state carries (water sheet, melt rate, effective pressure, Phi0, conductivity; missing ones are
+    left out: a remeshed start state has no melt rate)"""
+    out = os.path.splitext(path)[0] + "_frame.npz"
+    if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(path):
+        return out
+    from ess.statefile import load_state
+    top, base, t = P3.surfaces(path)
+    s = load_state(path)
+    d = {"frame_times": np.array([t if np.isfinite(t) else 0.0])}
+    for side, D in (("top", top), ("base", base)):
+        d[f"{side}_x"], d[f"{side}_y"] = np.asarray(D["x"], float), np.asarray(D["y"], float)
+        d[f"{side}_z"] = np.asarray(D["v"], np.float32)[None]
+        for n in ("vx", "vy", "vz", "T", "mask", "ct"):
+            if n in D:
+                d[f"{side}_{n}"] = np.asarray(D[n], np.float32)[None]
+    if "bed" in base:
+        d["base_bed"] = np.asarray(base["bed"], np.float32)
+    got = []
+    for name, key in (("water sheet thickness", "hw"), ("melt rate", "melt"), ("effective pressure output", "N"),
+                      ("phi0 output", "phi0"), ("hydraulic conductivity output", "K")):
+        r = P3._rec(s, name)
+        if r is None:
+            continue
+        m = dict(zip(np.asarray(r[0]).tolist(), np.asarray(r[1], float).tolist()))
+        d[f"base_{key}"] = np.array([m.get(g, np.nan) for g in base["g"].tolist()], np.float32)[None]
+        got.append(name)
+    np.savez(out, **d)
+    print(f"{path}: state as a one-frame pack {out} (t {d['frame_times'][0]:g} yr; base records: {', '.join(got) or 'none'})")
+    return out
+
+
 def main():
     args = sys.argv[1:]
     args, xwin = opt(args, "--x", n=2)
@@ -98,6 +132,8 @@ def main():
     zs_elev = "--zs" in args                       # --zs: on top, the surface elevation itself (m)
     args, zs_bands = opt(args, "--zs-bands", default=20)   # its colours in this many bands
     args = [a for a in args if a not in ("--true-aspect", "--ct-panel", "--surface-panel", "--zs-anomaly", "--zs")]
+    # full states (not frames files) are turned into one-frame packs first (state_pack), so a page can show states too
+    args = [a if P3.is_frames(a) else state_pack(a) for a in args]
     if not args:
         raise SystemExit(__doc__)
     import matplotlib.tri as mtri
