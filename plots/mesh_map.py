@@ -14,6 +14,9 @@ an optional zoom. Reads an Elmer 2D mesh directory (case/<mesh_db>: mesh.nodes, 
 The _full.png pictures show x >= X0_FULL (600 km; the whole mesh if it ends before that), true aspect, the figure
 sized to the strip; triangle edges only where they are at least ~6 pixels long (else the colour alone).
 
+--parts N: the partition boundaries of MESHDIR/partitioning.N drawn on (dark lines between triangles of different
+partitions, from the part.K.elements files); --highlight-part R: rank R's partition (part.R+1) outlined in red.
+
 --compare: a second panel with another mesh (e.g. the original footprint) on the same axes.
 --state: a state on that mesh (e.g. <work>/m001_start.npz; for the original footprint the state remeshed from):
 its grounding line (red: GroundedMask -0.5, between grounded and floating) and cold/temperate transition on the
@@ -108,7 +111,32 @@ def colorbar(fig, tc, cax):
     return cb
 
 
-def panel(ax, meshdir, zoom, norm, state=None, px_per_km=None):
+def triangle_parts(meshdir, nparts):
+    """the partition (0-based rank) of each triangle of mesh.elements, in read_footprint's order"""
+    pdir = os.path.join(meshdir, f"partitioning.{nparts}")
+    rank = {}
+    for k in range(1, nparts + 1):
+        for line in open(os.path.join(pdir, f"part.{k}.elements")):
+            f = line.split()
+            if f and f[2] == "303":
+                rank[int(f[0])] = k - 1
+    ids = [int(line.split()[0]) for line in open(os.path.join(meshdir, "mesh.elements")) if line.split()[2] == "303"]
+    return np.array([rank.get(i, -1) for i in ids])
+
+
+def partition_edges(tri, part):
+    """the edges between triangles of different partitions (node index pairs)"""
+    e = np.r_[tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]
+    owner = np.r_[part, part, part]
+    es = np.sort(e, 1)
+    key = es[:, 0] * (int(es.max()) + 1) + es[:, 1]
+    o = np.argsort(key, kind="stable")
+    k, ow = key[o], owner[o]
+    same = (k[1:] == k[:-1]) & (ow[1:] != ow[:-1])
+    return es[o][1:][same]
+
+
+def panel(ax, meshdir, zoom, norm, state=None, px_per_km=None, parts=None, highlight=None):
     from matplotlib.collections import LineCollection
     _, x, y, tri = read_footprint(meshdir)
     x, y = x / 1e3, y / 1e3
@@ -135,6 +163,16 @@ def panel(ax, meshdir, zoom, norm, state=None, px_per_km=None):
         ax.add_collection(LineCollection(np.stack([np.c_[x[ee[:, 0]], y[ee[:, 0]]],
                                                    np.c_[x[ee[:, 1]], y[ee[:, 1]]]], 1),
                                          colors="k", linewidths=lw, alpha=0.6))
+    if parts:
+        part = triangle_parts(meshdir, parts)
+        pe = partition_edges(tri, part)
+        segs = np.stack([np.c_[x[pe[:, 0]], y[pe[:, 0]]], np.c_[x[pe[:, 1]], y[pe[:, 1]]]], 1)
+        ax.add_collection(LineCollection(segs, colors="k", linewidths=0.6, alpha=0.9))
+        if highlight is not None:
+            hp = part == highlight
+            ax.triplot(x, y, tri[hp], color="red", lw=0.4, alpha=0.8)
+            print(f"rank {highlight}: {hp.sum()} triangles, x {x[tri[hp]].min():.1f}..{x[tri[hp]].max():.1f} km, "
+                  f"y {y[tri[hp]].min():.1f}..{y[tri[hp]].max():.1f} km")
     if state:
         curves(ax, x, y, tri, state)
     ax.set_aspect("equal")
@@ -227,6 +265,8 @@ def main():
     ap.add_argument("--compare")
     ap.add_argument("--state")
     ap.add_argument("--compare-state")
+    ap.add_argument("--parts", type=int, help="draw the partition boundaries of MESHDIR/partitioning.N")
+    ap.add_argument("--highlight-part", type=int, help="outline this rank's partition in red (with --parts)")
     ap.add_argument("--width", type=float, help="the panel's width in inches (default 16, 12 with --zoom); the height "
                     "follows at true aspect, e.g. 40 for a whole 649 x 65 km strip")
     a = ap.parse_args()
@@ -241,8 +281,9 @@ def main():
     z = [max(z[0], x0), min(z[1], x1), max(z[2], y0), min(z[3], y1)]
     fig, axs, cax, ppk = figure(len(meshes), z, width=a.width or (16.0 if not a.zoom else 12.0))
     states = [a.state] + ([a.compare_state] if a.compare else [])
-    for ax, m, st in zip(axs[:, 0], meshes, states):
-        tc = panel(ax, m, z, norm, st, ppk * 150 / 130)
+    for i, (ax, m, st) in enumerate(zip(axs[:, 0], meshes, states)):
+        tc = panel(ax, m, z, norm, st, ppk * 150 / 130, parts=a.parts if i == 0 else None,
+                   highlight=a.highlight_part if i == 0 else None)
     colorbar(fig, tc, cax)
     fig.savefig(a.out, dpi=150, bbox_inches="tight")
     print(f"wrote {a.out}")
