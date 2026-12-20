@@ -467,6 +467,9 @@ class ElmerModel(Model):
                     "parameters", "case/parameters.lua")))["viscosity"])
             else:
                 self.sheet_melt_cm = float(_mn)
+        # refreezing seals the sheet (env ESS_SHEET_MELT_K, jobs SHEET_MELT_K; [elmer] sheet_melt_k = mc in m/yr, 0 = off):
+        # K = K(N)/(1 + (m-/mc)^2), m- the refreezing rate (elmer/ess_hydro.lua ess_meltK)
+        self.sheet_melt_mc = float(os.environ.get("ESS_SHEET_MELT_K") or e.get("sheet_melt_k", 0) or 0) if cs_ else 0.0
         # its floor (env ESS_SHEET_MELT_N_FLOOR, jobs SHEET_MELT_N_FLOOR): the numerator at least floor x N0 hr
         self.sheet_melt_floor = float(os.environ.get("ESS_SHEET_MELT_N_FLOOR") or e.get("sheet_melt_n_floor", 1e-6))
         self.thermal_libs = {k: cfg["_path"](e.get(f"{k}_lib", v)) for k, v in
@@ -551,6 +554,9 @@ class ElmerModel(Model):
         if getattr(self, "thermal", "") == "elmerstreams" and getattr(self, "sheet_n", "") == "hr_over_h":
             txt += "\n-- [elmer] sheet_n = hr_over_h: the sheet's effective pressure N0 hr / h (elmer/ess_hydro.lua)\n" \
                    "ess_N_hr_over_h = 1\n"
+            if getattr(self, "sheet_melt_mc", 0.0):
+                txt += ("-- [elmer] sheet_melt_k: K = K(N)/(1 + (m-/mc)^2), mc (m/yr)\n"
+                        f"ess_mc = {self.sheet_melt_mc!r}\n")
             if getattr(self, "sheet_melt_cm", 0.0):
                 txt += ("-- [elmer] sheet_melt_n: N = max(N0 hr + Cm m, floor N0 hr)/sqrt(h^2 + eps^2), Cm (MPa yr)\n"
                         f"ess_Cm = {self.sheet_melt_cm!r}\ness_Cm_floor = {self.sheet_melt_floor!r}\n")
@@ -2101,6 +2107,17 @@ End
             if text.count(old_n) != 1 or text.count(old_o) != 1:
                 raise ValueError("sheet_melt_n: the sheet's Effective Pressure keywords not found once in the sif")
             text = text.replace(old_n, n_kw).replace(old_o, n_out)
+        if getattr(self, "sheet_melt_mc", 0.0):
+            # the conductivity and its N-derivative also of the melt rate (refreezing seals the sheet)
+            mvk = f'"{loads}", "{weights}", "Friction Loads", "GroundedMask", "Time", "Coordinate 2"'
+            mk = f"getmeltrate(tx[1],tx[2],tx[3],tx[4],tx[5],{f'tx[6]' if halve else 'W'}, W)"
+            for kw, fn, nv in (("Hydraulic Conductivity", "conductivity", "Effective Pressure"),
+                               ("Hydraulic Conductivity First Derivative", "dkappadN", "Effective Pressure"),
+                               ("Hydraulic Conductivity Output", "conductivity", "Effective Pressure Output")):
+                old_k = f'  {kw} = Variable "{nv}"\n    Real LUA "{fn}(tx[0])"'
+                if text.count(old_k) != 1:
+                    raise ValueError(f"sheet_melt_k: {kw} not found once in the sif")
+                text = text.replace(old_k, f'  {kw} = Variable "{nv}", {mvk}\n    Real LUA "{fn}(tx[0], {mk})"')
         text = self._insert_in(text, "Initial Condition 4", '  Water Sheet Thickness = Variable "Coordinate 1"\n'
                                '    Real Lua "InitialSheet(tx[0])"')
         # bed: the sheet at hr under floating ice; friction heating from the (periodic) loads
