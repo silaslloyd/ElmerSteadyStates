@@ -1111,7 +1111,7 @@ End
         if self.thermal in ("nowater", "elmerstreams") and not self.stokes_only:   # the mask and the sheet
             base += ["ColdTempMask", "Water Sheet Thickness", "Melt Rate"]
             if self.thermal == "elmerstreams":
-                base += ["Effective Pressure Output", "Phi0 Output", "Szz Output", "zb"]
+                base += ["Effective Pressure Output", "Hydraulic Conductivity Output", "Phi0 Output", "Szz Output", "zb"]
         sc = ["CFL", "Step Change"] if self.step_check else []
         if os.environ.get("ESS_RESIDUAL_MAP") == "1":     # where the linear solves left their error (ResidualMap)
             base += ["Stokes Residual"] + ([] if self.stokes_only else ["Heat Residual"])

@@ -160,6 +160,19 @@ def main():
     else:
         QU, QV = GX, GY
 
+    def nk_maps(base, sb):
+        """the sheet's effective pressure N (MPa) and log10 conductivity K on the grounded temperate bed (the sheet's
+        domain; elsewhere blank): K = 0 (sealed) as log10 K = -3, below every colour range (the bottom colour)"""
+        out = {}
+        wet = base["mask"] > -0.5 if "mask" in base else np.ones(len(base["x"]), bool)
+        if "ct" in base:
+            wet = wet & (np.nan_to_num(base["ct"], nan=-1.0) > 0)
+        if "N" in base:
+            out["effective pressure"] = sb(np.where(wet, base["N"], np.nan))
+        if "K" in base:
+            out["sheet conductivity"] = sb(np.where(wet, np.log10(np.maximum(base["K"], 1e-3)), np.nan))
+        return out
+
     def sampler(d):
         key = (len(d["x"]), float(d["x"][0]), float(d["y"][0]), float(d["x"][-1]))
         if key not in tri_cache:
@@ -211,6 +224,13 @@ def main():
             if os.path.exists(ckey):
                 with open(ckey, "rb") as fh:
                     m, L, mp = pickle.load(fh)
+                if ("base_N" in F and "effective pressure" not in m) or ("base_K" in F and "sheet conductivity" not in m):
+                    # drawn before the N / K panels: those two sampled now, the rest from the cache
+                    _, base_, _ = P3.frame_surfaces(f"{f}#{k}")
+                    m.update(nk_maps(base_, sampler(base_)))
+                    with open(ckey + ".tmp", "wb") as fh:
+                        pickle.dump((m, L, mp), fh, protocol=pickle.HIGHEST_PROTOCOL)
+                    os.replace(ckey + ".tmp", ckey)
                 if mp is not None:
                     melt_pool.append(mp)
                 frames.append((t, m, L))
@@ -247,6 +267,7 @@ def main():
             if "ct" in base and "mask" in base:      # the colour range from the grounded temperate bed
                 mp = base["melt"][(base["mask"] > 0.5) & (np.nan_to_num(base["ct"], nan=-1.0) > 0)]
                 melt_pool.append(mp)
+        m.update(nk_maps(base, sb))
         if "ct" in base and "mask" in base:
             m["cold / temperate bed"] = sb(np.where(base["mask"] < -0.5, 0.0,
                                                     np.where(np.nan_to_num(base["ct"], nan=-1.0) > 0, 1.0, -1.0)))
@@ -306,8 +327,16 @@ def main():
         v = np.concatenate([fr[1][name].ravel() for fr in frames if name in fr[1]])
         return v[np.isfinite(v)]
     smax = vmax                                    # as plot_state_3d.py: SPEED_CS, 0 .. 100 m/yr (--vmax)
-    base_fields = [n for n in ("basal speed", "basal T", "water sheet", "melt rate", "cold / temperate bed")
-                   if n in frames[-1][1]]
+    base_fields = [n for n in ("basal speed", "basal T", "water sheet", "melt rate", "cold / temperate bed",
+                               "effective pressure", "sheet conductivity")
+                   if any(n in fr[1] for fr in frames)]
+
+    def pool_temperate(name):
+        """the values on the grounded temperate bed (the cold / temperate map = 1) over all frames"""
+        v = [fr[1][name][fr[1]["cold / temperate bed"] > 0.5] if "cold / temperate bed" in fr[1] else fr[1][name].ravel()
+             for fr in frames if name in fr[1]]
+        v = np.concatenate(v) if v else np.zeros(0)
+        return v[np.isfinite(v)]
     style = {"surface speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="surface speed (m/yr)"),
              "basal speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="basal speed (m/yr)")}
     if "basal T" in base_fields:
@@ -352,6 +381,19 @@ def main():
             ([[0.0, "#ffffff"], [1.0, "#08306b"]] if z0 <= 0 else [[0.0, "#b2182b"], [1.0, "#ffffff"]])
         style["melt rate"] = dict(colorscale=cs_, zmin=lo_, zmax=hi_, title="melt rate (m/yr)")
         print(f"melt rate colours {lo_:.3g} .. {hi_:.3g} m/yr (red freeze-on, white 0, blue melt)")
+    if "effective pressure" in base_fields:       # colours from the grounded temperate bed (cold bed: N ~ 100 MPa)
+        nv = pool_temperate("effective pressure")
+        n0_, n1_ = (float(np.percentile(nv, 1)), float(np.percentile(nv, 99))) if nv.size else (0.0, 1.0)
+        style["effective pressure"] = dict(colorscale="Viridis", zmin=n0_, zmax=max(n1_, n0_ + 1e-6),
+                                           title="effective pressure N (MPa)")
+        print(f"effective pressure colours {n0_:.3g} .. {n1_:.3g} MPa (1st..99th percentile, grounded temperate bed)")
+    if "sheet conductivity" in base_fields:
+        kv = pool_temperate("sheet conductivity")
+        kv = kv[np.isfinite(kv) & (kv > -2.5)]       # without the sealed nodes (log10 K = -3: the bottom colour)
+        k0_, k1_ = (float(np.percentile(kv, 1)), float(np.percentile(kv, 99))) if kv.size else (0.0, 1.0)
+        style["sheet conductivity"] = dict(colorscale="Cividis", zmin=k0_, zmax=max(k1_, k0_ + 1e-6),
+                                           title="log10 K (sealed: bottom)")
+        print(f"sheet conductivity colours 10^{k0_:.3g} .. 10^{k1_:.3g} (grounded temperate bed; sealed K = 0 at the bottom)")
     if "cold / temperate bed" in base_fields:
         style["cold / temperate bed"] = dict(colorscale=[[0, "#2166ac"], [0.333, "#2166ac"], [0.333, "#bbbbbb"],
                                                          [0.667, "#bbbbbb"], [0.667, "#b2182b"], [1, "#b2182b"]],

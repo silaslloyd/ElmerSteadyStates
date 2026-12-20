@@ -33,8 +33,43 @@ from plot_state_3d import read_vtu, vtu_steps  # noqa: E402
 EXTRA = {"coldtempmask": "ct", "water sheet thickness": "hw", "melt rate": "melt", "cfl": "cfl", "step change": "dz",
          "stokes residual": "rs", "heat residual": "rh",
          "groundedmask": "mask", "bedrock": "bed", "temperature": "T",
-         "phi0 output": "phi0", "effective pressure output": "N",
+         "phi0 output": "phi0", "effective pressure output": "N", "hydraulic conductivity output": "K",
          "zb": "zbv"}   # the Zb variable itself (the base's z is the mesh coordinate; plots/float_check.py compares)   # the sheet's potential (MPa): its flow lines
+
+
+def conductivity(N, m, rundir):
+    """the sheet's conductivity at the base nodes, for runs whose VTUs lack Hydraulic Conductivity Output: Lua
+    conductivity(N, m) of elmer/ess_hydro.lua on the run's own Effective Pressure Output and Melt Rate (exact for these
+    runs: Source = 0, so Melt Rate is the getmeltrate the conductivity keyword uses),
+        K = D0 (sp(N)^-k0 - sp(N(0))^-k0) g(m),  sp(x) = log(1 + exp(10 x))/10,
+        g = 1 (m >= 0 or ess_mc = 0), (1 - (-m/ess_mc))^2 for -m < ess_mc, 0 beyond (the sealing law, ESS_SHEET_MELT_K)
+    with D0, k0, N0, hr, eps, Source from elmer/ess_hydro.lua and ess_mc, ess_N_hr_over_h from the run's parameters.lua
+    (parameters.lua wins). N(0) as the Lua N(0, 0, N0, hr) (no melt). None if a constant is missing or Source != 0."""
+    def consts(path):
+        v = {}
+        try:
+            for ln in open(path):
+                mm = re.match(r"^\s*(D0|k0|N0|hr|Source|ess_mc|ess_N_hr_over_h)\s*=\s*([-+0-9.eE/]+)\s*(--.*)?$", ln)
+                if mm:
+                    v[mm.group(1)] = float(eval(mm.group(2), {"__builtins__": {}}))
+        except OSError:
+            pass
+        return v
+    c = consts(os.path.join(os.path.dirname(HERE), "elmer", "ess_hydro.lua"))
+    c.update(consts(os.path.join(rundir, "parameters.lua")))
+    if not all(k in c for k in ("D0", "k0", "N0", "hr")) or c.get("Source", 0.0) != 0.0:
+        print("  no sheet conductivity: constants missing or Source != 0")
+        return None
+    sp = lambda x: np.logaddexp(0.0, 10.0 * np.asarray(x, float)) / 10.0
+    eps = 0.001
+    N_0 = c["N0"] * c["hr"] / eps if c.get("ess_N_hr_over_h", 0) == 1 else c["N0"] * c["hr"] / eps + 0.01
+    K = c["D0"] * (sp(N) ** (-c["k0"]) - sp(N_0) ** (-c["k0"]))
+    mc = c.get("ess_mc", 0.0)
+    if mc > 0:
+        r = np.clip(-np.asarray(m, float) / mc, 0.0, None)
+        K = K * np.where(r >= 1, 0.0, (1 - r) ** 2)
+    print(f"  sheet conductivity from N and the melt rate (D0 {c['D0']:g}, k0 {c['k0']:.4g}, ess_mc {mc:g})")
+    return K
 
 
 def run_timing(rundir):
@@ -231,6 +266,10 @@ def main():
                 rec[f"{side}_bed"] = fr[0]["bed"].astype(np.float32)
             else:
                 rec[f"{side}_{n}"] = np.stack([d[n] for d in fr]).astype(np.float32)
+    if "base_K" not in rec and "base_N" in rec and "base_melt" in rec:
+        K = conductivity(rec["base_N"], rec["base_melt"], rundir)
+        if K is not None:
+            rec["base_K"] = K.astype(np.float32)
     # the friction noise of the run ([elmer] friction_noise: its tables in the run's parameters.lua), for the base
     # colouring option of plots/plot_state_3d.py
     try:

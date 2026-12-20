@@ -196,7 +196,7 @@ def frame_surfaces(path):
             for n in ("vx", "vy", "vz"):
                 d[n] = F[f"{name}_{n}"][k].astype(float)
             d["speed"] = np.sqrt(d["vx"] ** 2 + d["vy"] ** 2 + d["vz"] ** 2)
-        for n in ("T", "mask", "ct", "hw", "melt", "cfl", "dz", "phi0", "N"):
+        for n in ("T", "mask", "ct", "hw", "melt", "cfl", "dz", "phi0", "N", "K"):
             if f"{name}_{n}" in F:
                 d[n] = F[f"{name}_{n}"][k].astype(float)
         if f"{name}_bed" in F:

@@ -6,7 +6,8 @@
 #   - the shift across y (to the cold ridge) is fixed: worked out once (--y0 auto) and kept in ks_y0.txt, so frames
 #     already drawn stay the same frames (delete ks_y0.txt to centre on the cold ridge again: then everything is redone);
 #   - strip_maps.py --cache: only the frames not drawn before are sampled.
-# Env: W (work dir), JOB, T0, OLD (the earlier packs' base names), OUT, and EXTRA (more strip_maps options).
+# Env: W (work dir), JOB, T0, OLD (the earlier packs' base names), OUT, EVERY (the page's frames: the nearest to every
+# EVERY yr, default 2000; the packs stay every 1000) and EXTRA (more strip_maps options).
 set -e
 W=${W:-work/coarse_rect_gl549}
 JOB=${JOB:-32787}
@@ -27,5 +28,6 @@ fi
 echo "shift: --y0 $(cat $y0f) km (from $y0f)"
 python3 plots/shift_frames.py $W/ks_new $W/k${JOB}_seg*.npz --y0 $(cat $y0f)
 python3 plots/strip_maps.py $W/ks_old_seg*.npz $W/ks_new_seg*.npz --res 0.5 --zs-anomaly --cache $W/k_maps_cache \
+    --t-every ${EVERY:-2000} \
     $EXTRA --out $OUT
 ls -lh $OUT
