@@ -425,10 +425,17 @@ def main():
                                    dict(label=f"{name} off", method="restyle", args=[{"visible": False}, ii])]))
     # true aspect: each panel's y on the x scale; the page tall enough for the panels at the window's width
     ph = 1400 * (gy.max() - gy.min()) / max(x1 - x0, 1e-9) + 70
-    fig.update_layout(updatemenus=menus, template="plotly_white", margin=dict(l=60, r=20, t=130, b=40),
-                      height=int(npn * ph + 260),
+    # a second slider at the top (above the line buttons), the same steps: both follow the frame shown
+    tb, bb = 230, 40
+    H = int(npn * ph + 260 + 100)
+    ph_px = H - tb - bb                                        # the plot area's height (paper units 0..1)
+    top_y = 1.0 + (0.04 + 0.05 * 2) + 70.0 / ph_px             # above the two rows of line buttons
+    fig.update_layout(updatemenus=menus, template="plotly_white", margin=dict(l=60, r=20, t=tb, b=bb),
+                      height=H,
                       sliders=[dict(steps=steps, active=len(frames) - 1, currentvalue=dict(prefix="state: "),
-                                    pad=dict(t=40), x=0.0, len=1.0)],
+                                    pad=dict(t=40), x=0.0, len=1.0),
+                               dict(steps=steps, active=len(frames) - 1, currentvalue=dict(prefix="state: "),
+                                    pad=dict(t=0, b=0), x=0.0, len=1.0, y=top_y, yanchor="bottom")],
                       showlegend=False, title=dict(text=f"{os.path.basename(args[0])}", x=0.99, xanchor="right"))
     fig.update_xaxes(range=[x0, x1])
     fig.update_xaxes(title_text="x (km)", row=npn, col=1)
