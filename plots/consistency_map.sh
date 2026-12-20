@@ -61,10 +61,10 @@ if [ "${REMOTE:-1}" = 1 ]; then
     fi
     if [ "${LOCAL:-0}" = 1 ]; then                           # no cluster: build from the csv files that are already on this machine (the same work/ paths), no trackers, no temperate_check
         python3 plots/consistency_map.py $S ${FRAC:+--frac} ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} ${JSON:+--json $W/$NAME.json} --out $W/$NAME.html || exit 1
-        mkdir -p ~/Downloads && cp $W/$NAME.html ~/Downloads/ && open ~/Downloads/$NAME.html
+        mkdir -p ~/Downloads && cp $W/$NAME.html ~/Downloads/ && { [ "${OPEN:-1}" = 0 ] || open ~/Downloads/$NAME.html; }
         exit 0
     fi
     $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} ${JSON:+--json $W/$NAME.json} --out $W/$NAME.html'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/$NAME.html" ~/Downloads/ || exit 1
-open ~/Downloads/$NAME.html
+[ "${OPEN:-1}" = 0 ] || open ~/Downloads/$NAME.html
