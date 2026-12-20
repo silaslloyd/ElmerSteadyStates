@@ -49,6 +49,34 @@ def fnum(r, k, default=None):
         return default
 
 
+def edges(W):
+    """the thermal-edge consistent state at every Tsurf (see --edges)"""
+    best = {}
+    for csvf in glob.glob(f"{W}/**/sweep.csv", recursive=True) + glob.glob(f"{W}/**/bisect.csv", recursive=True):
+        pdir = os.path.join(os.path.dirname(csvf), "points")
+        for r in rows_of(csvf):
+            d = fnum(r, "d_km")
+            if d is None or int(fnum(r, "converged", 1) or 0) != 1 or fnum(r, "consistent") != 1:
+                continue
+            head = fnum(r, "x_head_km")
+            sp = os.path.join(pdir, f"state_{int(round(d * 10)):05d}.npz")
+            if head is None or not os.path.exists(sp):
+                continue
+            t = fnum(r, "p")
+            t = tsurf_of(sp) if t is None else t
+            if t is None:
+                continue
+            key = round(t, 2)
+            cand = (head, "remesh" in sp, d, sp)
+            if key not in best or cand[:2] > best[key][:2]:
+                best[key] = cand
+    if not best:
+        raise SystemExit(f"no converged consistent sweep / bisect states under {W}")
+    for t in sorted(best):
+        head, _, d, sp = best[t]
+        print(f"EDGE {t:.2f} {sp} head_km {head:.2f} d_km {d:.2f}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tsurf", type=float, default=270.15)
@@ -58,9 +86,14 @@ def main():
                     "(within 5 km), else the consistent sweep point nearest it (on its own mesh)")
     ap.add_argument("--hydro-frac", type=float, default=None, help="the hydrologically inconsistent example at this temperate fraction "
                     "d / x_gl (e.g. 0.7): the hydrologically forbidden point nearest it (default: the one next to the edge)")
+    ap.add_argument("--edges", action="store_true", help="instead: at EVERY Tsurf the consistent state next to the thermal edge "
+                    "(the largest head x of the converged consistent sweep / bisect rows; a 20 m remeshed one when it has the same head): "
+                    "one line 'EDGE <Tsurf> <state path> head_km <x> d_km <d>' per Tsurf, coldest first")
     ap.add_argument("--only", default=None, help="comma-separated labels to print (default all five)")
     a = ap.parse_args()
     W = a.work
+    if a.edges:
+        return edges(W)
     def at_t(path):
         t = tsurf_of(path)
         return t is not None and abs(t - a.tsurf) <= a.tol
