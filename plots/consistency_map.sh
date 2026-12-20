@@ -18,6 +18,7 @@
 #   HYDRO_D0="1e4 1e5" HYDRO_MELTN=1 bash plots/consistency_map.sh   # ... with the melt-opening term in N: N = (N0 hr + Cm m)/sqrt(h^2+eps^2),
 #   HYDRO_TS="270.15": re-solve only the points at these Tsurf (K)
 #                                    Cm = the ice viscosity (HYDRO_MELTN=1) or HYDRO_MELTN=<Cm in MPa yr> (the file gets _meltN)
+#   JSON=1 bash plots/consistency_map.sh          # the figure also as work/gl_ssa_gl549/<name>.json on tethys (plots/sweep_profiles.py --map)
 #   SING=1 bash plots/consistency_map.sh          # no page: per Tsurf, the head singularity b (m = a + b/sqrt(s)) and the cold side's C next to the
 #                                    thermal edge, and whether b's sign change brackets that edge (SING=<km>: how far from it, default 40;
 #                                    HYDRO_TS limits the Tsurf)
@@ -59,11 +60,11 @@ if [ "${REMOTE:-1}" = 1 ]; then
         exit $?
     fi
     if [ "${LOCAL:-0}" = 1 ]; then                           # no cluster: build from the csv files that are already on this machine (the same work/ paths), no trackers, no temperate_check
-        python3 plots/consistency_map.py $S ${FRAC:+--frac} ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} --out $W/$NAME.html || exit 1
+        python3 plots/consistency_map.py $S ${FRAC:+--frac} ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} ${JSON:+--json $W/$NAME.json} --out $W/$NAME.html || exit 1
         mkdir -p ~/Downloads && cp $W/$NAME.html ~/Downloads/ && open ~/Downloads/$NAME.html
         exit 0
     fi
-    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} --out $W/$NAME.html'" || exit 1
+    $SSH slloyd@tethys-3g "bash -lc 'cd $D && git pull -q; python3 jobs/temperate_check.py; python3 plots/consistency_map.py $S ${FRAC:+--frac} $([ "${TRACKERS:-1}" != 0 ] && echo --trackers) ${ORDER:+--deg $ORDER} ${MAXDEG:+--maxdeg $MAXDEG} ${VOL:+--xvar $VOL --cache $W/consistency_volume_cache_tm.json ${PHI_K:+--phi-k $PHI_K}} ${GREEN:+--green} ${LABELS:+--labels} ${RING:+--ring $RING} ${HYDRO_D0:+--hydro-D0 $HYDRO_D0} ${HYDRO_MELTN:+--hydro-melt-N $([ "$HYDRO_MELTN" != 1 ] && echo $HYDRO_MELTN)} ${HYDRO_TS:+--hydro-tsurf $HYDRO_TS} ${JSON:+--json $W/$NAME.json} --out $W/$NAME.html'" || exit 1
 fi
 rsync -av -e "$SSH" "slloyd@tethys-3g:$D/$W/$NAME.html" ~/Downloads/ || exit 1
 open ~/Downloads/$NAME.html
