@@ -233,11 +233,20 @@ def transfer(src: SavedState, dst: SavedState, x_end_m: float | None = None, edg
     # the target's ice nodes); a field the source lacks: Velocity 2 (across a flowline) zero, the others the target's;
     # written into dst.diag
     got = []
+    # the ice nodes by the mesh's levels (extruded: node id = column + level * footprint nodes): every level from the
+    # ice base (Zb's level) to the surface (Zs's), so the record covers every node of the Stokes variables (a test on
+    # z against an x-averaged base missed base nodes: StateIO "does not cover all nodes of Velocity 1", job 32811)
+    gzs_, _ = _block(dst, "Zs")
+    nbf = len(gzs_)
+    lev_s = int(((gzs_ - 1) // nbf).max())
+    lev_b = int(((_block(dst, "Zb")[0] - 1) // nbf).min()) if _has(dst, "Zb") else 0
+    colz = (np.sort(gzs_) - 1) % nbf
+    gice = np.sort(np.concatenate([colz + 1 + k * nbf for k in range(lev_b, lev_s + 1)]))
     for nm in ("Velocity 1", "Velocity 2", "Velocity 3", "Pressure"):
         try:
             gd_ = dst.diag[find_name(dst.diag, nm)][0]
         except KeyError:
-            gd_ = gT[z >= b - 1e-3]
+            gd_ = gice
         xg = _lookup(fd, "coordinate 1", gd_)
         zg = _lookup(fd, "coordinate 3", gd_)
         bg = _base(dst, gd_, xg)
