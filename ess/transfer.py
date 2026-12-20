@@ -228,27 +228,37 @@ def transfer(src: SavedState, dst: SavedState, x_end_m: float | None = None, edg
     x_new[sl[tname]] = T
 
     # the velocity and the pressure (the Stokes initial guess of a warm start: --warm-start / START_STATE): the
-    # source's, on the target's ice nodes at the same x and the same fraction of the ice thickness (a flowline: the
-    # same at every y); written into dst.diag
-    ice = z >= b - 1e-3
-    zeta = np.clip((z - b) / np.maximum(zs - b, 1e-6), 0, 1)
+    # source's, at the same x and the same fraction of the ice thickness (a flowline: the same at every y), on exactly
+    # the nodes the target's own record of the field covers (Elmer's StateIO needs every node of the variable; else
+    # the target's ice nodes); a field the source lacks: Velocity 2 (across a flowline) zero, the others the target's;
+    # written into dst.diag
     got = []
     for nm in ("Velocity 1", "Velocity 2", "Velocity 3", "Pressure"):
         try:
-            rec = src.diag[find_name(src.diag, nm)]
+            gd_ = dst.diag[find_name(dst.diag, nm)][0]
         except KeyError:
-            continue
+            gd_ = gT[z >= b - 1e-3]
+        xg = _lookup(fd, "coordinate 1", gd_)
+        zg = _lookup(fd, "coordinate 3", gd_)
+        bg = _base(dst, gd_, xg)
+        zsg = np.interp(xg, dx, dzs)
+        cg = np.clip((zg - bg) / np.maximum(zsg - bg, 1e-6), 0, 1)
         try:
+            rec = src.diag[find_name(src.diag, nm)]
             ux, cols = _field_columns(src, rec)
+            val = _sample_field(ux, cols, xg, cg)
+            how = f"{np.nanmin(val):.3g}..{np.nanmax(val):.3g}"
         except KeyError as e:
-            log.warning(f"transfer: {nm} not carried ({e})")
-            continue
-        val = _sample_field(ux, cols, x[ice], zeta[ice])
+            if nm != "Velocity 2":
+                log.warning(f"transfer: {nm} not carried ({e}): the target's kept")
+                continue
+            val = np.zeros(len(gd_))
+            how = "0 (none in the source)"
         for k in [k for k in dst.diag if k.lower() == nm.lower()]:
             del dst.diag[k]
-        dst.diag[nm] = (gT[ice], val)
-        got.append(f"{nm} {np.nanmin(val):.3g}..{np.nanmax(val):.3g}")
-    log.info("transfer: warm start " + ("; ".join(got) if got else "NONE: the source has no Velocity / Pressure"))
+        dst.diag[nm] = (gd_, val)
+        got.append(f"{nm} {how} on {len(gd_)} nodes")
+    log.info("transfer: warm start " + ("; ".join(got) if got else "NONE"))
 
     # surface
     gZ, _ = _block(dst, "Zs")
