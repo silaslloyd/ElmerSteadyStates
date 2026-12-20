@@ -196,7 +196,9 @@ PYEND
     echo "cut mesh $CW, start $CW/start.npz"
 ;; esac
 RSTART=$START
-if [ "${YEL:-1}" -gt 1 ]; then          # 3D: the whole-shelf runs from the same laterally averaged state as the cut
+# (not with R0_OUT, jobs/scaling_sweep.sh WARMUP_FROM: the warm-up starts from START itself; the averaged state is the
+# config's own start on the original mesh)
+if [ "${YEL:-1}" -gt 1 ] && [ -z "$R0_OUT" ]; then          # 3D: the whole-shelf runs from the same laterally averaged state as the cut
     RSTART=$WORK/scaling_start_avg.npz
     ( flock 9
       [ -f $RSTART ] || python3 -u -m ess transfer $GL_CONFIG --state $START --from $START --out $RSTART \
