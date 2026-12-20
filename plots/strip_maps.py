@@ -116,7 +116,7 @@ def main():
     args, hwmax = opt(args, "--hw-max")
     args, out = opt(args, "--out", conv=str)
     args, meltmax = opt(args, "--melt-max")
-    args, tsel = opt(args, "--t")
+    args, tsel = opt(args, "--t", conv=str)       # --t T[,T..]: only the frames nearest these times (yr)
     args, tevery = opt(args, "--t-every")
     no_tcap = "--no-tcap" in args                      # --no-tcap: basal T as computed (default: capped at melting, 273.15 K)
     args = [x_ for x_ in args if x_ != "--no-tcap"]
@@ -150,8 +150,11 @@ def main():
         if not items:
             raise SystemExit(f"no frames between {tmin} and {tmax} yr")
     all_times = np.array([it[0] for it in items])
-    if tsel is not None:                           # --t YEARS: only the frame nearest that time (a page of one state)
-        items = [min(items, key=lambda it: abs(it[0] - tsel))]
+    if tsel is not None:                           # --t T[,T..]: only the frames nearest those times (one each, in time order)
+        want = [float(v) for v in str(tsel).split(",") if v.strip()]
+        pick_ = {min(range(len(items)), key=lambda j: abs(items[j][0] - tw)) for tw in want}
+        items = [items[j] for j in sorted(pick_, key=lambda j: items[j][0])]
+        print("frames at t " + ", ".join(f"{it[0]:g}" for it in items) + f" yr (asked {tsel})")
     elif tevery:                                   # --t-every E: the frame nearest each multiple of E in the run
         tt = np.arange(np.ceil(all_times[0] / tevery) * tevery, all_times[-1] + 1e-6, tevery)
         pick = []
