@@ -642,7 +642,7 @@ fi
 # per-step Stokes times are then those of a long run's ordinary steps. WARMUP_STATE=FILE: reuse an R0 state
 # (a WARMUP job's work/<config>/scaling_<ranks>_R0.npz) instead of running the ramp again.
 if [ -n "$WARMUP" ] || [ -n "$WARMUP_STATE" ]; then
-    R0S=${WARMUP_STATE:-$WORK/scaling_${RANKS}_R0.npz}
+    R0S=${WARMUP_STATE:-${R0_OUT:-$WORK/scaling_${RANKS}_R0.npz}}     # R0_OUT: jobs/scaling_sweep.sh WARMUP_FROM
     if [ -z "$WARMUP_STATE" ]; then
         # WARMUP_ILU (default 4): the warm-up's ILU level. ILU4 on few large 3D partitions (e.g. 96 ranks for the
         # 50 km mesh) overflows Elmer's integers or the memory; the sweep uses 0 (ILU0 converges here)

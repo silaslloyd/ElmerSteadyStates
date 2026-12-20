@@ -83,6 +83,13 @@ for p in $POINTS; do
     [ "$NOWARMUP" = 1 ] && extra=$(echo "$extra" | sed "s/,WARMUP=[^,]*//; s/,WARMUP_STATE=[^,]*//")
     # START_STATE=FILE: continue from that state instead (e.g. the last chunk of a long run: segments of a long run)
     [ -n "$START_STATE" ] && extra=$(echo "$extra" | sed "s/,WARMUP=[^,]*//; s/,WARMUP_STATE=[^,]*//"),WARMUP_STATE=$START_STATE
+    # WARMUP_FROM=FILE: the ramped warm-up (the point's WARMUP steps) from that state, then the run from the warm-up's end
+    # (a state with no Stokes velocity yet, e.g. a flowline steady state carried across the strip and remeshed); the
+    # warm-up's state goes to <work>/<FILE's name>_R0.npz (no other point's warm-up is reused or overwritten)
+    if [ -n "$WARMUP_FROM" ]; then
+        wu=$(echo "$MAR" | grep -o "WARMUP=[^,]*")
+        extra=$(echo "$extra" | sed "s/,WARMUP=[^,]*//; s/,WARMUP_STATE=[^,]*//"),$wu,START=$WARMUP_FROM,R0_OUT=$w/$(basename $WARMUP_FROM .npz)_R0.npz
+    fi
     # wall-time limit: fewer ranks take longer (a 768-rank point ~25 min incl. warm-up; 96 ranks ~8x the work per rank)
     tl=03:00:00; [ "$n" -le 192 ] && tl=06:00:00; [ "$n" -le 96 ] && tl=10:00:00
     [ -n "$TL" ] && tl=$TL                       # TL=hh:mm:ss: the wall-time limit (long runs)
