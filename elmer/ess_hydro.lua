@@ -79,13 +79,17 @@ function N(h, sigma, N0, hr, m)
 end
 
 -- ESS: ess_mc (m/yr; set by ess/elmer.py from [elmer] sheet_melt_k / ESS_SHEET_MELT_K, default 0 = off): refreezing
--- seals the sheet, K = K(N) g(m), g = 1/(1 + (m-/mc)^2), m- = max(-m, 0) (melt m >= 0: g = 1). A refreezing edge
--- (m ~ b/sqrt(s), b < 0) is then sealed over s < (b/mc)^2 and cannot be supplied, so the only steady edges have b >= 0.
+-- seals the sheet, K = K(N) g(m), g = (1 - m-/mc)^2 for m- < mc and 0 beyond, m- = max(-m, 0) (melt m >= 0: g = 1).
+-- The seal is complete (K = 0) wherever the bed refreezes faster than mc: a refreezing edge (m ~ b/sqrt(s), b < 0) is
+-- sealed over s < (b/mc)^2 whatever K(N), cannot be supplied, empties and goes cold, so the only steady edges have
+-- b >= 0. (A seal that only decays, 1/(1 + (m-/mc)^2), left K(N) large enough to feed the edge: job 32800.)
 -- m is conductivity's and dkappadN's second argument (nil: g = 1).
 ess_mc = ess_mc or 0
 function ess_meltK(m)
   if ess_mc <= 0 or m == nil or m >= 0 then return 1 end
-  return 1/(1 + (m/ess_mc)^2)
+  local r = -m/ess_mc
+  if r >= 1 then return 0 end
+  return (1 - r)^2
 end
 
 function conductivity(EP, m)
