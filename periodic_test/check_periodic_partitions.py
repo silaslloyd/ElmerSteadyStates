@@ -103,7 +103,7 @@ print(f"side nodes used by a partition without a side edge there (vertex-only to
 bad = bad if not vonly else bad + [(g, g) for g, _ in vonly]
 ncomp = np.array(ncomp)
 print(f"connected pieces per partition: max {ncomp.max()}; partitions in more than one piece: {(ncomp > 1).sum()}"
-      + (f" ({', '.join(str(i + 1) + ':' + str(c) for i, c in enumerate(ncomp) if c > 1)[:200]})" if (ncomp > 1).any() else ""))
+      + (f" ({', '.join(str(i + 1) + ':' + str(c) for i, c in enumerate(ncomp) if c > 1)})" if (ncomp > 1).any() else ""))
 sh = np.array(nshared); print(f"shared nodes / sqrt(elements) (compactness, larger = more ragged): median "
       f"{np.median(sh / np.sqrt(nel)):.2f}, max {(sh / np.sqrt(nel)).max():.2f} (partition {np.argmax(sh / np.sqrt(nel)) + 1})")
 if a.near:                                   # the side nodes near these x: who uses them, with a side edge or not
