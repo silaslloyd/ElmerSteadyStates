@@ -15,7 +15,7 @@
   - an incomplete factorisation's quality on that block (scipy's threshold ILU, the same parameters for every file):
     GMRES iterations to 1e-6 with it, and the residual after 50.
 
-    python3 plots/rank_matrix.py RUNDIR/stokes_rank990_2.bin RUNDIR/stokes_rank500_2.bin ...
+    python3 plots/rank_matrix.py [--no-eig] RUNDIR/stokes_rank990_2.bin RUNDIR/stokes_rank500_2.bin ...
 """
 import functools
 import sys
@@ -54,6 +54,9 @@ def report(path):
           f"x {d['X'].min() / 1e3:.1f}..{d['X'].max() / 1e3:.1f} km, y {d['Y'].min() / 1e3:.1f}..{d['Y'].max() / 1e3:.1f} km")
     asym = abs(A - A.T).sum() / max(abs(A).sum(), 1e-300)
     print(f"   asymmetry |A - A^T| / |A| {asym:.3e}")
+    if NO_EIG:                                        # --no-eig: only the seam tests (scaled, Elmer-like ILU)
+        seam_tests(d)
+        return
     ii, jj = A.nonzero()
     bw = np.abs(ii - jj)
     prof = np.zeros(n, int)
@@ -130,8 +133,91 @@ def report(path):
         print(f"   threshold ILU: failed ({type(ex).__name__}: {ex})")
 
 
+def ilu_test(name, M, rhs, diag_ref=None):
+    """Elmer-like: no pivoting, natural order; report pivots and GMRES iterations (restart 250, to 1e-5)."""
+    try:
+        il = sla.spilu(M.tocsc(), drop_tol=1e-4, fill_factor=10, permc_spec="NATURAL", diag_pivot_thresh=0.0,
+                       options=dict(SymmetricMode=True))
+    except Exception as ex:
+        print(f"   {name}: ILU failed ({type(ex).__name__}: {ex})")
+        return
+    u = il.U.diagonal()
+    flips = int(np.sum(np.sign(u) != np.sign(diag_ref))) if diag_ref is not None else -1
+    rel = np.abs(u) / np.maximum(np.abs(diag_ref), 1e-300) if diag_ref is not None else np.abs(u)
+    it = [0]
+    def cb(r):
+        it[0] += 1
+    Mop = sla.LinearOperator(M.shape, matvec=il.solve, dtype=float)
+    try:
+        sla.gmres(M, rhs, M=Mop, rtol=1e-5, restart=250, maxiter=8, callback=cb, callback_type="pr_norm")
+    except TypeError:
+        sla.gmres(M, rhs, M=Mop, tol=1e-5, restart=250, maxiter=8, callback=cb, callback_type="pr_norm")
+    print(f"   {name}: factor nnz {il.L.nnz + il.U.nnz}, pivots |u_ii|/|a_ii| min {rel.min():.2e}, "
+          f"below 1e-3 {int(np.sum(rel < 1e-3))}, sign flips {flips}; GMRES iterations to 1e-5 {it[0]}"
+          + (" (cap)" if it[0] >= 2000 else ""))
+
+
+def seam_tests(d):
+    """The periodic slave unknowns: their constraint rows against the physics rows, after Elmer's diagonal scaling
+    (1/sqrt|a_ii| on both sides), and the same Elmer-like ILU with and without them (slave unknowns substituted by
+    their constraint rows: u_s = -sum a_sm u_m / a_ss, constraint rows dropped; an exact rewrite)."""
+    A = d["A"].tocsr()
+    n = A.shape[0]
+    dg = A.diagonal()
+    sq = 1.0 / np.sqrt(np.maximum(np.abs(dg), 1e-300))
+    S = sp.diags(sq) @ A @ sp.diags(sq)
+    S = S.tocsr()
+    rhs = d["b"] * sq
+    sl = np.nonzero(d["sl"])[0]
+    if len(sl):
+        Asl = A[sl]
+        lens = np.diff(Asl.indptr)
+        off_sl = Asl.copy(); off_sl.setdiag(0); off_sl.eliminate_zeros()
+        to_slave = int(off_sl[:, sl].nnz)
+        print(f"   slave rows: |a_ss| min {np.abs(dg[sl]).min():.3g} median {np.median(np.abs(dg[sl])):.3g} max "
+              f"{np.abs(dg[sl]).max():.3g}; row length median {int(np.median(lens))} max {lens.max()}; "
+              f"entries pointing at other slaves {to_slave}")
+        Sc = S.tocsc()
+        def colratio(cols):
+            r = []
+            for c in cols:
+                v = Sc.data[Sc.indptr[c]:Sc.indptr[c + 1]]
+                rr = Sc.indices[Sc.indptr[c]:Sc.indptr[c + 1]]
+                off = np.abs(v[rr != c])
+                dd = np.abs(v[rr == c])
+                r.append(off.max() / max(dd.max() if len(dd) else 0.0, 1e-300) if len(off) else 0.0)
+            return np.array(r)
+        rng = np.random.default_rng(0)
+        oth = np.setdiff1d(np.arange(n), sl)
+        oth = rng.choice(oth, size=min(len(oth), 20000), replace=False)
+        rs, ro = colratio(sl), colratio(oth)
+        print(f"   scaled matrix, largest off-diagonal / diagonal in a column: slave columns median {np.median(rs):.3g}, "
+              f"max {rs.max():.3g}; other columns median {np.median(ro):.3g}, max {ro.max():.3g}")
+    ilu_test("Elmer-like ILU (scaled, no pivoting), as is", S, rhs, S.diagonal())
+    if not len(sl):
+        return
+    keep = np.setdiff1d(np.arange(n), sl)
+    pos = -np.ones(n, int); pos[keep] = np.arange(len(keep))
+    Asl = A[sl].tocoo()
+    m = (Asl.col != sl[Asl.row]) & (pos[Asl.col] >= 0)
+    lost = int(np.sum((Asl.col != sl[Asl.row]) & (pos[Asl.col] < 0)))
+    T_sl = sp.csr_matrix((-Asl.data[m] / dg[sl[Asl.row[m]]], (Asl.row[m], pos[Asl.col[m]])), shape=(len(sl), len(keep)))
+    T = sp.vstack([sp.identity(len(keep), format="csr"), T_sl]).tocsr()
+    order = np.concatenate([keep, sl])
+    Ar = (A[keep][:, order] @ T).tocsr()             # rows: the physics rows; columns: the non-slave unknowns
+    dr = Ar.diagonal()
+    sr = 1.0 / np.sqrt(np.maximum(np.abs(dr), 1e-300))
+    Sr = (sp.diags(sr) @ Ar @ sp.diags(sr)).tocsr()
+    print(f"   slaves substituted: {len(keep)} rows, {Ar.nnz} nonzeros"
+          + (f" ({lost} slave-to-slave entries ignored)" if lost else ""))
+    ilu_test("Elmer-like ILU, slaves substituted", Sr, d["b"][keep] * sr, Sr.diagonal())
+
+
+NO_EIG = "--no-eig" in sys.argv
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    for p in sys.argv[1:]:
+    for p in [a for a in sys.argv[1:] if a != "--no-eig"]:
         report(p)
