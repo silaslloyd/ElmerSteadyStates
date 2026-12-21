@@ -632,8 +632,10 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   TYPE(Matrix_t), POINTER :: dgM
   INTEGER :: dgSl, dgRep
   ! "FS SSA ILU Pivot Fix" (ESS_ILU_PIVOT_FIX): an ILU pivot whose sign differs from its row's diagonal (the factor
-  ! turned indefinite there: 38 such pivots in the rank where ILU2 stalled, 0 in the median rank) is replaced by the
-  ! row's own diagonal, every solve, in this rank's factors (the preconditioner only; the system is untouched)
+  ! turned indefinite there: 38 such pivots in the rank where ILU2 stalled, 0 in the median rank) gets the row's sign,
+  ! keeping its own size, every solve, in this rank's factors (the preconditioner only; the system is untouched).
+  ! Replacing it by the whole diagonal (up to 1e6 times the pivot's size: pivots are mostly far below their
+  ! diagonals) made rank 990 worse (job 32834)
   INTEGER :: pvI
   REAL(KIND=dp) :: pvA, pvP, pvN, pvNall
   INTEGER :: msN, msRows, msMax, msLong, msNode, msImax, msK, msJ
@@ -894,7 +896,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
         pvA = Mloc % Values( Mloc % Diag(pvI) )
         pvP = Mloc % ILUValues( Mloc % ILUDiag(pvI) )        ! Elmer keeps the inverted pivot
         IF ( pvA /= 0.0_dp .AND. pvP /= 0.0_dp .AND. pvA * pvP < 0.0_dp ) THEN
-          Mloc % ILUValues( Mloc % ILUDiag(pvI) ) = 1.0_dp / pvA
+          Mloc % ILUValues( Mloc % ILUDiag(pvI) ) = -pvP     ! the sign corrected, the pivot's own size kept
           pvN = pvN + 1.0_dp
         END IF
       END DO
@@ -903,7 +905,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     IF ( ParEnv % PEs > 1 ) pvNall = ParallelReduction( pvN )
     IF ( pvNall > 0.0_dp ) THEN
       WRITE( Message, '(A,I0,A)' ) 'ILU pivot fix: ', NINT( pvNall ), &
-          ' sign-flipped pivots replaced by their rows'' diagonals (all ranks)'
+          ' sign-flipped pivots given their rows'' sign, size kept (all ranks)'
       CALL Info( 'FSSSALinsolve', Message, Level=3 )
     END IF
   END IF
