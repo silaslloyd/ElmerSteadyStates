@@ -608,11 +608,68 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   LOGICAL :: ssaStress
   INTEGER :: nlev, nbl, Lb, ibase, qe, nssa
   REAL(KIND=dp) :: mu, exx, eyy, exy, fssa, funi
+  ! "FS SSA Matrix Stats" = Integer K (ESS_MATRIX_STATS): on the first K solves every rank prints one line about its
+  ! matrix (rows, nonzeros, the longest row and where its node is, rows longer than 4x the mean): the local block
+  ! and, once it exists, the partition's inside matrix (the one its ILU factorises)
+  INTEGER, SAVE :: msCall = 0
+  INTEGER :: msN, msRows, msMax, msLong, msNode, msImax, msK, msJ
+  INTEGER(KIND=8) :: msNnz
+  REAL(KIND=dp) :: msMean
+  TYPE(Matrix_t), POINTER :: msM
+  CHARACTER(LEN=8) :: msWhat
 !------------------------------------------------------------------------------
   FSSSALinsolve = 0
   Mesh => Solver % Mesh
   Perm => Solver % Variable % Perm
   NT => Solver % NormalTangential
+
+  msN = ListGetInteger( Solver % Values, 'FS SSA Matrix Stats', Found )
+  IF ( Found .AND. msCall < msN ) THEN
+    msCall = msCall + 1
+    DO msK = 1, 2
+      NULLIFY( msM )
+      IF ( msK == 1 ) THEN
+        msM => A; msWhat = 'local'
+      ELSE IF ( ASSOCIATED( A % ParMatrix ) ) THEN
+        IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix ) ) THEN
+          IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix % InsideMatrix ) ) &
+              msM => A % ParMatrix % SplittedMatrix % InsideMatrix
+        END IF
+        msWhat = 'inside'
+      END IF
+      IF ( .NOT. ASSOCIATED( msM ) ) CYCLE
+      msRows = msM % NumberOfRows
+      IF ( msRows <= 0 ) CYCLE
+      msNnz = INT( msM % Rows(msRows+1) - 1, 8 )
+      msMean = REAL( msNnz, dp ) / msRows
+      msMax = 0; msImax = 1; msLong = 0
+      DO msJ = 1, msRows
+        k = msM % Rows(msJ+1) - msM % Rows(msJ)
+        IF ( k > msMax ) THEN; msMax = k; msImax = msJ; END IF
+        IF ( k > 4.0_dp * msMean ) msLong = msLong + 1
+      END DO
+      msNode = 0                               ! the node of the longest row (local block: rows by Perm)
+      IF ( msK == 1 ) THEN
+        DO msJ = 1, SIZE( Perm )
+          IF ( Perm(msJ) > 0 ) THEN
+            IF ( (Perm(msJ)-1)*DOFs < msImax .AND. msImax <= Perm(msJ)*DOFs ) THEN
+              msNode = msJ; EXIT
+            END IF
+          END IF
+        END DO
+      END IF
+      IF ( msNode > 0 .AND. msNode <= Mesh % NumberOfNodes ) THEN
+        WRITE( *, '(A,I0,A,I0,1X,A,A,I0,A,I0,A,F7.1,A,I0,A,I0,A,3F11.1)' ) 'MatrixStats: solve ', msCall, ' rank ', &
+            ParEnv % MyPE, TRIM(msWhat), ': rows ', msRows, ' nnz ', msNnz, ' mean row ', msMean, ' longest row ', msMax, &
+            ' rows > 4x mean ', msLong, ' longest at (m) ', Mesh % Nodes % x(msNode), Mesh % Nodes % y(msNode), &
+            Mesh % Nodes % z(msNode)
+      ELSE
+        WRITE( *, '(A,I0,A,I0,1X,A,A,I0,A,I0,A,F7.1,A,I0,A,I0)' ) 'MatrixStats: solve ', msCall, ' rank ', &
+            ParEnv % MyPE, TRIM(msWhat), ': rows ', msRows, ' nnz ', msNnz, ' mean row ', msMean, ' longest row ', msMax, &
+            ' rows > 4x mean ', msLong
+      END IF
+    END DO
+  END IF
 
   IF ( ListGetLogical( Solver % Values, 'FS SSA Rotate Guess', Found ) ) THEN
     IF ( NT % NormalTangentialNOFNodes > 0 ) CALL RotateNTSystemAll( x, Perm, DOFs )

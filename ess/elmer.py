@@ -1554,6 +1554,11 @@ End
             # recompute)
             # ESS_ADAPTIVE_PREC="ILU0:ILU1:ILU2" (jobs ADAPTIVE_PREC): the Stokes preconditioner one level up after a slow
             # or unconverged solve, back to the first after 200 easy ones (FSSSALinsolve; needs Linear System Timing)
+            # ESS_MATRIX_STATS=K (jobs MATRIX_STATS): every rank prints its Stokes matrix's rows, nonzeros and longest row
+            # on the first K solves ("MatrixStats:" lines in elmer.log; FSSSALinsolve)
+            mst = os.environ.get("ESS_MATRIX_STATS")
+            if mst:
+                sec += f"\n  FS SSA Matrix Stats = Integer {int(mst)}"
             ada = os.environ.get("ESS_ADAPTIVE_PREC")
             if ada:
                 sec += f'\n  FS SSA Adaptive Preconditioning = String "{" ".join(re.split(r"[:,; ]+", ada.strip()))}"'

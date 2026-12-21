@@ -352,6 +352,8 @@ export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}
 # ADAPTIVE_PREC=ILU0:ILU1:ILU2: the Stokes ILU level adapted to the last solve (one up after a slow or unconverged
 # solve, back to the first after ADAPTIVE_PREC_CALM (default 200) easy ones; FSSSALinsolve, marine FS-SSA runs); ADAPTIVE_PREC_FACTOR (default 5):
 # "slow" = that many times the mean time of the easy solves
+# MATRIX_STATS=K: every rank prints its Stokes matrix's size and longest row on the first K solves (MatrixStats: lines)
+[ -n "$MATRIX_STATS" ] && export ESS_MATRIX_STATS=$MATRIX_STATS
 [ -n "$ADAPTIVE_PREC" ] && export ESS_ADAPTIVE_PREC=$ADAPTIVE_PREC && echo "  adaptive Stokes preconditioner: $ADAPTIVE_PREC"
 [ -n "$ADAPTIVE_PREC_FACTOR" ] && export ESS_ADAPTIVE_PREC_FACTOR=$ADAPTIVE_PREC_FACTOR
 export ESS_RUN_LABEL=${ESS_RUN_LABEL:-job${SLURM_JOB_ID:-local}}   # run directories named by job (jobs/watch_run.sh)
