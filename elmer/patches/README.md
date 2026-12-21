@@ -53,3 +53,15 @@ extruded meshes, for Elmer's own parallel Krylov solvers (GCR, BiCGStab, ... wit
   with plots/rank_matrix.py) ILU2 broke down in Elmer's order (pivot growth 1e16, 944 sign flips; GMRES no progress)
   and converged in the reversed one (no sign flips, 29 iterations; ILU3 in Elmer's order: 221). jobs: REVERSE_ORDER=1.
 Without the keyword Elmer behaves as unpatched.
+
+05-ilu-order-select.patch (fem/src/Types.F90, fem/src/CRSMatrix.F90, fem/src/IterSolve.F90): a new solver keyword
+       Linear System ILU Order Select = Logical True
+  for ILUn preconditioning (Elmer's own Krylov solvers, also partition-local in parallel): ILU(n) is computed in the
+  matrix's order; if its pivots show a breakdown (a pivot of the other sign than its diagonal, or |u_ii| > 1e3 |a_ii|)
+  it is computed again in the reversed order (the factors of P A P^T) and the one with fewer sign flips, then smaller
+  growth, is kept. Matrix_t gets a last component ILUPerm (the reversal when those factors are kept); CRS_LUSolve applies
+  it. One line per rank that tried both (Info level 3, CRS_IncompleteLUSelect). Why: with patch 04's reversed order for
+  all ranks ILU2 broke down on other partitions (962-976 of job 32840) than in Elmer's (990, 34 of 32833).
+  Note: ESS's FSSSALinsolve diagnostics compare pivots with the matrix's own diagonal: on a rank that keeps the reversed
+  factors those pivot statistics are not meaningful (the CRS_IncompleteLUSelect line is).
+Without the keyword Elmer behaves as unpatched.

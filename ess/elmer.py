@@ -1571,6 +1571,8 @@ End
             # ESS_ILU_PIVOT_FIX=1 (jobs ILU_PIVOT_FIX): sign-flipped ILU pivots replaced by their rows' diagonals
             if os.environ.get("ESS_ILU_PIVOT_FIX") == "1":
                 sec += "\n  FS SSA ILU Pivot Fix = Logical True"
+            if os.environ.get("ESS_ILU_ORDER_SELECT") == "1":   # jobs ILU_ORDER_SELECT=1; needs Elmer patch 05
+                sec += "\n  Linear System ILU Order Select = Logical True"
             if os.environ.get("ESS_REVERSE_ORDER") == "1":   # jobs REVERSE_ORDER=1; needs Elmer patch 04
                 sec += "\n  Optimize Bandwidth Reverse = Logical True"
             dpr = os.environ.get("ESS_DUMP_RANKS")       # ESS_DUMP_RANKS="990 500" (jobs DUMP_RANKS): those ranks' systems

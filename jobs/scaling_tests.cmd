@@ -355,6 +355,11 @@ export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}
 # MATRIX_STATS=K: every rank prints its Stokes matrix's size and longest row on the first K solves (MatrixStats: lines);
 # MATRIX_STATS=stall: once at each stall (the solve after ADAPTIVE_PREC stepped up), for production runs
 [ -n "$MATRIX_STATS" ] && export ESS_MATRIX_STATS=$MATRIX_STATS
+# ILU_ORDER_SELECT=1: each rank's Stokes ILU(n) in Elmer's order, and where its pivots break down (a sign flip, or
+# |u_ii| > 1e3 |a_ii|) also in the reversed order, the better one kept ("Linear System ILU Order Select", Elmer patch
+# 05: needs ELMER_PREFIX of an Elmer built with it). One fixed order for all ranks is not enough: Elmer's broke ILU2
+# on ranks 990/34 (32833), the reversed one on 962-976 (32840). Log: grep CRS_IncompleteLUSelect elmer.log
+[ "$ILU_ORDER_SELECT" = 1 ] && export ESS_ILU_ORDER_SELECT=1 && echo "  Stokes ILU: order chosen per rank (Linear System ILU Order Select)"
 # REVERSE_ORDER=1: the Stokes solver's node order (Elmer's reverse Cuthill-McKee) reversed ("Optimize Bandwidth
 # Reverse", Elmer patch 04: needs an Elmer built with it, ELMER_PREFIX). Partition-local ILU2 broke down in Elmer's
 # order on the seam partitions (rank 990 of 32837) and converged in the reversed one (plots/rank_matrix.py)
