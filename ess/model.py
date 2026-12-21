@@ -23,6 +23,16 @@ class ModelFailure(RuntimeError):
     """The model could not be evaluated (solver crash, non-convergence, ...)."""
 
 
+class IluTooLarge(ModelFailure):
+    """Elmer stopped because a rank's ILU factorisation exceeded its integer limit ("CRS_IncompleteLU: Number of
+    nonzeros larger than HUGE(Integer)" / "Try some cheaper preconditioner", e.g. the ILU3 of ESS_ADAPTIVE_PREC on a
+    mesh where ILU2 stalled): `ess run --remesh-auto` remeshes the run's latest checkpoint (else its start) and goes
+    on. run_dir: the failed run's directory."""
+    def __init__(self, msg, run_dir=None):
+        super().__init__(msg)
+        self.run_dir = run_dir
+
+
 class SlowStokes(ModelFailure):
     """The first Stokes linear solve of an Elmer run needed more iterations than allowed (ESS_STOKES_ITER_REMESH):
     the run was stopped so that `ess run --remesh-auto` remeshes its start state (see ElmerModel._launch)."""

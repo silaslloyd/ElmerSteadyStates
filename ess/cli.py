@@ -29,7 +29,7 @@ import numpy as np
 from .config import (build_model, continuation_options, fd_settings, load_config, map_spec, newton_options,
                      setup_logging, stability_options)
 from .continuation import BranchStore, continuation
-from .model import FixedPointProblem, SlowStokes, rms
+from .model import FixedPointProblem, IluTooLarge, SlowStokes, rms
 from .newton import newton_krylov
 from .stability import stability
 from .statefile import SavedState, find_name, load_state, save_state
@@ -766,6 +766,28 @@ def _cmd_run_once(args):
             log.info(f"run: chunk {c + 1}: sliding y bump {model.slide_ybump:.4g} -> {model.slide_ybump_end:.4g}")
         try:
             yn = prob.phi(y, p, tag=f"run{c}", want_diag=True)
+        except IluTooLarge as e:
+            # the stall's stronger preconditioner could not be built on this mesh: remesh the run's latest checkpoint
+            # (else its start state) and go on (ESS_STOKES_ITER_REMESH_MAX, default 2, such remeshes in a row)
+            if not getattr(args, "remesh_auto", False) or c > 0 or nslow >= int(os.environ.get("ESS_STOKES_ITER_REMESH_MAX") or 2):
+                raise
+            import copy
+            from .checkpoint import checkpoint_state
+            a2 = copy.copy(args)
+            ck = None
+            if e.run_dir:
+                ck = checkpoint_state(e.run_dir, args.state,
+                                      os.path.join(cfg["_work"], f"{os.path.basename(model.mesh_db)}_ckpt.npz"))
+            if ck:
+                a2.state, a2.time_offset = ck[0], ck[1]
+                if getattr(args, "warm_start", None):
+                    a2.warm_start = ck[0]
+                log.warning(f"run: {e}: remeshing its checkpoint at t = {ck[1]:g} yr (step {ck[2]} of the run)")
+            else:
+                log.warning(f"run: {e}: no checkpoint yet: remeshing the run's start state {args.state}")
+            a2.remesh_first = True
+            a2.slow_remeshes = nslow + 1
+            return _Next(a2)
         except SlowStokes as e:
             if c > 0:
                 raise

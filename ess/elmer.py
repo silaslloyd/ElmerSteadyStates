@@ -23,7 +23,7 @@ import uuid
 
 import numpy as np
 
-from .model import MapSpec, Model, ModelFailure, SlowStokes
+from .model import IluTooLarge, MapSpec, Model, ModelFailure, SlowStokes
 from .statefile import (Records, StateLayout, find_name, merge_partitions, partition_files,
                         write_state_file)
 
@@ -2339,6 +2339,9 @@ End
                                 f"({attempt + 1} of {retries}); log kept as {logf}.crash{attempt + 1}")
                     os.replace(logf, f"{logf}.crash{attempt + 1}")
                     continue
+                if "Try some cheaper preconditioner" in tail or "larger than HUGE(Integer)" in tail:
+                    raise IluTooLarge(f"{tag}: Elmer stopped: an ILU factorisation too large (CRS_IncompleteLU, "
+                                      f"after {dt:.0f} s); see {logf}", run_dir=run_dir)
                 raise ModelFailure(f"{tag}: Elmer failed (exit {ret}) after {dt:.0f} s; see {logf}"
                                    + ("\n  " + "\n  ".join(err) if err else ""))
             return dt
