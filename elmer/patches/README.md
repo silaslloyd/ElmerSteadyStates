@@ -44,3 +44,12 @@ extruded meshes, for Elmer's own parallel Krylov solvers (GCR, BiCGStab, ... wit
   rotation), so C is exactly P^T A P. Diagnostics for the first 3 applications per solve ("Linear System Column
   Coarse Diagnostics" = n): |P^T (r - A x1)| / |P^T r| (Galerkin consistency, ~1e-12), |r - A x1|/|r|, and the
   sizes of the coarse and local corrections.
+
+04-reverse-order.patch (fem/src/ElementUtils.F90, CreateMatrix): a new solver keyword
+       Optimize Bandwidth Reverse = Logical True
+  reverses the node order Elmer chose (its reverse Cuthill-McKee order, or the original one if that was rejected), for
+  that solver's matrix. Needs Optimize Bandwidth (the default). Partition-local ILU(k) depends on the elimination
+  order: on the seam partitions of the periodic gl549 strip (rank 990 of job 32837, dumped with DUMP_RANKS and tested
+  with plots/rank_matrix.py) ILU2 broke down in Elmer's order (pivot growth 1e16, 944 sign flips; GMRES no progress)
+  and converged in the reversed one (no sign flips, 29 iterations; ILU3 in Elmer's order: 221). jobs: REVERSE_ORDER=1.
+Without the keyword Elmer behaves as unpatched.

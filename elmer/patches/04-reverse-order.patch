@@ -1,0 +1,45 @@
+diff --git a/fem/src/ElementUtils.F90 b/fem/src/ElementUtils.F90
+--- a/fem/src/ElementUtils.F90
++++ b/fem/src/ElementUtils.F90
+@@ -2247,6 +2247,20 @@
+          n = OptimizeBandwidth( ListMatrixArray % Rows, Perm, InvInitialReorder, &
+                k, OptimizeBW,UseOptimized, ' ' )
+        END IF
++       ! ESS patch 04: "Optimize Bandwidth Reverse = Logical True": the node order Elmer chose (the reverse
++       ! Cuthill-McKee order, or the original one when that was rejected) reversed. Partition-local ILU(k) depends on
++       ! the elimination order: on the seam partitions of the periodic strip (rank 990 of job 32837) ILU2 broke down
++       ! in Elmer's order (pivot growth 1e16, 944 sign flips) and converged in the reversed one (29 GMRES iterations)
++       IF ( ListGetLogical( Solver % Values, 'Optimize Bandwidth Reverse', GotIt ) ) THEN
++         IF ( OptimizeBW ) THEN
++           CALL Info(Caller,'Optimize Bandwidth Reverse: the node order reversed',Level=4)
++           DO i=1,SIZE(Perm)
++             IF ( Perm(i) > 0 ) Perm(i) = k - Perm(i) + 1
++           END DO
++         ELSE
++           CALL Warn(Caller,'Optimize Bandwidth Reverse needs Optimize Bandwidth: order not reversed')
++         END IF
++       END IF
+ 
+        !------------------------------------------------------------------------------
+        ! Initialize the matrix. Multithreading only supports CRS.
+@@ -2285,6 +2299,20 @@
+          n = OptimizeBandwidth( ListMatrix, Perm, InvInitialReorder, &
+                k, OptimizeBW,UseOptimized, ' ' )
+        END IF
++       ! ESS patch 04: "Optimize Bandwidth Reverse = Logical True": the node order Elmer chose (the reverse
++       ! Cuthill-McKee order, or the original one when that was rejected) reversed. Partition-local ILU(k) depends on
++       ! the elimination order: on the seam partitions of the periodic strip (rank 990 of job 32837) ILU2 broke down
++       ! in Elmer's order (pivot growth 1e16, 944 sign flips) and converged in the reversed one (29 GMRES iterations)
++       IF ( ListGetLogical( Solver % Values, 'Optimize Bandwidth Reverse', GotIt ) ) THEN
++         IF ( OptimizeBW ) THEN
++           CALL Info(Caller,'Optimize Bandwidth Reverse: the node order reversed',Level=4)
++           DO i=1,SIZE(Perm)
++             IF ( Perm(i) > 0 ) Perm(i) = k - Perm(i) + 1
++           END DO
++         ELSE
++           CALL Warn(Caller,'Optimize Bandwidth Reverse needs Optimize Bandwidth: order not reversed')
++         END IF
++       END IF
+ 
+        !------------------------------------------------------------------------------
+        ! Initialize the matrix.
