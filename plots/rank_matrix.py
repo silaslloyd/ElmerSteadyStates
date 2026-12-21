@@ -9,6 +9,9 @@
     incomplete factorisation can approximate well;
   - the eigenvector of the smallest one: how it splits between u, v, w, p; how uniform each velocity component is
     over the block (1 = a rigid translation); how much sits on slave nodes; where it is largest;
+  - the bandwidth and profile of the matrix in the order Elmer holds it against reverse Cuthill-McKee of the same
+    matrix, and the same threshold ILU (no reordering inside it) in both orders: if Elmer's order is the problem, the
+    seam rank's GMRES count drops a lot under RCM and the other ranks' does not;
   - an incomplete factorisation's quality on that block (scipy's threshold ILU, the same parameters for every file):
     GMRES iterations to 1e-6 with it, and the residual after 50.
 
@@ -18,6 +21,7 @@ import sys
 
 import numpy as np
 import scipy.sparse as sp
+import scipy.sparse.csgraph  # noqa: F401  (sp.csgraph)
 import scipy.sparse.linalg as sla
 
 
@@ -47,6 +51,36 @@ def report(path):
           f"x {d['X'].min() / 1e3:.1f}..{d['X'].max() / 1e3:.1f} km, y {d['Y'].min() / 1e3:.1f}..{d['Y'].max() / 1e3:.1f} km")
     asym = abs(A - A.T).sum() / max(abs(A).sum(), 1e-300)
     print(f"   asymmetry |A - A^T| / |A| {asym:.3e}")
+    ii, jj = A.nonzero()
+    bw = np.abs(ii - jj)
+    prof = np.zeros(n, int)
+    np.maximum.at(prof, ii, ii - np.minimum(ii, jj))
+    sl_rows = np.nonzero(d["sl"])[0]
+    print(f"   Elmer's ordering: bandwidth {bw.max()}, mean |i-j| {bw.mean():.0f}, profile {prof.sum():.3e}"
+          + (f"; entries in slave rows: mean |i-j| {np.abs(ii - jj)[np.isin(ii, sl_rows)].mean():.0f}" if len(sl_rows) else ""))
+    perm = sp.csgraph.reverse_cuthill_mckee(A + A.T, symmetric_mode=True)
+    Ar = A[perm][:, perm]
+    ir, jr = Ar.nonzero()
+    pr = np.zeros(n, int)
+    np.maximum.at(pr, ir, ir - np.minimum(ir, jr))
+    print(f"   RCM of this matrix:  bandwidth {np.abs(ir - jr).max()}, profile {pr.sum():.3e} "
+          f"(profile ratio Elmer/RCM {prof.sum() / max(pr.sum(), 1):.2f})")
+    for name, M_, P_ in (("Elmer's ordering", A, None), ("RCM", Ar, perm)):   # same threshold ILU, natural order
+        try:
+            il = sla.spilu(M_.tocsc(), drop_tol=1e-4, fill_factor=10, permc_spec="NATURAL")
+            rhs = d["b"] if P_ is None else d["b"][P_]
+            it = [0]
+            def cb(r):
+                it[0] += 1
+            Mop = sla.LinearOperator(M_.shape, matvec=il.solve, dtype=float)
+            try:
+                sla.gmres(M_, rhs, M=Mop, rtol=1e-5, restart=250, maxiter=8, callback=cb, callback_type="pr_norm")
+            except TypeError:
+                sla.gmres(M_, rhs, M=Mop, tol=1e-5, restart=250, maxiter=8, callback=cb, callback_type="pr_norm")
+            print(f"   whole local matrix, threshold ILU in {name}: factor nnz {il.L.nnz + il.U.nnz}, "
+                  f"GMRES iterations to 1e-5 {it[0]}")
+        except Exception as ex:
+            print(f"   whole local matrix, threshold ILU in {name}: failed ({type(ex).__name__}: {ex})")
     keep = np.nonzero(~d["sh"])[0]                       # the block-Jacobi subdomain: unshared rows and columns
     B = A[keep][:, keep].tocsc()
     dg = np.abs(B.diagonal())
