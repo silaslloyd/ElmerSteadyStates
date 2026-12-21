@@ -633,6 +633,13 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER :: pfR, pfL, pfL2, pfK, pfM, pfPos, pfQ
   REAL(KIND=dp) :: pfC, pfAkk, nFold, nFoldMiss, nCon
   LOGICAL, SAVE :: foldReported = .FALSE.
+  ! "FS SSA Seam Preconditioning" = String "ILU3" (ESS_SEAM_PREC): the ranks holding periodic slave nodes (a stretch
+  ! of the seam, both sides) factorise with this instead of the solver's preconditioner; the others keep it. Every
+  ! ILU2 stall so far sat in such a partition (6 of 6, against ~8% of partitions), and ILU3 cleared it there.
+  CHARACTER(:), ALLOCATABLE :: seamPrec
+  LOGICAL :: gotSeam
+  LOGICAL, SAVE :: seamSet = .FALSE.
+  REAL(KIND=dp) :: nSeam, nSeamAll
 !------------------------------------------------------------------------------
   FSSSALinsolve = 0
   Mesh => Solver % Mesh
@@ -905,6 +912,22 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     gotReb = .FALSE.                          ! the adaptive levels replace the forced-rebuild preconditioner
   ELSE
     precReb = ListGetString( Solver % Values, 'FS SSA Rebuild Preconditioning', gotReb )
+  END IF
+  seamPrec = ListGetString( Solver % Values, 'FS SSA Seam Preconditioning', gotSeam )
+  IF ( gotSeam .AND. .NOT. seamSet ) THEN
+    seamSet = .TRUE.
+    nSeam = 0.0_dp
+    IF ( COUNT( pCnt > 0 ) > 0 ) THEN
+      CALL ListAddString( Solver % Values, 'Linear System Preconditioning', TRIM( seamPrec ) )
+      CALL FreeILU( Mloc )
+      rebuild = .TRUE.
+      nSeam = 1.0_dp
+    END IF
+    nSeamAll = nSeam
+    IF ( ParEnv % PEs > 1 ) nSeamAll = ParallelReduction( nSeam )
+    WRITE( Message, '(A,A,A,I0,A)' ) 'seam preconditioning: ', TRIM( seamPrec ), ' on the ', NINT( nSeamAll ), &
+        ' ranks holding periodic slave nodes'
+    CALL Info( 'FSSSALinsolve', Message, Level=3 )
   END IF
   IF ( gotReb ) THEN
     IF ( LEN_TRIM( precOwn ) == 0 ) precOwn = ListGetString( Solver % Values, 'Linear System Preconditioning', Found )

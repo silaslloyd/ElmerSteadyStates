@@ -1560,6 +1560,10 @@ End
             # each solve (FSSSALinsolve; an exact rewrite; the unit constraint rows no longer pivot the ILU)
             if os.environ.get("ESS_FOLD_PERIODIC") == "1":
                 sec += "\n  FS SSA Fold Periodic Columns = Logical True"
+            # ESS_SEAM_PREC=ILU3 (jobs SEAM_PREC): the ranks holding periodic slave nodes factorise with this
+            sp_ = os.environ.get("ESS_SEAM_PREC")
+            if sp_:
+                sec += f'\n  FS SSA Seam Preconditioning = String "{sp_}"'
             mst = os.environ.get("ESS_MATRIX_STATS")
             if mst == "stall":
                 sec += "\n  FS SSA Matrix Stats On Stall = Logical True"
