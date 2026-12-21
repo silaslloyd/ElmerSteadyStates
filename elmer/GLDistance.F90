@@ -631,6 +631,11 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER(KIND=8) :: dgIluNnz
   TYPE(Matrix_t), POINTER :: dgM
   INTEGER :: dgSl, dgRep
+  ! "FS SSA ILU Pivot Fix" (ESS_ILU_PIVOT_FIX): an ILU pivot whose sign differs from its row's diagonal (the factor
+  ! turned indefinite there: 38 such pivots in the rank where ILU2 stalled, 0 in the median rank) is replaced by the
+  ! row's own diagonal, every solve, in this rank's factors (the preconditioner only; the system is untouched)
+  INTEGER :: pvI
+  REAL(KIND=dp) :: pvA, pvP, pvN, pvNall
   INTEGER :: msN, msRows, msMax, msLong, msNode, msImax, msK, msJ
   INTEGER(KIND=8) :: msNnz
   REAL(KIND=dp) :: msMean
@@ -879,6 +884,27 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   IF ( ASSOCIATED( A % ParMatrix ) ) THEN
     IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix ) ) THEN
       IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix % InsideMatrix ) ) Mloc => A % ParMatrix % SplittedMatrix % InsideMatrix
+    END IF
+  END IF
+  IF ( ListGetLogical( Solver % Values, 'FS SSA ILU Pivot Fix', Found ) ) THEN
+    pvN = 0.0_dp
+    IF ( ASSOCIATED( Mloc % ILUValues ) .AND. ASSOCIATED( Mloc % ILUDiag ) ) THEN
+      DO pvI = 1, MIN( Mloc % NumberOfRows, SIZE( Mloc % ILUDiag ) )
+        IF ( Mloc % ILUDiag(pvI) <= 0 .OR. Mloc % Diag(pvI) <= 0 ) CYCLE
+        pvA = Mloc % Values( Mloc % Diag(pvI) )
+        pvP = Mloc % ILUValues( Mloc % ILUDiag(pvI) )        ! Elmer keeps the inverted pivot
+        IF ( pvA /= 0.0_dp .AND. pvP /= 0.0_dp .AND. pvA * pvP < 0.0_dp ) THEN
+          Mloc % ILUValues( Mloc % ILUDiag(pvI) ) = 1.0_dp / pvA
+          pvN = pvN + 1.0_dp
+        END IF
+      END DO
+    END IF
+    pvNall = pvN
+    IF ( ParEnv % PEs > 1 ) pvNall = ParallelReduction( pvN )
+    IF ( pvNall > 0.0_dp ) THEN
+      WRITE( Message, '(A,I0,A)' ) 'ILU pivot fix: ', NINT( pvNall ), &
+          ' sign-flipped pivots replaced by their rows'' diagonals (all ranks)'
+      CALL Info( 'FSSSALinsolve', Message, Level=3 )
     END IF
   END IF
   adaStr = ListGetString( Solver % Values, 'FS SSA Adaptive Preconditioning', gotAda )

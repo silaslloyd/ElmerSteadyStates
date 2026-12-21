@@ -1568,6 +1568,9 @@ End
                 sec += f'\n  FS SSA Seam Preconditioning = String "{sp_}"'
             # ESS_DIAGNOSTICS=K (jobs DIAGNOSTICS): every rank's matrix, diagonals, ILU pivots and elements on the
             # first K solves of each run and after each stalled solve ("MatrixStats:" / "Diagnostics:" lines)
+            # ESS_ILU_PIVOT_FIX=1 (jobs ILU_PIVOT_FIX): sign-flipped ILU pivots replaced by their rows' diagonals
+            if os.environ.get("ESS_ILU_PIVOT_FIX") == "1":
+                sec += "\n  FS SSA ILU Pivot Fix = Logical True"
             dgk = os.environ.get("ESS_DIAGNOSTICS")
             if dgk:
                 sec += f"\n  FS SSA Diagnostics = Integer {int(dgk)}"
