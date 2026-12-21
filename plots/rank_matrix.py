@@ -17,12 +17,15 @@
 
     python3 plots/rank_matrix.py RUNDIR/stokes_rank990_2.bin RUNDIR/stokes_rank500_2.bin ...
 """
+import functools
 import sys
 
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.csgraph  # noqa: F401  (sp.csgraph)
 import scipy.sparse.linalg as sla
+
+print = functools.partial(print, flush=True)   # noqa: A001  (piped to tee: show each line as it comes)
 
 
 def read(path):
