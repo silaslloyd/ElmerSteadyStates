@@ -18,6 +18,7 @@
     python3 plots/rank_matrix.py [--no-eig] RUNDIR/stokes_rank990_2.bin RUNDIR/stokes_rank500_2.bin ...
 """
 import functools
+import time
 import sys
 
 import numpy as np
@@ -134,27 +135,33 @@ def report(path):
 
 
 def ilu_test(name, M, rhs, diag_ref=None):
-    """Elmer-like: no pivoting, natural order; report pivots and GMRES iterations (restart 250, to 1e-5)."""
+    """Elmer-like: no pivoting, natural order; report pivots, and GMRES (one cycle of ITS iterations, no restart):
+    the relative residual reached, and the iteration that first reached 1e-5 if any."""
+    t0 = time.time()
+    print(f"   {name}: factorising ...")
     try:
         il = sla.spilu(M.tocsc(), drop_tol=1e-4, fill_factor=10, permc_spec="NATURAL", diag_pivot_thresh=0.0,
                        options=dict(SymmetricMode=True))
     except Exception as ex:
-        print(f"   {name}: ILU failed ({type(ex).__name__}: {ex})")
+        print(f"   {name}: ILU failed ({type(ex).__name__}: {ex}) after {time.time() - t0:.0f} s")
         return
     u = il.U.diagonal()
     flips = int(np.sum(np.sign(u) != np.sign(diag_ref))) if diag_ref is not None else -1
     rel = np.abs(u) / np.maximum(np.abs(diag_ref), 1e-300) if diag_ref is not None else np.abs(u)
-    it = [0]
-    def cb(r):
-        it[0] += 1
+    print(f"   {name}: factor nnz {il.L.nnz + il.U.nnz} ({time.time() - t0:.0f} s), pivots |u_ii|/|a_ii| min "
+          f"{rel.min():.2e}, below 1e-3 {int(np.sum(rel < 1e-3))}, sign flips {flips}; GMRES ({ITS} iterations) ...")
+    res = []
     Mop = sla.LinearOperator(M.shape, matvec=il.solve, dtype=float)
+    t1 = time.time()
     try:
-        sla.gmres(M, rhs, M=Mop, rtol=1e-5, restart=250, maxiter=8, callback=cb, callback_type="pr_norm")
+        xs, _ = sla.gmres(M, rhs, M=Mop, rtol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
     except TypeError:
-        sla.gmres(M, rhs, M=Mop, tol=1e-5, restart=250, maxiter=8, callback=cb, callback_type="pr_norm")
-    print(f"   {name}: factor nnz {il.L.nnz + il.U.nnz}, pivots |u_ii|/|a_ii| min {rel.min():.2e}, "
-          f"below 1e-3 {int(np.sum(rel < 1e-3))}, sign flips {flips}; GMRES iterations to 1e-5 {it[0]}"
-          + (" (cap)" if it[0] >= 2000 else ""))
+        xs, _ = sla.gmres(M, rhs, M=Mop, tol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
+    res = np.array(res)
+    true = np.linalg.norm(rhs - M @ xs) / max(np.linalg.norm(rhs), 1e-300)
+    marks = "  ".join(f"{k}: {res[k - 1]:.1e}" for k in (10, 50, 100, 200, 300, 500) if k <= len(res))
+    print(f"   {name}: GMRES {len(res)} iterations{' (cap)' if len(res) >= ITS else ' (converged)'}, true |b-Ax|/|b| "
+          f"{true:.1e} ({time.time() - t1:.0f} s); preconditioned residual at {marks}")
 
 
 def seam_tests(d):
@@ -229,10 +236,11 @@ def seam_tests(d):
 
 
 NO_EIG = "--no-eig" in sys.argv
+ITS = next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--its=")), 300)
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    for p in [a for a in sys.argv[1:] if a != "--no-eig"]:
+    for p in [a for a in sys.argv[1:] if not a.startswith("--")]:
         report(p)
