@@ -355,6 +355,8 @@ export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}
 # MATRIX_STATS=K: every rank prints its Stokes matrix's size and longest row on the first K solves (MatrixStats: lines);
 # MATRIX_STATS=stall: once at each stall (the solve after ADAPTIVE_PREC stepped up), for production runs
 [ -n "$MATRIX_STATS" ] && export ESS_MATRIX_STATS=$MATRIX_STATS
+# FOLD_PERIODIC=1: the periodic slave unknowns' columns folded into their masters before each Stokes solve (FSSSALinsolve)
+[ "$FOLD_PERIODIC" = 1 ] && export ESS_FOLD_PERIODIC=1 && echo "  periodic slave columns folded into their masters"
 [ -n "$ADAPTIVE_PREC" ] && export ESS_ADAPTIVE_PREC=$ADAPTIVE_PREC && echo "  adaptive Stokes preconditioner: $ADAPTIVE_PREC"
 [ -n "$ADAPTIVE_PREC_FACTOR" ] && export ESS_ADAPTIVE_PREC_FACTOR=$ADAPTIVE_PREC_FACTOR
 export ESS_RUN_LABEL=${ESS_RUN_LABEL:-job${SLURM_JOB_ID:-local}}   # run directories named by job (jobs/watch_run.sh)

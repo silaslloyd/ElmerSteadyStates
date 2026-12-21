@@ -1556,6 +1556,10 @@ End
             # or unconverged solve, back to the first after 200 easy ones (FSSSALinsolve; needs Linear System Timing)
             # ESS_MATRIX_STATS=K (jobs MATRIX_STATS): every rank prints its Stokes matrix's rows, nonzeros and longest row
             # on the first K solves ("MatrixStats:" lines in elmer.log; FSSSALinsolve)
+            # ESS_FOLD_PERIODIC=1 (jobs FOLD_PERIODIC): the periodic slave columns folded into their masters before
+            # each solve (FSSSALinsolve; an exact rewrite; the unit constraint rows no longer pivot the ILU)
+            if os.environ.get("ESS_FOLD_PERIODIC") == "1":
+                sec += "\n  FS SSA Fold Periodic Columns = Logical True"
             mst = os.environ.get("ESS_MATRIX_STATS")
             if mst == "stall":
                 sec += "\n  FS SSA Matrix Stats On Stall = Logical True"

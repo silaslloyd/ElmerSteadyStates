@@ -621,6 +621,18 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   REAL(KIND=dp) :: msMean
   TYPE(Matrix_t), POINTER :: msM
   CHARACTER(LEN=8) :: msWhat
+  ! "FS SSA Fold Periodic Columns" (ESS_FOLD_PERIODIC): Elmer writes each periodic slave unknown's row as the
+  ! constraint -u_s + sum_m w_m u_m = 0 with coefficients of size 1 (SetPeriodicBoundariesPass2), among Stokes rows
+  ! many orders of magnitude larger, while the rows around the slave still couple to u_s with their full Stokes
+  ! entries. A partition-local ILU eliminating u_s divides by that unit pivot and drops the huge fill it makes:
+  ! a poor preconditioner exactly in the partitions holding the seam. Folding substitutes u_s = sum_m w_m u_m into
+  ! every other row (each entry in a slave column moved to the master columns of the same row, by the constraint
+  ! row's own coefficients), an exact rewrite of the same system: no row but the constraint itself refers to u_s.
+  LOGICAL, ALLOCATABLE :: isCon(:)
+  LOGICAL :: cOk, cAny, fAll
+  INTEGER :: fr, fl, fl2, fk, fm, fpos, fq
+  REAL(KIND=dp) :: fc, fakk, nFold, nFoldMiss, nCon
+  LOGICAL, SAVE :: foldReported = .FALSE.
 !------------------------------------------------------------------------------
   FSSSALinsolve = 0
   Mesh => Solver % Mesh
@@ -1171,6 +1183,66 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
         NINT(nside), ' (wall or seam faces, not the interface)'
     CALL Info( 'FSSSALinsolve', Message, Level=3 )
   END IF
+  IF ( ListGetLogical( Solver % Values, 'FS SSA Fold Periodic Columns', Found ) ) THEN
+    fr = A % NumberOfRows
+    ALLOCATE( isCon(fr) )
+    isCon = .FALSE.
+    DO i = 1, MIN( nn, SIZE( Perm ) )          ! the periodic slave nodes' constraint rows (coefficients of size <= 1)
+      IF ( pCnt(i) <= 0 .OR. Perm(i) <= 0 ) CYCLE
+      DO j = 1, DOFs
+        fk = DOFs * (Perm(i) - 1) + j
+        IF ( fk > fr ) CYCLE
+        cOk = .TRUE.; cAny = .FALSE.
+        DO fl = A % Rows(fk), A % Rows(fk+1) - 1
+          IF ( ABS( A % Values(fl) ) > 1.0_dp + 1.0e-9_dp ) cOk = .FALSE.
+          IF ( A % Cols(fl) /= fk .AND. A % Values(fl) /= 0.0_dp ) cAny = .TRUE.
+        END DO
+        IF ( cOk .AND. cAny .AND. A % Values( A % Diag(fk) ) /= 0.0_dp ) isCon(fk) = .TRUE.
+      END DO
+    END DO
+    nFold = 0.0_dp; nFoldMiss = 0.0_dp; nCon = REAL( COUNT( isCon ), dp )
+    DO fq = 1, fr
+      IF ( isCon(fq) ) CYCLE
+      DO fl = A % Rows(fq), A % Rows(fq+1) - 1
+        fk = A % Cols(fl)
+        IF ( fk <= 0 .OR. fk > fr ) CYCLE
+        IF ( .NOT. isCon(fk) ) CYCLE
+        fc = A % Values(fl)
+        IF ( fc == 0.0_dp ) CYCLE
+        fAll = .TRUE.                          ! every master column of u_s present in this row's pattern
+        DO fl2 = A % Rows(fk), A % Rows(fk+1) - 1
+          fm = A % Cols(fl2)
+          IF ( fm == fk .OR. A % Values(fl2) == 0.0_dp ) CYCLE
+          IF ( rowPos( fq, fm ) == 0 ) fAll = .FALSE.
+        END DO
+        IF ( .NOT. fAll ) THEN
+          nFoldMiss = nFoldMiss + 1.0_dp
+          CYCLE
+        END IF
+        fakk = A % Values( A % Diag(fk) )
+        DO fl2 = A % Rows(fk), A % Rows(fk+1) - 1
+          fm = A % Cols(fl2)
+          IF ( fm == fk .OR. A % Values(fl2) == 0.0_dp ) CYCLE
+          fpos = rowPos( fq, fm )
+          A % Values(fpos) = A % Values(fpos) - fc * A % Values(fl2) / fakk
+        END DO
+        A % Values(fl) = 0.0_dp
+        nFold = nFold + 1.0_dp
+      END DO
+    END DO
+    DEALLOCATE( isCon )
+    IF ( .NOT. foldReported ) THEN
+      IF ( ParEnv % PEs > 1 ) THEN
+        nFold = ParallelReduction( nFold ); nFoldMiss = ParallelReduction( nFoldMiss ); nCon = ParallelReduction( nCon )
+      END IF
+      WRITE( Message, '(A,I0,A,I0,A,I0,A)' ) 'periodic columns folded: ', NINT(nFold), &
+          ' slave-column entries moved to their masters (', NINT(nCon), ' constraint rows, all ranks); ', &
+          NINT(nFoldMiss), ' not folded (a master missing from the row)'
+      CALL Info( 'FSSSALinsolve', Message, Level=3 )
+      foldReported = .TRUE.
+    END IF
+  END IF
+
   IF ( .NOT. Reported ) THEN
     ! totals over all ranks (the interface usually lies on a few ranks only)
     fsum = REAL( nfaces, dp )
@@ -1293,6 +1365,18 @@ CONTAINS
     cr(3) = a1(1)*a2(2) - a1(2)*a2(1)
   END FUNCTION essCross
 !------------------------------------------------------------------------------
+
+  ! the position of column c in row r of A (0: not in the pattern)
+  INTEGER FUNCTION rowPos( r, c )
+    INTEGER :: r, c, q
+    rowPos = 0
+    DO q = A % Rows(r), A % Rows(r+1) - 1
+      IF ( A % Cols(q) == c ) THEN
+        rowPos = q
+        RETURN
+      END IF
+    END DO
+  END FUNCTION rowPos
 
   ! drop a matrix's ILU factors and fill pattern (the pattern arrays only where they are not the matrix's own)
   SUBROUTINE FreeILU( M )
