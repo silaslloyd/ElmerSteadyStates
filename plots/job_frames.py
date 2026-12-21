@@ -112,7 +112,9 @@ def main():
             ls_ = []
         for q, d in enumerate(dirs):
             ts = start_time(d)
-            if ts is None and ls_:
+            if ls_ and (ts is None or (ts == 0.0 and ls_[q] != 0.0)):
+                # the job log's start line: parameters.lua's ess_t_start was 0 for runs whose model had no
+                # sea-level / accumulation schedule (ess/cli.py set model.time_offset only for those; fixed 21 Dec)
                 ts = ls_[q]
             off = ts if ts is not None else off
             ln = run_length(d)

@@ -568,6 +568,7 @@ def _cmd_run_once(args):
         args.t_end_abs = t_off + args.chunks * prob.spec.horizon
     if t_off and prob.spec.dt:              # a continuation (after a remesh): outputs on the whole run's step count
         model.step_offset = int(round(t_off / prob.spec.dt))
+    model.time_offset = t_off               # parameters.lua ess_t_start (plots/job_frames.py), also without schedules
     log.info(f"run: dt = {prob.spec.dt:g}, {prob.spec.n_steps} steps per chunk, "
              f"rock heat capacity x {prob.spec.rock_heat_capacity:g}"
              + (", grounding line by contact every step (--gl contact)" if contact else ""))
