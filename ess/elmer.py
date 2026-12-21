@@ -1571,6 +1571,9 @@ End
             # ESS_ILU_PIVOT_FIX=1 (jobs ILU_PIVOT_FIX): sign-flipped ILU pivots replaced by their rows' diagonals
             if os.environ.get("ESS_ILU_PIVOT_FIX") == "1":
                 sec += "\n  FS SSA ILU Pivot Fix = Logical True"
+            dpr = os.environ.get("ESS_DUMP_RANKS")       # ESS_DUMP_RANKS="990 500" (jobs DUMP_RANKS): those ranks' systems
+            if dpr:
+                sec += f'\n  FS SSA Dump Ranks = String "{" ".join(re.split(r"[ ,:;]+", dpr.strip()))}"'
             dgk = os.environ.get("ESS_DIAGNOSTICS")
             if dgk:
                 sec += f"\n  FS SSA Diagnostics = Integer {int(dgk)}"

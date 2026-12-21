@@ -355,6 +355,9 @@ export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}
 # MATRIX_STATS=K: every rank prints its Stokes matrix's size and longest row on the first K solves (MatrixStats: lines);
 # MATRIX_STATS=stall: once at each stall (the solve after ADAPTIVE_PREC stepped up), for production runs
 [ -n "$MATRIX_STATS" ] && export ESS_MATRIX_STATS=$MATRIX_STATS
+# DUMP_RANKS="990 500" (with DIAGNOSTICS): those ranks write their local Stokes system at the 2nd diagnostics solve and
+# at the first stall (stokes_rank<R>_<k>.bin in the run directory; plots/rank_matrix.py)
+[ -n "$DUMP_RANKS" ] && export ESS_DUMP_RANKS="$DUMP_RANKS" && echo "  dump the Stokes systems of ranks $DUMP_RANKS"
 # ILU_PIVOT_FIX=1: an ILU pivot whose sign differs from its row's diagonal replaced by that diagonal (FSSSALinsolve)
 [ "$ILU_PIVOT_FIX" = 1 ] && export ESS_ILU_PIVOT_FIX=1 && echo "  ILU pivot fix: sign-flipped pivots replaced by the diagonal"
 # DIAGNOSTICS=K: every rank's matrix size, diagonals, ILU pivots and element shapes on the first K Stokes solves of

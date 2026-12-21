@@ -637,6 +637,16 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   ! Replacing it by the whole diagonal (up to 1e6 times the pivot's size: pivots are mostly far below their
   ! diagonals) made rank 990 worse (job 32834)
   INTEGER :: pvI
+  ! "FS SSA Dump Ranks" = String "990 500" (ESS_DUMP_RANKS): these ranks write their whole local Stokes system (CRS
+  ! matrix, b, x, each row's node position, slave and shared flags) to stokes_rank<R>_<k>.bin in the run directory,
+  ! at the second diagnostics solve and at the first stall (plots/rank_matrix.py reads them)
+  CHARACTER(:), ALLOCATABLE :: dpStr
+  INTEGER :: dpU, dpR, dpJ, dpD, dpRow, dpI0, dpI1
+  INTEGER, SAVE :: dpCount = 0
+  LOGICAL :: dpMe, gotDp
+  REAL(KIND=dp), ALLOCATABLE :: dpX(:), dpY(:), dpZ(:)
+  INTEGER, ALLOCATABLE :: dpSl(:), dpSh(:)
+  CHARACTER(LEN=64) :: dpName
   REAL(KIND=dp) :: pvA, pvP, pvN, pvNall
   INTEGER :: msN, msRows, msMax, msLong, msNode, msImax, msK, msJ
   INTEGER(KIND=8) :: msNnz
@@ -736,6 +746,23 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
       END IF
     END DO
     IF ( dgOn ) CALL essDiagnostics()
+    dpStr = ListGetString( Solver % Values, 'FS SSA Dump Ranks', gotDp )
+    IF ( gotDp .AND. dpCount < 2 .AND. ( msCall == 2 .OR. dgStall ) ) THEN
+      dpCount = dpCount + 1
+      dpMe = .FALSE.                           ! is this rank in the list
+      dpI0 = 1
+      DO WHILE ( dpI0 <= LEN_TRIM( dpStr ) )
+        IF ( dpStr(dpI0:dpI0) == ' ' ) THEN
+          dpI0 = dpI0 + 1; CYCLE
+        END IF
+        dpI1 = INDEX( dpStr(dpI0:), ' ' )
+        dpI1 = MERGE( LEN_TRIM( dpStr ), dpI0 + dpI1 - 2, dpI1 == 0 )
+        READ( dpStr(dpI0:dpI1), * ) dpR
+        IF ( dpR == ParEnv % MyPE ) dpMe = .TRUE.
+        dpI0 = dpI1 + 1
+      END DO
+      IF ( dpMe ) CALL essDumpSystem()
+    END IF
   END IF
 
   IF ( ListGetLogical( Solver % Values, 'FS SSA Rotate Guess', Found ) ) THEN
@@ -1449,6 +1476,35 @@ CONTAINS
     cr(3) = a1(1)*a2(2) - a1(2)*a2(1)
   END FUNCTION essCross
 !------------------------------------------------------------------------------
+
+  SUBROUTINE essDumpSystem()
+    ALLOCATE( dpX(n), dpY(n), dpZ(n), dpSl(n), dpSh(n) )
+    dpX = 0.0_dp; dpY = 0.0_dp; dpZ = 0.0_dp; dpSl = 0; dpSh = 0
+    DO dpJ = 1, MIN( SIZE( Perm ), Mesh % NumberOfNodes )
+      IF ( Perm(dpJ) <= 0 ) CYCLE
+      DO dpD = 1, DOFs
+        dpRow = DOFs * (Perm(dpJ) - 1) + dpD
+        IF ( dpRow > n ) CYCLE
+        dpX(dpRow) = Mesh % Nodes % x(dpJ); dpY(dpRow) = Mesh % Nodes % y(dpJ); dpZ(dpRow) = Mesh % Nodes % z(dpJ)
+        IF ( ALLOCATED( pCnt ) ) THEN
+          IF ( dpJ <= SIZE( pCnt ) ) THEN
+            IF ( pCnt(dpJ) > 0 ) dpSl(dpRow) = 1
+          END IF
+        END IF
+        IF ( ParEnv % PEs > 1 ) THEN
+          IF ( SIZE( Mesh % ParallelInfo % NeighbourList(dpJ) % Neighbours ) > 1 ) dpSh(dpRow) = 1
+        END IF
+      END DO
+    END DO
+    WRITE( dpName, '(A,I0,A,I0,A)' ) 'stokes_rank', ParEnv % MyPE, '_', dpCount, '.bin'
+    OPEN( NEWUNIT=dpU, FILE=TRIM(dpName), ACCESS='STREAM', FORM='UNFORMATTED', STATUS='REPLACE' )
+    WRITE( dpU ) n, A % Rows(n+1) - 1, DOFs, msCall
+    WRITE( dpU ) A % Rows(1:n+1), A % Cols(1:A % Rows(n+1)-1), A % Values(1:A % Rows(n+1)-1)
+    WRITE( dpU ) b(1:n), x(1:n), dpX, dpY, dpZ, dpSl, dpSh
+    CLOSE( dpU )
+    WRITE( *, '(A,I0,A,A)' ) 'FSSSALinsolve: rank ', ParEnv % MyPE, ' wrote its Stokes system to ', TRIM(dpName)
+    DEALLOCATE( dpX, dpY, dpZ, dpSl, dpSh )
+  END SUBROUTINE essDumpSystem
 
   SUBROUTINE essDiagnostics()
     ! the rows' diagonals (local block; rows of nodes, momentum and continuity alike)
