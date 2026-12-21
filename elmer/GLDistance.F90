@@ -1491,8 +1491,10 @@ CONTAINS
             IF ( pCnt(dpJ) > 0 ) dpSl(dpRow) = 1
           END IF
         END IF
-        IF ( ParEnv % PEs > 1 ) THEN
-          IF ( SIZE( Mesh % ParallelInfo % NeighbourList(dpJ) % Neighbours ) > 1 ) dpSh(dpRow) = 1
+        IF ( ParEnv % PEs > 1 .AND. ASSOCIATED( Mesh % ParallelInfo % NeighbourList ) ) THEN
+          IF ( ASSOCIATED( Mesh % ParallelInfo % NeighbourList(dpJ) % Neighbours ) ) THEN
+            IF ( SIZE( Mesh % ParallelInfo % NeighbourList(dpJ) % Neighbours ) > 1 ) dpSh(dpRow) = 1
+          END IF
         END IF
       END DO
     END DO
