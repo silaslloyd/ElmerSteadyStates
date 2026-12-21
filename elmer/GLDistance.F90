@@ -630,8 +630,8 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   ! row's own coefficients), an exact rewrite of the same system: no row but the constraint itself refers to u_s.
   LOGICAL, ALLOCATABLE :: isCon(:)
   LOGICAL :: cOk, cAny, fAll
-  INTEGER :: fr, fl, fl2, fk, fm, fpos, fq
-  REAL(KIND=dp) :: fc, fakk, nFold, nFoldMiss, nCon
+  INTEGER :: pfR, pfL, pfL2, pfK, pfM, pfPos, pfQ
+  REAL(KIND=dp) :: pfC, pfAkk, nFold, nFoldMiss, nCon
   LOGICAL, SAVE :: foldReported = .FALSE.
 !------------------------------------------------------------------------------
   FSSSALinsolve = 0
@@ -1184,49 +1184,49 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     CALL Info( 'FSSSALinsolve', Message, Level=3 )
   END IF
   IF ( ListGetLogical( Solver % Values, 'FS SSA Fold Periodic Columns', Found ) ) THEN
-    fr = A % NumberOfRows
-    ALLOCATE( isCon(fr) )
+    pfR = A % NumberOfRows
+    ALLOCATE( isCon(pfR) )
     isCon = .FALSE.
     DO i = 1, MIN( nn, SIZE( Perm ) )          ! the periodic slave nodes' constraint rows (coefficients of size <= 1)
       IF ( pCnt(i) <= 0 .OR. Perm(i) <= 0 ) CYCLE
       DO j = 1, DOFs
-        fk = DOFs * (Perm(i) - 1) + j
-        IF ( fk > fr ) CYCLE
+        pfK = DOFs * (Perm(i) - 1) + j
+        IF ( pfK > pfR ) CYCLE
         cOk = .TRUE.; cAny = .FALSE.
-        DO fl = A % Rows(fk), A % Rows(fk+1) - 1
-          IF ( ABS( A % Values(fl) ) > 1.0_dp + 1.0e-9_dp ) cOk = .FALSE.
-          IF ( A % Cols(fl) /= fk .AND. A % Values(fl) /= 0.0_dp ) cAny = .TRUE.
+        DO pfL = A % Rows(pfK), A % Rows(pfK+1) - 1
+          IF ( ABS( A % Values(pfL) ) > 1.0_dp + 1.0e-9_dp ) cOk = .FALSE.
+          IF ( A % Cols(pfL) /= pfK .AND. A % Values(pfL) /= 0.0_dp ) cAny = .TRUE.
         END DO
-        IF ( cOk .AND. cAny .AND. A % Values( A % Diag(fk) ) /= 0.0_dp ) isCon(fk) = .TRUE.
+        IF ( cOk .AND. cAny .AND. A % Values( A % Diag(pfK) ) /= 0.0_dp ) isCon(pfK) = .TRUE.
       END DO
     END DO
     nFold = 0.0_dp; nFoldMiss = 0.0_dp; nCon = REAL( COUNT( isCon ), dp )
-    DO fq = 1, fr
-      IF ( isCon(fq) ) CYCLE
-      DO fl = A % Rows(fq), A % Rows(fq+1) - 1
-        fk = A % Cols(fl)
-        IF ( fk <= 0 .OR. fk > fr ) CYCLE
-        IF ( .NOT. isCon(fk) ) CYCLE
-        fc = A % Values(fl)
-        IF ( fc == 0.0_dp ) CYCLE
+    DO pfQ = 1, pfR
+      IF ( isCon(pfQ) ) CYCLE
+      DO pfL = A % Rows(pfQ), A % Rows(pfQ+1) - 1
+        pfK = A % Cols(pfL)
+        IF ( pfK <= 0 .OR. pfK > pfR ) CYCLE
+        IF ( .NOT. isCon(pfK) ) CYCLE
+        pfC = A % Values(pfL)
+        IF ( pfC == 0.0_dp ) CYCLE
         fAll = .TRUE.                          ! every master column of u_s present in this row's pattern
-        DO fl2 = A % Rows(fk), A % Rows(fk+1) - 1
-          fm = A % Cols(fl2)
-          IF ( fm == fk .OR. A % Values(fl2) == 0.0_dp ) CYCLE
-          IF ( rowPos( fq, fm ) == 0 ) fAll = .FALSE.
+        DO pfL2 = A % Rows(pfK), A % Rows(pfK+1) - 1
+          pfM = A % Cols(pfL2)
+          IF ( pfM == pfK .OR. A % Values(pfL2) == 0.0_dp ) CYCLE
+          IF ( rowPos( pfQ, pfM ) == 0 ) fAll = .FALSE.
         END DO
         IF ( .NOT. fAll ) THEN
           nFoldMiss = nFoldMiss + 1.0_dp
           CYCLE
         END IF
-        fakk = A % Values( A % Diag(fk) )
-        DO fl2 = A % Rows(fk), A % Rows(fk+1) - 1
-          fm = A % Cols(fl2)
-          IF ( fm == fk .OR. A % Values(fl2) == 0.0_dp ) CYCLE
-          fpos = rowPos( fq, fm )
-          A % Values(fpos) = A % Values(fpos) - fc * A % Values(fl2) / fakk
+        pfAkk = A % Values( A % Diag(pfK) )
+        DO pfL2 = A % Rows(pfK), A % Rows(pfK+1) - 1
+          pfM = A % Cols(pfL2)
+          IF ( pfM == pfK .OR. A % Values(pfL2) == 0.0_dp ) CYCLE
+          pfPos = rowPos( pfQ, pfM )
+          A % Values(pfPos) = A % Values(pfPos) - pfC * A % Values(pfL2) / pfAkk
         END DO
-        A % Values(fl) = 0.0_dp
+        A % Values(pfL) = 0.0_dp
         nFold = nFold + 1.0_dp
       END DO
     END DO
