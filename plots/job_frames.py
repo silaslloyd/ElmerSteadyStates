@@ -36,8 +36,23 @@ def start_time(d):
         lua = open(os.path.join(d, "parameters.lua")).read()
     except OSError:
         return None
-    m = re.search(r"^ess_(?:sl|acc)_off\s*=\s*(\S+)", lua, re.M)
+    m = re.search(r"^ess_t_start\s*=\s*(\S+)", lua, re.M) or re.search(r"^ess_(?:sl|acc)_off\s*=\s*(\S+)", lua, re.M)
     return float(m.group(1)) if m else None
+
+
+def log_starts(job):
+    """the start times of a job's Elmer runs from its ess logs (slurms/scaling_<job>_*.log: each run's
+    "run: until t = .. yr: N steps of .. yr from t = T" line, in order), for runs made before parameters.lua carried
+    ess_t_start"""
+    out = []
+    for lg in sorted(glob.glob(os.path.join("slurms", f"scaling_{job}_*.log")), key=os.path.getmtime):
+        if lg.endswith("_setup.log"):
+            continue
+        for ln in open(lg, errors="replace"):
+            m = re.search(r"run: until t = \S+ yr: \d+ steps of \S+ yr from t = (\S+)", ln)
+            if m:
+                out.append(float(m.group(1)))
+    return out
 
 
 def run_length(d):
@@ -91,11 +106,19 @@ def main():
         dirs = sorted(glob.glob(os.path.join(work, "runs", f"*_job{job}_*")))
         if not dirs:
             raise SystemExit(f"no run directories of job {job} in {work}/runs")
-        for d in dirs:
+        ls_ = log_starts(job)                      # older runs: the start times from the job's own log, one per run
+        if ls_ and len(ls_) != len(dirs):
+            print(f"  job {job}: {len(dirs)} run directories but {len(ls_)} start lines in its log: not used")
+            ls_ = []
+        for q, d in enumerate(dirs):
             ts = start_time(d)
+            if ts is None and ls_:
+                ts = ls_[q]
             off = ts if ts is not None else off
             ln = run_length(d)
             segs.append((ji, d, off, ln))
+            print(f"  job {job} run {os.path.basename(d)}: t {off:g} .. {off + ln:g} yr"
+                  + ("" if ts is not None else " (start time from the run lengths before it)"))
             off += ln
     # a job's segments end where the next job starts (a restart from a checkpoint replaced the rest)
     cut = {}

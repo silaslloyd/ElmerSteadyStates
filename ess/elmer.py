@@ -538,6 +538,8 @@ class ElmerModel(Model):
                                  "return V[#T] end")
             extra.pop("ess_sl", None)
             extra["ess_sl"] = "ess_sl_t(0.0)"           # the value at the run's start (for the constant uses)
+        # the model time this run starts at, always (plots/job_frames.py: the outputs' true times across restarts)
+        extra["ess_t_start"] = repr(float(getattr(self, "time_offset", 0.0) or 0.0))
         acc = getattr(self, "accum_schedule", None)
         if acc:
             extra["ess_acc_ts"] = "{" + ", ".join(repr(float(t_)) for t_, _ in acc) + "}"
