@@ -137,7 +137,31 @@ def report(path):
         print(f"   threshold ILU: failed ({type(ex).__name__}: {ex})")
 
 
-def ilu_test(name, M, rhs, k=2):
+CUR = {}
+
+
+def growth_report(name, f, M, perm):
+    """Where ILU's pivots blow up: the first rows (in elimination order) with |u_ii|/|a_ii| > 10, and the unknown kinds of
+    the sign flips. perm: elimination order -> original row (for positions)."""
+    d = CUR
+    u = f["diag"]
+    dref = M.diagonal()
+    rel = np.abs(u) / np.maximum(np.abs(dref), 1e-300)
+    flip = np.sign(u) != np.sign(dref)
+    orig = perm if perm is not None else np.arange(len(u))
+    dofs = d["dofs"]
+    comp = orig % dofs
+    names = "uvwp"[:dofs] if dofs <= 4 else [str(c) for c in range(dofs)]
+    print(f"   {name}: sign flips by unknown " + ", ".join(f"{names[c]} {int(np.sum(flip & (comp == c)))}" for c in range(dofs))
+          + f"; growth > 10 by unknown " + ", ".join(f"{names[c]} {int(np.sum((rel > 10) & (comp == c)))}" for c in range(dofs)))
+    bad = np.nonzero((rel > 10) | flip)[0]
+    for i in bad[:5]:
+        o = orig[i]
+        print(f"      elimination row {i} ({names[comp[i]]}, slave {int(d['sl'][o])}, shared {int(d['sh'][o])}) at "
+              f"({d['X'][o] / 1e3:.2f} km, {d['Y'][o] / 1e3:.2f} km, {d['Z'][o]:.0f} m): u_ii/a_ii {u[i] / dref[i]:.2e}")
+
+
+def ilu_test(name, M, rhs, k=2, perm=None, quiet=False):
     """Elmer's ILU(k) (plots/iluk.py: levels of fill, no pivoting, natural order, tiny pivots -> 1) on the scaled
     matrix; its pivots, and one GMRES cycle of ITS iterations: the true residual reached."""
     t0 = time.time()
@@ -150,6 +174,8 @@ def ilu_test(name, M, rhs, k=2):
     print(f"   {name}, ILU{k}: factor nnz {f['nnz']} ({time.time() - t0:.0f} s); pivots |u_ii|/|a_ii| min {rel.min():.2e}, "
           f"below 1e-3 {int(np.sum(rel < 1e-3))}, sign flips {flips}, replaced {f['replaced']}, largest |u_ii|/|a_ii| "
           f"{rel.max():.2e}")
+    if not quiet:
+        growth_report(f"{name}, ILU{k}", f, M, perm)
     res = []                                          # right preconditioning, as Elmer's GCR: the residual is the true one
     AM = sla.LinearOperator(M.shape, matvec=lambda r: M @ ilu_solve(f, r), dtype=float)
     t1 = time.time()
@@ -168,6 +194,7 @@ def seam_tests(d):
     """The periodic slave unknowns: their constraint rows against the physics rows, after Elmer's diagonal scaling
     (1/sqrt|a_ii| on both sides), and the same Elmer-like ILU with and without them (slave unknowns substituted by
     their constraint rows: u_s = -sum a_sm u_m / a_ss, constraint rows dropped; an exact rewrite)."""
+    CUR.clear(); CUR.update(d)
     A = d["A"].tocsr()
     n = A.shape[0]
     dg = A.diagonal()
@@ -201,7 +228,24 @@ def seam_tests(d):
         print(f"   scaled matrix, largest off-diagonal / diagonal in a column: slave columns median {np.median(rs):.3g}, "
               f"max {rs.max():.3g}; other columns median {np.median(ro):.3g}, max {ro.max():.3g}")
     ilu_test("as is", S, rhs, 2)
-    ilu_test("as is", S, rhs, 3)
+    ilu_test("as is", S, rhs, 3, quiet=True)
+    dofs = d["dofs"]
+    nn = n // dofs
+    # orderings, all node-blocked (a node's unknowns kept together, as Elmer) unless said otherwise
+    G = A.copy(); G.data[:] = 1.0
+    Gn = (sp.kron(sp.identity(nn), np.ones((1, dofs))) @ G @ sp.kron(sp.identity(nn), np.ones((dofs, 1)))).tocsr()
+    rcm_n = sp.csgraph.reverse_cuthill_mckee(Gn + Gn.T, symmetric_mode=True)
+    orders = {
+        "RCM of the nodes": (rcm_n[:, None] * dofs + np.arange(dofs)[None, :]).ravel(),
+        "velocity first, pressure last": np.concatenate([np.nonzero(np.arange(n) % dofs != dofs - 1)[0],
+                                                          np.nonzero(np.arange(n) % dofs == dofs - 1)[0]]),
+        "RCM of the nodes, pressure last": np.concatenate([(rcm_n[:, None] * dofs + np.arange(dofs - 1)[None, :]).ravel(),
+                                                          rcm_n * dofs + dofs - 1]),
+        "reversed": np.arange(n)[::-1],
+    }
+    for nm, pm in orders.items():
+        Sp = S[pm][:, pm].tocsr()
+        ilu_test(nm, Sp, rhs[pm], 2, perm=pm)
     if not len(sl):
         return
     keep = np.setdiff1d(np.arange(n), sl)
