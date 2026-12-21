@@ -506,11 +506,14 @@ def main():
                                    dict(label=f"{name} off", method="restyle", args=[{"visible": False}, ii])]))
     # true aspect: each panel's y on the x scale; the page tall enough for the panels at the window's width
     ph = 1400 * (gy.max() - gy.min()) / max(x1 - x0, 1e-9) + 70
-    # a second slider at the top (above the line buttons), the same steps: both follow the frame shown
-    tb, bb = 230, 40
+    # a second slider at the top, the same steps (both follow the frame shown): just above the first panel, below the
+    # two rows of line buttons (positions in pixels above the plot area, as paper fractions of its height)
+    tb, bb = 240, 40
     H = int(npn * ph + 260 + 100)
     ph_px = H - tb - bb                                        # the plot area's height (paper units 0..1)
-    top_y = 1.0 + (0.04 + 0.05 * 2) + 70.0 / ph_px             # above the two rows of line buttons
+    top_y = 1.0 + 35.0 / ph_px                                 # the slider: 35 px above the first panel (its title)
+    for q, mnu in enumerate(menus):                            # the buttons: 125 and 165 px above it
+        mnu["y"] = 1.0 + (125.0 + 40.0 * (1 - q // 3)) / ph_px
     fig.update_layout(updatemenus=menus, template="plotly_white", margin=dict(l=60, r=20, t=tb, b=bb),
                       height=H,
                       sliders=[dict(steps=steps, active=len(frames) - 1, currentvalue=dict(prefix="state: "),
