@@ -26,6 +26,9 @@ import scipy.sparse as sp
 import scipy.sparse.csgraph  # noqa: F401  (sp.csgraph)
 import scipy.sparse.linalg as sla
 
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+from iluk import iluk, ilu_solve  # noqa: E402
+
 print = functools.partial(print, flush=True)   # noqa: A001  (piped to tee: show each line as it comes)
 
 
@@ -134,34 +137,31 @@ def report(path):
         print(f"   threshold ILU: failed ({type(ex).__name__}: {ex})")
 
 
-def ilu_test(name, M, rhs, diag_ref=None):
-    """Elmer-like: no pivoting, natural order; report pivots, and GMRES (one cycle of ITS iterations, no restart):
-    the relative residual reached, and the iteration that first reached 1e-5 if any."""
+def ilu_test(name, M, rhs, k=2):
+    """Elmer's ILU(k) (plots/iluk.py: levels of fill, no pivoting, natural order, tiny pivots -> 1) on the scaled
+    matrix; its pivots, and one GMRES cycle of ITS iterations: the true residual reached."""
     t0 = time.time()
-    print(f"   {name}: factorising ...")
-    try:
-        il = sla.spilu(M.tocsc(), drop_tol=1e-4, fill_factor=10, permc_spec="NATURAL", diag_pivot_thresh=0.0,
-                       options=dict(SymmetricMode=True))
-    except Exception as ex:
-        print(f"   {name}: ILU failed ({type(ex).__name__}: {ex}) after {time.time() - t0:.0f} s")
-        return
-    u = il.U.diagonal()
-    flips = int(np.sum(np.sign(u) != np.sign(diag_ref))) if diag_ref is not None else -1
-    rel = np.abs(u) / np.maximum(np.abs(diag_ref), 1e-300) if diag_ref is not None else np.abs(u)
-    print(f"   {name}: factor nnz {il.L.nnz + il.U.nnz} ({time.time() - t0:.0f} s), pivots |u_ii|/|a_ii| min "
-          f"{rel.min():.2e}, below 1e-3 {int(np.sum(rel < 1e-3))}, sign flips {flips}; GMRES ({ITS} iterations) ...")
-    res = []
-    Mop = sla.LinearOperator(M.shape, matvec=il.solve, dtype=float)
+    print(f"   {name}, ILU{k}: factorising ...")
+    f = iluk(M, k)
+    u = f["diag"]
+    dref = M.diagonal()
+    rel = np.abs(u) / np.maximum(np.abs(dref), 1e-300)
+    flips = int(np.sum(np.sign(u) != np.sign(dref)))
+    print(f"   {name}, ILU{k}: factor nnz {f['nnz']} ({time.time() - t0:.0f} s); pivots |u_ii|/|a_ii| min {rel.min():.2e}, "
+          f"below 1e-3 {int(np.sum(rel < 1e-3))}, sign flips {flips}, replaced {f['replaced']}, largest |u_ii|/|a_ii| "
+          f"{rel.max():.2e}")
+    res = []                                          # right preconditioning, as Elmer's GCR: the residual is the true one
+    AM = sla.LinearOperator(M.shape, matvec=lambda r: M @ ilu_solve(f, r), dtype=float)
     t1 = time.time()
     try:
-        xs, _ = sla.gmres(M, rhs, M=Mop, rtol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
+        ys, _ = sla.gmres(AM, rhs, rtol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
     except TypeError:
-        xs, _ = sla.gmres(M, rhs, M=Mop, tol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
-    res = np.array(res)
+        ys, _ = sla.gmres(AM, rhs, tol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
+    xs = ilu_solve(f, ys)
     true = np.linalg.norm(rhs - M @ xs) / max(np.linalg.norm(rhs), 1e-300)
-    marks = "  ".join(f"{k}: {res[k - 1]:.1e}" for k in (10, 50, 100, 200, 300, 500) if k <= len(res))
-    print(f"   {name}: GMRES {len(res)} iterations{' (cap)' if len(res) >= ITS else ' (converged)'}, true |b-Ax|/|b| "
-          f"{true:.1e} ({time.time() - t1:.0f} s); preconditioned residual at {marks}")
+    marks = "  ".join(f"{q}: {res[q - 1]:.1e}" for q in (10, 50, 100, 200, 300, 500) if q <= len(res))
+    print(f"   {name}, ILU{k}: GMRES {len(res)} iterations{' (cap)' if len(res) >= ITS else ' (converged)'}, true "
+          f"|b-Ax|/|b| {true:.1e} ({time.time() - t1:.0f} s); relative residual at {marks}")
 
 
 def seam_tests(d):
@@ -200,7 +200,8 @@ def seam_tests(d):
         rs, ro = colratio(sl), colratio(oth)
         print(f"   scaled matrix, largest off-diagonal / diagonal in a column: slave columns median {np.median(rs):.3g}, "
               f"max {rs.max():.3g}; other columns median {np.median(ro):.3g}, max {ro.max():.3g}")
-    ilu_test("Elmer-like ILU (scaled, no pivoting), as is", S, rhs, S.diagonal())
+    ilu_test("as is", S, rhs, 2)
+    ilu_test("as is", S, rhs, 3)
     if not len(sl):
         return
     keep = np.setdiff1d(np.arange(n), sl)
@@ -232,7 +233,7 @@ def seam_tests(d):
     Sr = (sp.diags(sr) @ Ar @ sp.diags(sr)).tocsr()
     print(f"   slaves substituted: {len(keep)} rows, {Ar.nnz} nonzeros"
           + (f" ({lost} slave-to-slave entries ignored)" if lost else ""))
-    ilu_test("Elmer-like ILU, slaves substituted", Sr, d["b"][keep] * sr, Sr.diagonal())
+    ilu_test("slaves substituted", Sr, d["b"][keep] * sr, 2)
 
 
 NO_EIG = "--no-eig" in sys.argv
