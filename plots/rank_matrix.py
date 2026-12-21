@@ -198,10 +198,25 @@ def seam_tests(d):
         return
     keep = np.setdiff1d(np.arange(n), sl)
     pos = -np.ones(n, int); pos[keep] = np.arange(len(keep))
+    psl = -np.ones(n, int); psl[sl] = np.arange(len(sl))
     Asl = A[sl].tocoo()
-    m = (Asl.col != sl[Asl.row]) & (pos[Asl.col] >= 0)
-    lost = int(np.sum((Asl.col != sl[Asl.row]) & (pos[Asl.col] < 0)))
-    T_sl = sp.csr_matrix((-Asl.data[m] / dg[sl[Asl.row[m]]], (Asl.row[m], pos[Asl.col[m]])), shape=(len(sl), len(keep)))
+    nzm = (Asl.data != 0) & (Asl.col != sl[Asl.row])
+    cnt = np.bincount(Asl.row[nzm], minlength=len(sl))
+    print(f"   slave rows, stored nonzeros besides the diagonal: median {int(np.median(cnt))}, max {cnt.max()}, "
+          f"rows with none {int(np.sum(cnt == 0))}")
+    # a_ss u_s + sum_k a_sk u_k + sum_s' a_ss' u_s' = 0  =>  u_sl = (I - Cs)^-1 Ck u_keep (chains of slaves resolved)
+    c = -Asl.data[nzm] / dg[sl[Asl.row[nzm]]]
+    r, col = Asl.row[nzm], Asl.col[nzm]
+    tk = pos[col] >= 0
+    Ck = sp.csr_matrix((c[tk], (r[tk], pos[col[tk]])), shape=(len(sl), len(keep)))
+    Cs = sp.csr_matrix((c[~tk], (r[~tk], psl[col[~tk]])), shape=(len(sl), len(sl)))
+    lost = 0
+    if Cs.nnz:
+        T_sl = sp.csr_matrix(sla.spsolve((sp.identity(len(sl)) - Cs).tocsc(), Ck.tocsc()))
+    else:
+        T_sl = Ck
+    print(f"   slave-to-slave links {Cs.nnz} (resolved); each slave expressed by {T_sl.nnz / max(len(sl), 1):.1f} "
+          f"non-slave unknowns on average")
     T = sp.vstack([sp.identity(len(keep), format="csr"), T_sl]).tocsr()
     order = np.concatenate([keep, sl])
     Ar = (A[keep][:, order] @ T).tocsr()             # rows: the physics rows; columns: the non-slave unknowns
