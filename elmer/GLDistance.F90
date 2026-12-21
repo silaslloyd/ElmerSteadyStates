@@ -856,8 +856,12 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
       IF ( ParEnv % PEs > 1 ) THEN
         adaT = ParallelReduction( adaT, 2 ); adaConv = ParallelReduction( adaConv, 1 )
       END IF
-      IF ( adaK == 1 .AND. adaConv > 0.5_dp .AND. ( adaRef < 0.0_dp .OR. adaT <= adaFac * adaRef ) ) &
+      ! the reference: the running mean of the EASY first-level solves only (within 1.5x of it; it was within the slow
+      ! factor, so a mesh that slowed down gradually dragged the mean up with it and never counted as slow: job 32828,
+      ! 80 -> 520 s per step without a switch); the fastest first solve starts it
+      IF ( adaK == 1 .AND. adaConv > 0.5_dp .AND. ( adaRef < 0.0_dp .OR. adaT <= 1.5_dp * adaRef ) ) &
           adaRef = MERGE( adaT, 0.8_dp * adaRef + 0.2_dp * adaT, adaRef < 0.0_dp )
+      IF ( adaK == 1 .AND. adaConv > 0.5_dp .AND. adaRef > 0.0_dp .AND. adaT < adaRef ) adaRef = adaT
       adaSlow = adaConv < 0.5_dp .OR. ( adaRef > 0.0_dp .AND. adaT > adaFac * adaRef )
       IF ( adaSlow .AND. adaK < adaN ) THEN
         WRITE( Message, '(A,A,A,A,A,F8.2,A,F8.2,A,L1,A)' ) 'adaptive preconditioning: ', TRIM(adaLev(adaK)), ' -> ', &
