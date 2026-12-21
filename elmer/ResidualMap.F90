@@ -37,7 +37,13 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   CHARACTER(LEN=MAX_NAME_LEN) :: fld, vname
   LOGICAL :: Found, own, par
   INTEGER, SAVE :: ncall = 0
-
+  ! the same residual as the solver's convergence test sees it: Elmer solves the diagonally scaled system (Linear
+  ! System Scaling, default on: rows and columns by 1/sqrt|a_ii|), so a row with a large diagonal counts for less;
+  ! and a check of the parallel residual against this rank's own rows (unshared nodes only: a shared node's row is
+  ! split between ranks)
+  INTEGER :: rmL, rmKK, rmNsh
+  REAL(KIND=dp) :: rsS, bsS, rnS, rtotS, btotS, relS, shareS, smaxS, rmMis, rmAbs, rmDk, rmAxv, rmRl
+  REAL(KIND=dp) :: lgSum, lgMin, lgMax, lgN, lgJ, rmMisG
   ResidualMap = 0
   ncall = ncall + 1
   Mesh => Solver % Mesh
@@ -60,6 +66,8 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   IF ( Found ) rVar => VariableGet( Mesh % Variables, TRIM(fld) )
 
   rsq = 0.0_dp; bsq = 0.0_dp; cx = 0.0_dp; cy = 0.0_dp; nown = 0; rmax = -1.0_dp; jmax = 0
+  rsS = 0.0_dp; bsS = 0.0_dp; rmMis = 0.0_dp; rmAbs = 0.0_dp
+  lgSum = 0.0_dp; lgN = 0.0_dp; lgMin = HUGE(1.0_dp); lgMax = -HUGE(1.0_dp)
   DO j = 1, Mesh % NumberOfNodes
     k = Perm(j)
     IF ( k <= 0 ) CYCLE
@@ -77,12 +85,41 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
     DO d = 1, nm
       bsq = bsq + b((k-1)*DOFs + d)**2
     END DO
+    rmNsh = 1
+    IF ( par ) rmNsh = SIZE( Mesh % ParallelInfo % NeighbourList(j) % Neighbours )
+    rnS = 0.0_dp
+    DO d = 1, nm
+      rmKK = (k-1)*DOFs + d
+      rmDk = ABS( A % Values( A % Diag(rmKK) ) )
+      IF ( rmDk > 0.0_dp ) THEN
+        rnS = rnS + r(rmKK)**2 / rmDk
+        bsS = bsS + b(rmKK)**2 / rmDk
+        lgSum = lgSum + LOG10(rmDk); lgN = lgN + 1.0_dp
+        lgMin = MIN( lgMin, LOG10(rmDk) ); lgMax = MAX( lgMax, LOG10(rmDk) )
+      END IF
+      IF ( rmNsh == 1 ) THEN                 ! this rank's own row: b - A x by hand against the parallel residual
+        rmAxv = 0.0_dp
+        DO rmL = A % Rows(rmKK), A % Rows(rmKK+1) - 1
+          rmAxv = rmAxv + A % Values(rmL) * xc( A % Cols(rmL) )
+        END DO
+        rmRl = b(rmKK) - rmAxv
+        rmMis = MAX( rmMis, ABS( rmRl - r(rmKK) ) )
+        rmAbs = MAX( rmAbs, ABS( r(rmKK) ) )
+      END IF
+    END DO
+    rsS = rsS + rnS
     cx = cx + Mesh % Nodes % x(j); cy = cy + Mesh % Nodes % y(j); nown = nown + 1
     IF ( rn > rmax ) THEN
       rmax = rn; jmax = j
     END IF
   END DO
 
+  rtotS = ParallelReduction( rsS )
+  btotS = ParallelReduction( bsS )
+  relS = SQRT( rtotS / MAX(btotS, TINY(1.0_dp)) )
+  shareS = rsS / MAX(rtotS, TINY(1.0_dp))
+  smaxS = ParallelReduction( shareS, 2 )
+  rmMisG = ParallelReduction( rmMis, 2 )
   rtot = ParallelReduction( rsq )
   btot = ParallelReduction( bsq )
   rel = SQRT( rtot / MAX(btot, TINY(1.0_dp)) )
@@ -97,6 +134,10 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   WRITE( Message, '(A,A,A,I0,A,ES10.3,A,F6.2,A,ES9.2,A)' ) 'ResidualMap: ', TRIM(vname), ' solve ', ncall, &
       ': |r|/|b| ', rel, ', largest rank share ', 100.0_dp * smax, ' % (rank lines above ', lim, ')'
   CALL Info( 'ResidualMap', Message, Level=3 )
+  WRITE( Message, '(A,A,A,I0,A,ES10.3,A,F6.2,A,ES10.3)' ) 'ResidualMap: ', TRIM(vname), ' solve ', ncall, &
+      ': scaled (as the solver sees it) |r|/|b| ', relS, ', largest rank share ', 100.0_dp * smaxS, &
+      ' %; largest |own row b - Ax - parallel r| ', rmMisG
+  CALL Info( 'ResidualMap', Message, Level=3 )
 
   ! the worst ranks (their own lines, from each rank): always the worst one, the others above half its share when
   ! the solve is far from converged
@@ -107,6 +148,16 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
           cx / nown / 1.0e3_dp, cy / nown / 1.0e3_dp, ', largest |r| at (km, km, m) ', &
           Mesh % Nodes % x(jmax) / 1.0e3_dp, Mesh % Nodes % y(jmax) / 1.0e3_dp, Mesh % Nodes % z(jmax), &
           ' : ', SQRT(rmax)
+      lgJ = 0.0_dp
+      k = Perm(jmax)
+      DO d = 1, nm
+        rmDk = ABS( A % Values( A % Diag( (k-1)*DOFs + d ) ) )
+        IF ( rmDk > 0.0_dp ) lgJ = MAX( lgJ, LOG10(rmDk) )
+      END DO
+      WRITE( *, '(A,A,A,I0,A,I0,A,F6.2,A,F6.2,A,3F7.2,A,2ES10.3)' ) 'ResidualMap: ', TRIM(vname), ' solve ', ncall, &
+          ' rank ', ParEnv % MyPE, ' scaled share ', 100.0_dp * shareS, ' %; log10 |diag| at its largest |r| ', lgJ, &
+          ', of the rank (mean min max) ', lgSum / MAX(lgN, 1.0_dp), lgMin, lgMax, &
+          '; own rows |b - Ax - r| max, |r| max ', rmMis, rmAbs
     END IF
   END IF
 
