@@ -612,6 +612,10 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   ! matrix (rows, nonzeros, the longest row and where its node is, rows longer than 4x the mean): the local block
   ! and, once it exists, the partition's inside matrix (the one its ILU factorises)
   INTEGER, SAVE :: msCall = 0
+  ! "FS SSA Matrix Stats On Stall" = Logical True (ESS_MATRIX_STATS=stall): the same lines once, at the solve after the
+  ! adaptive preconditioning stepped up (a stalled solve on this mesh), so a production run reports its stalls
+  LOGICAL, SAVE :: msStall = .FALSE.
+  LOGICAL :: msNow
   INTEGER :: msN, msRows, msMax, msLong, msNode, msImax, msK, msJ
   INTEGER(KIND=8) :: msNnz
   REAL(KIND=dp) :: msMean
@@ -624,7 +628,11 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   NT => Solver % NormalTangential
 
   msN = ListGetInteger( Solver % Values, 'FS SSA Matrix Stats', Found )
-  IF ( Found .AND. msCall < msN ) THEN
+  msNow = Found .AND. msCall < msN
+  IF ( msStall ) THEN
+    msNow = .TRUE.; msStall = .FALSE.
+  END IF
+  IF ( msNow ) THEN
     msCall = msCall + 1
     DO msK = 1, 2
       NULLIFY( msM )
@@ -857,6 +865,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
             adaConv > 0.5_dp, ')'
         CALL Info( 'FSSSALinsolve', Message, Level=3 )
         adaK = adaK + 1; adaCalm = 0; adaChange = .TRUE.
+        IF ( ListGetLogical( Solver % Values, 'FS SSA Matrix Stats On Stall', Found ) ) msStall = .TRUE.
       ELSE IF ( adaK > 1 ) THEN
         IF ( adaSlow ) THEN
           adaCalm = 0

@@ -1557,7 +1557,9 @@ End
             # ESS_MATRIX_STATS=K (jobs MATRIX_STATS): every rank prints its Stokes matrix's rows, nonzeros and longest row
             # on the first K solves ("MatrixStats:" lines in elmer.log; FSSSALinsolve)
             mst = os.environ.get("ESS_MATRIX_STATS")
-            if mst:
+            if mst == "stall":
+                sec += "\n  FS SSA Matrix Stats On Stall = Logical True"
+            elif mst:
                 sec += f"\n  FS SSA Matrix Stats = Integer {int(mst)}"
             ada = os.environ.get("ESS_ADAPTIVE_PREC")
             if ada:
