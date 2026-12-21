@@ -616,6 +616,21 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   ! adaptive preconditioning stepped up (a stalled solve on this mesh), so a production run reports its stalls
   LOGICAL, SAVE :: msStall = .FALSE.
   LOGICAL :: msNow
+  ! "FS SSA Diagnostics" = Integer K (ESS_DIAGNOSTICS): everything at once, printed by every rank on the first K solves
+  ! of each Elmer run and at the solve after each stalled one (its real time over 4x the fastest so far; at most 4
+  ! times per run): the MatrixStats lines above, and one 'Diagnostics:' line per rank with its periodic slave nodes;
+  ! its rows' diagonals (zero, negative; the weakest diagonal dominance |a_ii| / sum |a_ij| and where); the ILU
+  ! factors it solved with (pivots |u_ii| / |a_ii|: the smallest, how many below 1e-3 and 1e-6, sign flips, how many
+  ! factor nonzeros); its elements (the thinnest layer, the largest horizontal/vertical aspect, and where)
+  INTEGER :: dgN, dgK, dgI, dgL, dgNeg, dgZero, dgP3, dgP6, dgFlip, dgNd, dgT
+  INTEGER, SAVE :: dgStalls = 0
+  REAL(KIND=dp), SAVE :: dgFast = -1.0_dp
+  REAL(KIND=dp) :: dgT1, dgDom, dgDomMin, dgOff, dgPiv, dgPivMin, dgA, dgDz, dgDzMin, dgH, dgAsp, dgAspMax
+  REAL(KIND=dp) :: dgXd(3), dgXz(3), dgXa(3)
+  LOGICAL :: dgOn, dgStall
+  INTEGER(KIND=8) :: dgIluNnz
+  TYPE(Matrix_t), POINTER :: dgM
+  INTEGER :: dgSl, dgRep
   INTEGER :: msN, msRows, msMax, msLong, msNode, msImax, msK, msJ
   INTEGER(KIND=8) :: msNnz
   REAL(KIND=dp) :: msMean
@@ -650,6 +665,23 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   msNow = Found .AND. msCall < msN
   IF ( msStall ) THEN
     msNow = .TRUE.; msStall = .FALSE.
+  END IF
+  dgN = ListGetInteger( Solver % Values, 'FS SSA Diagnostics', dgOn )
+  dgStall = .FALSE.
+  IF ( dgOn ) THEN
+    dgT1 = ListGetConstReal( Model % Simulation, 'res: linsys real time '//TRIM( GetVarName( Solver % Variable ) ), Found )
+    IF ( .NOT. Found ) dgT1 = 0.0_dp
+    IF ( ParEnv % PEs > 1 ) dgT1 = ParallelReduction( dgT1, 2 )
+    IF ( dgT1 > 0.0_dp ) THEN
+      IF ( dgFast > 0.0_dp .AND. dgT1 > 4.0_dp * dgFast .AND. dgStalls < 4 ) THEN
+        dgStall = .TRUE.; dgStalls = dgStalls + 1
+        WRITE( Message, '(A,F9.1,A,F9.1,A)' ) 'Diagnostics: the last solve took ', dgT1, ' s (fastest so far ', dgFast, &
+            ' s): a stall, every rank reports'
+        CALL Info( 'FSSSALinsolve', Message, Level=3 )
+      END IF
+      IF ( dgFast < 0.0_dp .OR. dgT1 < dgFast ) dgFast = dgT1
+    END IF
+    IF ( msCall < dgN .OR. dgStall ) msNow = .TRUE.
   END IF
   IF ( msNow ) THEN
     msCall = msCall + 1
@@ -696,6 +728,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
             ' rows > 4x mean ', msLong
       END IF
     END DO
+    IF ( dgOn ) CALL essDiagnostics()
   END IF
 
   IF ( ListGetLogical( Solver % Values, 'FS SSA Rotate Guess', Found ) ) THEN
@@ -1388,6 +1421,94 @@ CONTAINS
     cr(3) = a1(1)*a2(2) - a1(2)*a2(1)
   END FUNCTION essCross
 !------------------------------------------------------------------------------
+
+  SUBROUTINE essDiagnostics()
+    ! the rows' diagonals (local block; rows of nodes, momentum and continuity alike)
+    dgNeg = 0; dgZero = 0; dgDomMin = HUGE(1.0_dp); dgXd = 0.0_dp
+    DO dgI = 1, SIZE( Perm )
+      IF ( Perm(dgI) <= 0 .OR. dgI > Mesh % NumberOfNodes ) CYCLE
+      DO dgK = 1, DOFs
+        dgL = DOFs * (Perm(dgI) - 1) + dgK
+        IF ( dgL > A % NumberOfRows ) CYCLE
+        dgA = A % Values( A % Diag(dgL) )
+        IF ( dgA == 0.0_dp ) THEN
+          dgZero = dgZero + 1; CYCLE
+        END IF
+        IF ( dgA < 0.0_dp ) dgNeg = dgNeg + 1
+        dgOff = 0.0_dp
+        DO dgT = A % Rows(dgL), A % Rows(dgL+1) - 1
+          IF ( A % Cols(dgT) /= dgL ) dgOff = dgOff + ABS( A % Values(dgT) )
+        END DO
+        IF ( dgOff > 0.0_dp .AND. dgK < DOFs ) THEN       ! the momentum rows (the continuity row has no dominance)
+          dgDom = ABS(dgA) / dgOff
+          IF ( dgDom < dgDomMin ) THEN
+            dgDomMin = dgDom
+            dgXd = (/ Mesh % Nodes % x(dgI), Mesh % Nodes % y(dgI), Mesh % Nodes % z(dgI) /)
+          END IF
+        END IF
+      END DO
+    END DO
+    ! the ILU factors this rank solved with (Elmer keeps the inverted pivot on the factor's diagonal)
+    dgNd = 0; dgP3 = 0; dgP6 = 0; dgFlip = 0; dgPivMin = HUGE(1.0_dp); dgIluNnz = 0; dgRep = 0
+    dgM => A                                   ! the matrix carrying this rank's factors (the inside matrix in parallel)
+    IF ( ASSOCIATED( A % ParMatrix ) ) THEN
+      IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix ) ) THEN
+        IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix % InsideMatrix ) ) dgM => A % ParMatrix % SplittedMatrix % InsideMatrix
+      END IF
+    END IF
+    IF ( ASSOCIATED( dgM ) ) THEN
+      IF ( ASSOCIATED( dgM % ILUValues ) .AND. ASSOCIATED( dgM % ILUDiag ) ) THEN
+        dgIluNnz = INT( SIZE( dgM % ILUValues ), 8 )
+        DO dgI = 1, MIN( dgM % NumberOfRows, SIZE( dgM % ILUDiag ) )
+          IF ( dgM % ILUDiag(dgI) <= 0 .OR. dgM % Diag(dgI) <= 0 ) CYCLE
+          dgA = dgM % Values( dgM % Diag(dgI) )
+          dgPiv = dgM % ILUValues( dgM % ILUDiag(dgI) )
+          IF ( dgA == 0.0_dp .OR. dgPiv == 0.0_dp ) CYCLE
+          IF ( dgPiv == 1.0_dp .AND. ABS(dgA) /= 1.0_dp ) dgRep = dgRep + 1   ! a near-zero pivot Elmer replaced by 1
+          dgPiv = 1.0_dp / dgPiv
+          dgNd = dgNd + 1
+          IF ( dgPiv * dgA < 0.0_dp ) dgFlip = dgFlip + 1
+          dgPiv = ABS(dgPiv) / ABS(dgA)
+          dgPivMin = MIN( dgPivMin, dgPiv )
+          IF ( dgPiv < 1.0e-3_dp ) dgP3 = dgP3 + 1
+          IF ( dgPiv < 1.0e-6_dp ) dgP6 = dgP6 + 1
+        END DO
+      END IF
+    END IF
+    ! the elements: the thinnest layer and the flattest element (6-node wedges: nodes 1-3 below, 4-6 above)
+    dgDzMin = HUGE(1.0_dp); dgAspMax = 0.0_dp; dgXz = 0.0_dp; dgXa = 0.0_dp
+    DO dgT = 1, Solver % NumberOfActiveElements
+      El => Mesh % Elements( Solver % ActiveElements(dgT) )
+      IF ( El % TYPE % NumberOfNodes /= 6 ) CYCLE
+      dgDz = ( SUM( Mesh % Nodes % z( El % NodeIndexes(4:6) ) ) - SUM( Mesh % Nodes % z( El % NodeIndexes(1:3) ) ) ) / 3.0_dp
+      dgH = 0.0_dp
+      DO dgK = 1, 3
+        dgL = MOD( dgK, 3 ) + 1
+        dgH = MAX( dgH, SQRT( ( Mesh % Nodes % x( El % NodeIndexes(dgK) ) - Mesh % Nodes % x( El % NodeIndexes(dgL) ) )**2 &
+                            + ( Mesh % Nodes % y( El % NodeIndexes(dgK) ) - Mesh % Nodes % y( El % NodeIndexes(dgL) ) )**2 ) )
+      END DO
+      IF ( ABS(dgDz) < dgDzMin ) THEN
+        dgDzMin = ABS(dgDz)
+        dgXz = (/ SUM( Mesh % Nodes % x( El % NodeIndexes ) ), SUM( Mesh % Nodes % y( El % NodeIndexes ) ), &
+                  SUM( Mesh % Nodes % z( El % NodeIndexes ) ) /) / 6.0_dp
+      END IF
+      dgAsp = dgH / MAX( ABS(dgDz), 1.0e-6_dp )
+      IF ( dgAsp > dgAspMax ) THEN
+        dgAspMax = dgAsp
+        dgXa = (/ SUM( Mesh % Nodes % x( El % NodeIndexes ) ), SUM( Mesh % Nodes % y( El % NodeIndexes ) ), &
+                  SUM( Mesh % Nodes % z( El % NodeIndexes ) ) /) / 6.0_dp
+      END IF
+    END DO
+    dgSl = -1                                  ! the periodic slave nodes (known from the first solve on)
+    IF ( ALLOCATED( pCnt ) ) dgSl = COUNT( pCnt > 0 )
+    WRITE( *, '(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,3F10.1,A,I0,A,ES9.2,A,I0,A,I0,A,I0,' // &
+               'A,I0,A,I0,A,F8.2,A,3F10.1,A,ES9.2,A,3F10.1)' ) &
+        'Diagnostics: solve ', msCall, ' rank ', ParEnv % MyPE, ': slaves ', dgSl, &
+        '; diagonals zero ', dgZero, ' negative ', dgNeg, '; weakest dominance ', dgDomMin, ' at ', dgXd, &
+        '; ILU rows ', dgNd, ' smallest pivot/diag ', dgPivMin, ' below 1e-3 ', dgP3, ' below 1e-6 ', dgP6, &
+        ' sign flips ', dgFlip, ' replaced ', dgRep, ' factor nnz ', dgIluNnz, '; thinnest layer (m) ', dgDzMin, ' at ', dgXz, &
+        '; flattest element h/dz ', dgAspMax, ' at ', dgXa
+  END SUBROUTINE essDiagnostics
 
   ! the position of column c in row r of A (0: not in the pattern)
   INTEGER FUNCTION rowPos( r, c )

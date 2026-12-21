@@ -1564,6 +1564,13 @@ End
             sp_ = os.environ.get("ESS_SEAM_PREC")
             if sp_:
                 sec += f'\n  FS SSA Seam Preconditioning = String "{sp_}"'
+            # ESS_DIAGNOSTICS=K (jobs DIAGNOSTICS): every rank's matrix, diagonals, ILU pivots and elements on the
+            # first K solves of each run and after each stalled solve ("MatrixStats:" / "Diagnostics:" lines)
+            dgk = os.environ.get("ESS_DIAGNOSTICS")
+            if dgk:
+                sec += f"\n  FS SSA Diagnostics = Integer {int(dgk)}"
+                if not re.search(r"\n *Linear System Timing *=", sec):
+                    sec += "\n  Linear System Timing = Logical True"
             mst = os.environ.get("ESS_MATRIX_STATS")
             if mst == "stall":
                 sec += "\n  FS SSA Matrix Stats On Stall = Logical True"

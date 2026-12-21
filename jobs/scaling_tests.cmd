@@ -355,6 +355,9 @@ export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}
 # MATRIX_STATS=K: every rank prints its Stokes matrix's size and longest row on the first K solves (MatrixStats: lines);
 # MATRIX_STATS=stall: once at each stall (the solve after ADAPTIVE_PREC stepped up), for production runs
 [ -n "$MATRIX_STATS" ] && export ESS_MATRIX_STATS=$MATRIX_STATS
+# DIAGNOSTICS=K: every rank's matrix size, diagonals, ILU pivots and element shapes on the first K Stokes solves of
+# each run and after each stalled solve (MatrixStats: / Diagnostics: lines in elmer.log)
+[ -n "$DIAGNOSTICS" ] && export ESS_DIAGNOSTICS=$DIAGNOSTICS && echo "  diagnostics: first $DIAGNOSTICS solves and every stall"
 # SEAM_PREC=ILU3: the ranks holding a stretch of the periodic seam factorise with ILU3, the rest with the set's own
 [ -n "$SEAM_PREC" ] && export ESS_SEAM_PREC=$SEAM_PREC && echo "  seam ranks' preconditioner: $SEAM_PREC"
 # FOLD_PERIODIC=1: the periodic slave unknowns' columns folded into their masters before each Stokes solve (FSSSALinsolve)
