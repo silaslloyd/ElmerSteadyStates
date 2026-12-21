@@ -10,10 +10,10 @@ L=$D/elmer.log
 [ -f "$L" ] || { echo "no elmer.log for job $J"; exit 1; }
 echo "run $D"
 grep "Diagnostics: the last solve took" $L | tail -3
-R=${2:-$(grep "ResidualMap: flow" $L | grep " rank " | grep -v "scaled share" | tail -1 | awk '{for(i=1;i<=NF;i++) if($i=="rank") print $(i+1)}')}
+R=${2:-$(grep "ResidualMap: flow" $L | grep -E " rank [0-9]+ share " | tail -1 | awk '{for(i=1;i<=NF;i++) if($i=="rank") print $(i+1)}')}
 echo "== residual (last 2 solves):"
-grep "ResidualMap: flow" $L | grep -v " rank " | tail -4 | cut -c1-200
-grep "ResidualMap: flow" $L | grep " rank " | tail -2 | cut -c1-260
+grep "ResidualMap: flow" $L | grep -v -E " rank [0-9]+ " | tail -4 | cut -c1-200
+grep "ResidualMap: flow" $L | grep -E " rank [0-9]+ (scaled )?share " | tail -2 | cut -c1-260
 S=$(grep "^Diagnostics: solve" $L | tail -1 | awk '{print $3}')
 [ -z "$S" ] && { echo "no Diagnostics lines yet"; exit 0; }
 echo "== Diagnostics at solve $S (the latest that printed), rank $R:"
@@ -31,7 +31,13 @@ for ln in open(sys.argv[1]):
     r = int(m.group(1))
     def num(pat):
         q = re.search(pat, ln)
-        return float(q.group(1)) if q else np.nan
+        if not q:
+            return np.nan
+        t = q.group(1)
+        if re.match(r"^[-+]?\d+\.\d+[-+]\d+$", t):      # Fortran ES with a 3-digit exponent drops the E
+            t = re.sub(r"([-+]\d+)$", r"E\1", t)
+        v = float(t)
+        return np.nan if abs(v) > 1e300 else v          # HUGE: nothing measured (e.g. no ILU factors yet)
     rows[r] = dict(
         slaves=num(r"slaves\s+(-?\d+)"), zero=num(r"zero\s+(\d+)"), neg=num(r"negative\s+(\d+)"),
         dom=num(r"weakest dominance\s+([-+0-9.Ee]+)"), piv=num(r"smallest pivot/diag\s+([-+0-9.Ee]+)"),
