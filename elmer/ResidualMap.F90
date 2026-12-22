@@ -20,6 +20,7 @@
 INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   USE DefUtils
   USE ParallelUtils, ONLY : ParallelReduction
+  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag
   IMPLICIT NONE
   TYPE(Model_t) :: Model
   TYPE(Solver_t), TARGET :: Solver
@@ -198,12 +199,20 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
     END IF
     IF ( rmDo ) CALL rmDump()
   END IF
+  ! the Stokes solve right after a switch of the full-Stokes region (FSSSALinsolve sets the flags): the ranks near
+  ! the switched elements and the largest-share rank write it, as switch<K>_rank<R>_<call>.bin
+  IF ( essDumpAny ) THEN
+    rmDo = essDumpNow .OR. ( nown > 0 .AND. share >= smax * (1.0_dp - 1.0e-12_dp) )
+    IF ( rmDo ) CALL rmDump( essDumpTag )
+    essDumpAny = .FALSE.; essDumpNow = .FALSE.
+  END IF
 
   DEALLOCATE( xc, r )
 
 CONTAINS
 
-  SUBROUTINE rmDump()
+  SUBROUTINE rmDump( tag )
+    INTEGER, OPTIONAL :: tag
     REAL(KIND=dp), ALLOCATABLE :: dX(:), dY(:), dZ(:)
     INTEGER, ALLOCATABLE :: dSl(:), dSh(:), dG(:), dOw(:)
     INTEGER :: dU, dJ, dD, dRow
@@ -228,6 +237,7 @@ CONTAINS
     END DO
     dBase = ListGetString( Solver % Values, 'Residual Map Dump Name', gotName )
     IF ( .NOT. gotName ) dBase = 'system'
+    IF ( PRESENT( tag ) ) WRITE( dBase, '(A,I0)' ) 'switch', tag
     WRITE( dName, '(A,A,I0,A,I0,A)' ) TRIM(dBase), '_rank', ParEnv % MyPE, '_', rmDumpCall, '.bin'
     OPEN( NEWUNIT=dU, FILE=TRIM(dName), ACCESS='STREAM', FORM='UNFORMATTED', STATUS='REPLACE' )
     WRITE( dU ) n, A % Rows(n+1) - 1, DOFs, ncall

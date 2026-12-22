@@ -8,6 +8,12 @@ MODULE FSSSAShared
   INTEGER, ALLOCATABLE :: plugIdx(:)
   REAL(KIND=dp), ALLOCATABLE :: plugVal(:)
   INTEGER :: nplug = 0
+  ! FSSSALinsolve -> ResidualMap: at the solve right after a switch of the full-Stokes region (the first few of each
+  ! run) the ranks with nodes within 5 km of the switched elements (essDumpNow), and the rank with the largest share
+  ! of the residual, write that solve's Stokes system with global row numbers (plots/global_system.py --ranks),
+  ! named switch<essDumpTag>; essDumpAny: on every rank, that this solve is one
+  LOGICAL :: essDumpNow = .FALSE., essDumpAny = .FALSE.
+  INTEGER :: essDumpTag = 0
 END MODULE FSSSAShared
 
 
@@ -644,6 +650,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   ! at most once every 10 solves per rank (a fresh factorisation can itself be over the ratio: then it is not
   ! rebuilt every solve; the log shows the ratio before and, at the next diagnostics, after)
   INTEGER, SAVE :: prLast = -1000
+  INTEGER, SAVE :: swDumps = 0                ! switches dumped in this run (at most 3)
   INTEGER :: dgImax                          ! the factor row with the largest pivot/diag
   REAL(KIND=dp) :: dgT1, dgDom, dgDomMin, dgOff, dgPiv, dgPivMin, dgA, dgDz, dgDzMin, dgH, dgAsp, dgAspMax
   REAL(KIND=dp) :: dgXd(3), dgXz(3), dgXa(3)
@@ -931,6 +938,12 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     swD0 = ParallelReduction( swD0, 1 ); swD1 = ParallelReduction( swD1, 2 )
     swZ0 = ParallelReduction( swZ0, 1 ); swZ1 = ParallelReduction( swZ1, 2 )
     acX0 = ParallelReduction( acX0, 1 ); acX1 = ParallelReduction( acX1, 2 )
+  END IF
+  IF ( swToP + swToA > 0.0_dp .AND. swDumps < 3 ) THEN   ! dump this solve's system around the switch
+    swDumps = swDumps + 1
+    essDumpAny = .TRUE.; essDumpTag = swDumps
+    essDumpNow = ANY( Mesh % Nodes % x(1:Mesh % NumberOfNodes) >= swX0 - 5.0e3_dp .AND. &
+                      Mesh % Nodes % x(1:Mesh % NumberOfNodes) <= swX1 + 5.0e3_dp )
   END IF
   IF ( swToP + swToA > 0.0_dp ) THEN
     WRITE( Message, '(A,I0,A,I0,A,I0,A,2F9.2,A,3F8.2,A,2F8.2,A,F7.2,A,2F9.1,A,2F9.2,A)' ) 'switch at solve ', ncall + 1, &
