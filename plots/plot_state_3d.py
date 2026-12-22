@@ -39,6 +39,7 @@ range. The speed/vx/vy/vz buttons are off (their data was a large share of the p
     python plots/plot_state_3d.py STATE.npz --full                         # the whole sheet, divide to front
     python plots/plot_state_3d.py OUT_seg*.npz --x 560 1116 --true-aspect     # x and y on one scale (a strip: true shape)
     python plots/plot_state_3d.py OUT_seg*.npz --z-scale 0.2                   # the vertical stretch 5x smaller
+    python plots/plot_state_3d.py OUT_seg*.npz --true-aspect --vexag 10        # a true 10x vertical exaggeration
     python plots/plot_state_3d.py OUT_seg*.npz --at-yr 1000                    # only the frames at 1000, 2000, .. yr
     python plots/plot_state_3d.py STATES... --no-switch                    # no vx/vy/vz buttons (a smaller page)
 Speed colours max out at 100 m/yr (--vmax V; --vmax-gl: the surface speed on the grounding line; --vmax-all: the largest).
@@ -81,6 +82,7 @@ X_WINDOW = None          # (xmin, xmax) km; None: from 60 km behind the most inl
 TRUE_ASPECT = False      # --true-aspect: x and y on one scale (the horizontal shape as it is)
 SHADE = False            # --shade: the surface lit (relief shading); default unlit (colour only)
 Z_EXAGGERATION = 1.0     # extra vertical stretch on top of the automatic aspect ratio
+VEXAG = None             # --vexag V: a true vertical exaggeration (z drawn V times its scale in x), replacing the above
 ASPECT = dict(x=4.0, y=1.0, z=1.2)
 SHOW_BED = False         # the bedrock surface under the ice: hidden at first, "bed on" shows it (--bed: shown at first)
 FLAT = False             # --flat: two flat maps seen from above, the surface (top) and the base (bottom), not 3D
@@ -1087,6 +1089,11 @@ def main():
     if "--no-show" in args:                       # only write the page (e.g. to view it from another machine)
         SHOW = False
         args.remove("--no-show")
+    global VEXAG
+    if "--vexag" in args:                         # --vexag V: z drawn V times the scale of x (10: 10x exaggeration)
+        k = args.index("--vexag")
+        VEXAG = float(args[k + 1])
+        del args[k:k + 2]
     if "--z-scale" in args:                       # --z-scale F: the vertical stretch times F (e.g. 0.2: 5x flatter)
         k = args.index("--z-scale")
         Z_EXAGGERATION = float(args[k + 1])
@@ -2248,6 +2255,10 @@ gdv.on('plotly_animated', function () { if (cur.f !== OWN) showField(); });
         SECTOR_XR = [float(tx_.min()) / 1e3 - 1.0, float(tx_.max()) / 1e3 + 1.0]
         SECTOR_YR = [float(ty_.min()) / 1e3 - 1.0, float(ty_.max()) / 1e3 + 1.0]
         asp["y"] = asp["x"] * (SECTOR_YR[1] - SECTOR_YR[0]) / (SECTOR_XR[1] - SECTOR_XR[0])
+    if VEXAG:                     # a true exaggeration: the z box against the x box as V times z's range against x's
+        xspan = (SECTOR_XR[1] - SECTOR_XR[0]) if SECTOR else (x1 - x0)
+        asp["z"] = asp["x"] * VEXAG * ((max(zs) - min(zs) + 40.0) / 1e3) / max(xspan, 1e-9)
+        print(f"  vertical exaggeration {VEXAG:g}x (z range {max(zs) - min(zs) + 40:.0f} m over {xspan:.0f} km)")
     fig = go.Figure(data=first, frames=frames)
     xr_ = [x0, x1]
     yax = dict(title="y (km)")
