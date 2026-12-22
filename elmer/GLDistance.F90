@@ -636,6 +636,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER, SAVE :: dgNh = 0
   LOGICAL, SAVE :: dgPrevReb = .FALSE.       ! this rank rebuilt its ILU factors at the previous solve
   REAL(KIND=dp) :: dgMean, dgPivMax
+  INTEGER :: dgImax                          ! the factor row with the largest pivot/diag
   REAL(KIND=dp) :: dgT1, dgDom, dgDomMin, dgOff, dgPiv, dgPivMin, dgA, dgDz, dgDzMin, dgH, dgAsp, dgAspMax
   REAL(KIND=dp) :: dgXd(3), dgXz(3), dgXa(3)
   LOGICAL :: dgOn, dgStall
@@ -1601,6 +1602,7 @@ CONTAINS
     END DO
     ! the ILU factors this rank solved with (Elmer keeps the inverted pivot on the factor's diagonal)
     dgNd = 0; dgP3 = 0; dgP6 = 0; dgFlip = 0; dgPivMin = HUGE(1.0_dp); dgPivMax = 0.0_dp; dgIluNnz = 0; dgRep = 0
+    dgImax = 0
     dgM => A                                   ! the matrix carrying this rank's factors (the inside matrix in parallel)
     IF ( ASSOCIATED( A % ParMatrix ) ) THEN
       IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix ) ) THEN
@@ -1621,7 +1623,9 @@ CONTAINS
           IF ( dgPiv * dgA < 0.0_dp ) dgFlip = dgFlip + 1
           dgPiv = ABS(dgPiv) / ABS(dgA)
           dgPivMin = MIN( dgPivMin, dgPiv )
-          dgPivMax = MAX( dgPivMax, dgPiv )
+          IF ( dgPiv > dgPivMax ) THEN
+            dgPivMax = dgPiv; dgImax = dgI
+          END IF
           IF ( dgPiv < 1.0e-3_dp ) dgP3 = dgP3 + 1
           IF ( dgPiv < 1.0e-6_dp ) dgP6 = dgP6 + 1
         END DO
@@ -1661,7 +1665,83 @@ CONTAINS
         ' sign flips ', dgFlip, ' replaced ', dgRep, ' factor nnz ', dgIluNnz, '; thinnest layer (m) ', dgDzMin, ' at ', dgXz, &
         '; flattest element h/dz ', dgAspMax, ' at ', dgXa, &
         '; largest pivot/diag ', dgPivMax, '; rebuilt at the previous solve ', MERGE( 1, 0, dgPrevReb )
+    IF ( dgPivMax > 1.0e3_dp .AND. dgImax > 0 ) CALL essWorstRow()
   END SUBROUTINE essDiagnostics
+
+  ! a rank with a pivot over 1e3 x its diagonal: where that row is. The factor rows are those of the matrix the factors
+  ! belong to (in parallel the inside matrix: this rank's owned rows, in order); mapped to the local row, its node and
+  ! unknown. Printed: the unknown (1-3 velocity, 4 pressure), the node's x, y, z, whether it is a periodic slave, its
+  ! GL Distance against the FS SSA cut, the local row's diagonal, entries and sum of |off-diagonals|, and how many
+  ! of the node's elements (of this solver) are passive (a node beyond the cut) out of all.
+  SUBROUTINE essWorstRow()
+    INTEGER :: wr, wl, wo, wn, wk, wi, wsl, wel, wpa, wt, wj, wnz
+    REAL(KIND=dp) :: wdg, woff, wd, wcut
+    LOGICAL :: wFound, wPas
+    TYPE(Variable_t), POINTER :: wdVar
+    wl = 0
+    IF ( ASSOCIATED( dgM, A ) ) THEN
+      wl = dgImax
+    ELSE IF ( ASSOCIATED( A % ParallelInfo ) ) THEN
+      IF ( ASSOCIATED( A % ParallelInfo % NeighbourList ) ) THEN
+        wo = 0
+        DO wr = 1, A % NumberOfRows                     ! the dgImax-th row this rank owns
+          IF ( .NOT. ASSOCIATED( A % ParallelInfo % NeighbourList(wr) % Neighbours ) ) CYCLE
+          IF ( A % ParallelInfo % NeighbourList(wr) % Neighbours(1) /= ParEnv % MyPE ) CYCLE
+          wo = wo + 1
+          IF ( wo == dgImax ) THEN
+            wl = wr; EXIT
+          END IF
+        END DO
+      END IF
+    END IF
+    IF ( wl <= 0 ) THEN
+      WRITE( *, '(A,I0,A,I0,A)' ) 'Diagnostics: worst row rank ', ParEnv % MyPE, ': factor row ', dgImax, &
+          ' (not mapped to a local row)'
+      RETURN
+    END IF
+    wk = MOD( wl - 1, DOFs ) + 1
+    wn = 0
+    DO wi = 1, MIN( SIZE( Perm ), Mesh % NumberOfNodes )
+      IF ( Perm(wi) == ( wl - 1 ) / DOFs + 1 ) THEN
+        wn = wi; EXIT
+      END IF
+    END DO
+    wdg = A % Values( A % Diag(wl) ); woff = 0.0_dp; wnz = 0
+    DO wr = A % Rows(wl), A % Rows(wl+1) - 1
+      IF ( A % Values(wr) /= 0.0_dp ) wnz = wnz + 1
+      IF ( A % Cols(wr) /= wl ) woff = woff + ABS( A % Values(wr) )
+    END DO
+    wsl = 0; wd = -1.0_dp; wel = 0; wpa = 0
+    wcut = ListGetConstReal( Solver % Values, 'FS SSA Distance', wFound )
+    IF ( .NOT. wFound ) wcut = -1.0_dp
+    wdVar => VariableGet( Mesh % Variables, 'GL Distance' )
+    IF ( wn > 0 ) THEN
+      IF ( ALLOCATED( pCnt ) ) THEN
+        IF ( wn <= SIZE( pCnt ) ) wsl = MERGE( 1, 0, pCnt(wn) > 0 )
+      END IF
+      IF ( ASSOCIATED( wdVar ) ) wd = essNodeVal( wdVar, wn )
+      DO wt = 1, Solver % NumberOfActiveElements      ! the node's elements, and how many are passive
+        El => Mesh % Elements( Solver % ActiveElements(wt) )
+        IF ( .NOT. ANY( El % NodeIndexes(1:El % TYPE % NumberOfNodes) == wn ) ) CYCLE
+        wel = wel + 1
+        wPas = .FALSE.
+        IF ( ASSOCIATED( wdVar ) .AND. wcut > 0.0_dp ) THEN
+          DO wj = 1, El % TYPE % NumberOfNodes
+            IF ( essNodeVal( wdVar, El % NodeIndexes(wj) ) > wcut ) wPas = .TRUE.
+          END DO
+        END IF
+        IF ( wPas ) wpa = wpa + 1
+      END DO
+      WRITE( *, '(A,I0,A,ES9.2,A,I0,A,3F11.1,A,I0,A,F9.1,A,F9.1,A,ES10.3,A,I0,A,ES10.3,A,I0,A,I0)' ) &
+          'Diagnostics: worst row rank ', ParEnv % MyPE, ': pivot/diag ', dgPivMax, ' unknown ', wk, ' at node (m) ', &
+          Mesh % Nodes % x(wn), Mesh % Nodes % y(wn), Mesh % Nodes % z(wn), ' periodic slave ', wsl, &
+          ' GL distance ', wd, ' (cut ', wcut, '); row diagonal ', wdg, ' entries ', wnz, ' sum |off| ', woff, &
+          '; elements passive ', wpa, ' of ', wel
+    ELSE
+      WRITE( *, '(A,I0,A,I0,A,I0)' ) 'Diagnostics: worst row rank ', ParEnv % MyPE, ': local row ', wl, &
+          ' unknown ', wk
+    END IF
+  END SUBROUTINE essWorstRow
 
   ! the position of column c in row r of A (0: not in the pattern)
   INTEGER FUNCTION rowPos( r, c )
