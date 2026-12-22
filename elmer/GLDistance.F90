@@ -1652,7 +1652,9 @@ CONTAINS
           dgPiv = ABS(dgPiv) / ABS(dgA)
           dgPivMin = MIN( dgPivMin, dgPiv )
           IF ( dgPiv > dgPivMax ) THEN
-            dgPivMax = dgPiv; dgImax = dgI
+            IF ( .NOT. essDecoupled( dgM, dgI ) ) THEN   ! decoupled rows (passive nodes) left out
+              dgPivMax = dgPiv; dgImax = dgI
+            END IF
           END IF
           IF ( dgPiv < 1.0e-3_dp ) dgP3 = dgP3 + 1
           IF ( dgPiv < 1.0e-6_dp ) dgP6 = dgP6 + 1
@@ -1704,6 +1706,19 @@ CONTAINS
   ! the largest |u_ii| / |a_ii| of this rank's current ILU factors against the matrix's current diagonal (Elmer keeps
   ! the inverted pivot on the factor's diagonal); 0 without factors. The matrix carrying the factors: in parallel
   ! the inside matrix
+  ! a row whose only nonzero is its diagonal (32857: the worst rows were fully passive nodes, 1 entry, the factor's
+  ! pivot 2e4-1e5 x the current diagonal: decoupled unknowns, harmless to the Krylov solve)
+  LOGICAL FUNCTION essDecoupled( M, ii )
+    TYPE(Matrix_t), POINTER :: M
+    INTEGER :: ii, jj
+    essDecoupled = .TRUE.
+    DO jj = M % Rows(ii), M % Rows(ii+1) - 1
+      IF ( M % Cols(jj) /= ii .AND. M % Values(jj) /= 0.0_dp ) THEN
+        essDecoupled = .FALSE.; RETURN
+      END IF
+    END DO
+  END FUNCTION essDecoupled
+
   FUNCTION essPivotRatio() RESULT( r )
     REAL(KIND=dp) :: r
     TYPE(Matrix_t), POINTER :: M
@@ -1724,6 +1739,7 @@ CONTAINS
       aa = M % Values( M % Diag(ii) )
       pp = M % ILUValues( M % ILUDiag(ii) )
       IF ( aa == 0.0_dp .OR. pp == 0.0_dp ) CYCLE
+      IF ( essDecoupled( M, ii ) ) CYCLE         ! a row with only its diagonal (a passive node): no coupling to precondition
       r = MAX( r, ABS( 1.0_dp / pp ) / ABS( aa ) )
     END DO
   END FUNCTION essPivotRatio
