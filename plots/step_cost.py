@@ -5,10 +5,11 @@ and its steps' times: the whole step (every solver's REAL time summed between 'M
 Stokes alone. The first STEPS_SKIP steps of each run (default 2: factorisations, diagnostics) are left out; a run
 needs at least 3 steps left to be shown.
 
-    python3 plots/step_cost.py WORK JOB1,JOB2,.. OUT.png [--skip 2] [--title TEXT] [--x nodes|triangles] [--detail 1]
+    python3 plots/step_cost.py WORK JOB1,JOB2,.. OUT.png [--skip 2] [--title TEXT] [--x nodes|triangles] [--detail 1] [--norm-nodes 1]
 
 --detail 1: four panels instead (Stokes s/step and GCR iterations/step vs nodes, linear-solve s per iteration vs the
-largest rank's matrix entries, iterations per step along the run).
+largest rank's matrix entries, iterations per step along the run; --norm-nodes 1: that last panel divided by the mesh's
+footprint nodes, per 100k).
 
 Prints a table (run, job, mesh, nodes, triangles, steps, median step and Stokes seconds) and plots the median with the
 25-75 % range as error bars, one colour per job."""
@@ -158,6 +159,7 @@ def detail(rows, jobs, out, opts, plt):
     entries; its/step along the run (each step, in run order: drift within a mesh = the state, jumps at remeshes =
     the mesh)"""
     cols = [plt.cm.tab10(k % 10) for k in range(10)]
+    norm = opts.get("norm-nodes") == "1"
     fig, axs = plt.subplots(2, 2, figsize=(14, 9))
     a1, a2, a3, a4 = axs.ravel()
     pos = 0
@@ -175,17 +177,18 @@ def detail(rows, jobs, out, opts, plt):
                 a3.errorbar([r["nnz_max"] / 1e6], [q[1]], yerr=[[q[1] - q[0]], [q[2] - q[1]]], fmt="o", color=c,
                             capsize=2, label=lab)
             n = len(r["its"])
-            a4.plot(np.arange(pos, pos + n), r["its"], ".", color=c, ms=3, label=lab)
+            y4 = r["its"] / (r["nodes"] / 1e5) if norm else r["its"]
+            a4.plot(np.arange(pos, pos + n), y4, ".", color=c, ms=3, label=lab)
             a4.axvline(pos - 0.5, color="0.85", lw=0.8)
-            a4.text(pos, a4.get_ylim()[1] if False else np.nanmax(r["its"]), f"{r['nodes'] / 1e3:.0f}k", fontsize=6,
-                    color=c, va="bottom")
+            a4.text(pos, np.nanmax(y4), f"{r['nodes'] / 1e3:.0f}k", fontsize=6, color=c, va="bottom")
             pos += n
     a1.set(xlabel="footprint nodes (thousands)", ylabel="Stokes s per step", title="Stokes time per step")
     a2.set(xlabel="footprint nodes (thousands)", ylabel="Stokes GCR iterations per step", title="Stokes iterations")
     a3.set(xlabel="largest rank's matrix entries (millions)", ylabel="linear-solve s per GCR iteration",
            title="cost of one iteration (runs with MatrixStats)")
-    a4.set(xlabel="step (runs in order; grey lines: a new mesh, label: its nodes)", ylabel="Stokes GCR its per step",
-           title="iterations along the run")
+    a4.set(xlabel="step (runs in order; grey lines: a new mesh, label: its nodes)",
+           ylabel="Stokes GCR its per step" + (" per 100k footprint nodes" if norm else ""),
+           title="iterations along the run" + (", per 100k footprint nodes" if norm else ""))
     for ax_ in axs.ravel():
         ax_.grid(alpha=0.3)
         ax_.set_ylim(bottom=0)
