@@ -16,6 +16,7 @@ solve stalls:
     not, the stall is between the ranks.
 
     python3 plots/global_system.py DIR/heat_rank*_2.bin [--tol=5e-9] [--its=300] [--no-solve] [--whole]
+    python3 plots/global_system.py DIR/heat_rank*_2.bin --ranks=192,804,215 [--tol=..]   (a small region: low memory)
 """
 import functools
 import glob
@@ -51,8 +52,65 @@ def read(path):
                 sh=sh.astype(bool), g=g.astype(np.int64) - 1, ow=ow)
 
 
+def region(files, ranks, tol, its):
+    """--ranks R1,R2,..: only the rows those ranks own (complete: every rank's part of them summed; the right-hand
+    side the owner's, Elmer's convention), every value outside held at the solve's x (moved to the right-hand side):
+    a small system with the same seam rows, solved as is and with the slaves folded out. Memory: a few hundred MB."""
+    t0 = time.time()
+    R, C, V, xs = [], [], [], {}
+    bo, own, posd = {}, {}, {}
+    N = 0
+    for f in files:
+        d = read(f)
+        N = max(N, int(d["g"].max()) + 1)
+        mine = d["ow"] == d["rank"]
+        for gi, xv in zip(d["g"][mine], d["x"][mine]):
+            xs[int(gi)] = xv
+        insel = np.isin(d["ow"], ranks)            # rows owned by the region's ranks (this rank's part of them)
+        if insel.any():
+            r_ = np.repeat(np.arange(d["n"]), np.diff(d["rows"]))
+            m = insel[r_] & (d["vals"] != 0)
+            R.append(d["g"][r_][m]); C.append(d["g"][d["cols"]][m]); V.append(d["vals"][m])
+            sel = insel & mine
+            for gi, bv, ow, px, py, pz in zip(d["g"][sel], d["b"][sel], d["ow"][sel], d["X"][sel], d["Y"][sel], d["Z"][sel]):
+                bo[int(gi)] = bv; own[int(gi)] = ow; posd[int(gi)] = (px, py, pz)
+    R, C, V = np.concatenate(R), np.concatenate(C), np.concatenate(V)
+    rows = np.array(sorted(bo))
+    ri = -np.ones(N, np.int64); ri[rows] = np.arange(len(rows))
+    inside = ri[C] >= 0
+    xg = np.full(N, np.nan)
+    kk = np.fromiter(xs.keys(), np.int64); xg[kk] = np.fromiter(xs.values(), float)
+    n = len(rows)
+    A = sp.csr_matrix((V[inside], (ri[R[inside]], ri[C[inside]])), shape=(n, n)); A.sum_duplicates()
+    bnd = sp.csr_matrix((V[~inside], (ri[R[~inside]], C[~inside])), shape=(n, N)); bnd.sum_duplicates()
+    b = np.array([bo[g] for g in rows]) - bnd @ np.nan_to_num(xg)
+    x = xg[rows]
+    owner = np.array([own[g] for g in rows], np.int32)
+    pos = np.array([posd[g] for g in rows])
+    print(f"region: ranks {','.join(map(str, ranks))}: {n} rows, {A.nnz} nonzeros, {bnd.nnz} couplings to outside "
+          f"(held at x) ({time.time() - t0:.0f} s)")
+    dg = A.diagonal()
+    s_ = 1.0 / np.sqrt(np.maximum(np.abs(dg), 1e-300))
+    print(f"  the solve's x in the region: scaled |r|/|b| {np.linalg.norm(s_ * (b - A @ x)) / np.linalg.norm(s_ * b):.3e}; "
+          f"negative diagonals {int(np.sum(dg < 0))}")
+    yy = pos[:, 1]
+    W = 65000.0 if (yy.max() - yy.min()) < 60000 else float(yy.max() - yy.min())
+    side1 = yy > yy.min() + W - 1000.0
+    print("== solve: as is")
+    solve_tests(A, b, owner, tol, its)
+    Ar, br, ow2 = fold(A, b, x, owner, side1, pos)
+    print("== solve: slaves folded out")
+    solve_tests(Ar, br, ow2, tol, its)
+
+
 def main():
     files = sorted(a for a in sys.argv[1:] if not a.startswith("--"))
+    rk = next((a.split("=")[1] for a in sys.argv if a.startswith("--ranks=")), None)
+    if rk:
+        tol = next((float(a.split("=")[1]) for a in sys.argv if a.startswith("--tol=")), 5e-9)
+        its = next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--its=")), 300)
+        region(files, [int(v) for v in rk.split(",")], tol, its)
+        return
     if not files:
         raise SystemExit(__doc__)
     tol = next((float(a.split("=")[1]) for a in sys.argv if a.startswith("--tol=")), 5e-9)
