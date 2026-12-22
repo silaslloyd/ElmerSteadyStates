@@ -64,6 +64,8 @@ def main():
 
     # the global system: local rows summed by global number
     R, C, V = [], [], []
+    Ro, Co, Vo = [], [], []                          # the owner's local rows only
+    bown = np.zeros(N)
     bg = np.zeros(N)
     nrank = np.zeros(N, np.int32)                    # ranks holding each row
     xg = np.full(N, np.nan)
@@ -76,6 +78,10 @@ def main():
         n = d["n"]
         r_ = np.repeat(np.arange(n), np.diff(d["rows"]))
         R.append(d["g"][r_]); C.append(d["g"][d["cols"]]); V.append(d["vals"])
+        om = (d["ow"] == d["rank"])[r_]
+        Ro.append(d["g"][r_][om]); Co.append(d["g"][d["cols"]][om]); Vo.append(d["vals"][om])
+        mine0 = d["ow"] == d["rank"]
+        bown[d["g"][mine0]] = d["b"][mine0]
         np.add.at(bg, d["g"], d["b"])
         np.add.at(nrank, d["g"], 1)
         np.minimum.at(xmin, d["g"], d["x"]); np.maximum.at(xmax, d["g"], d["x"])
@@ -102,8 +108,35 @@ def main():
     print(f"rows a lone diagonal on some ranks and assembled on others (mixed Dirichlet): {int(mixed.sum())}; "
           f"lone on all ranks: {int(np.sum((lone > 0) & (lone == nrank)))}")
 
+    Ao = sp.csr_matrix((np.concatenate(Vo), (np.concatenate(Ro), np.concatenate(Co))), shape=(N, N))
+    Ao.sum_duplicates()
+    # which convention is Elmer's: the one whose residual of the solve's x is at the solver's level (~1e-7)
+    print("conventions for a shared row (the solve's x should leave ~1e-7 in Elmer's):")
+    best = None
+    for nm, M_, b_ in (("rows summed, b summed", A, bg), ("rows summed, b the owner's", A, bown),
+                       ("the owner's row and b", Ao, bown), ("the owner's row, b summed", Ao, bg)):
+        d_ = M_.diagonal()
+        s_ = 1.0 / np.sqrt(np.maximum(np.abs(d_), 1e-300))
+        rr = b_ - M_ @ xg
+        v = np.linalg.norm(s_ * rr) / max(np.linalg.norm(s_ * b_), 1e-300)
+        print(f"  {nm}: scaled |r|/|b| {v:.3e}, plain {np.linalg.norm(rr) / max(np.linalg.norm(b_), 1e-300):.3e}")
+        if best is None or v < best[0]:
+            best = (v, nm, M_, b_)
+    print(f"  -> {best[1]} (used below)")
+    A, bg = best[2], best[3]
     dg = A.diagonal()
     zero_d = np.abs(dg) == 0
+    neg = dg < 0
+    if neg.any():
+        z = pos[neg, 2]
+        print(f"negative diagonals: {int(neg.sum())}; z {z.min():.0f} .. {z.max():.0f} m (median {np.median(z):.0f}); "
+              f"on shared rows {int(np.sum(neg & (nrank > 1)))}; lone-diagonal rows among them {int(np.sum(neg & (lone > 0)))}")
+        for i in np.nonzero(neg)[0][np.argsort(dg[neg])[:3]]:
+            cols = A.indices[A.indptr[i]:A.indptr[i + 1]]
+            vals = A.data[A.indptr[i]:A.indptr[i + 1]]
+            print(f"    row {i}: ({pos[i, 0] / 1e3:.2f} km, {pos[i, 1] / 1e3:.2f} km, {pos[i, 2]:.0f} m), {nrank[i]} rank(s): diag "
+                  f"{dg[i]:.4g}, b {bg[i]:.4g}, x {xg[i]:.5g}, off-diagonal sum {vals[cols != i].sum():.4g} "
+                  f"(abs {np.abs(vals[cols != i]).sum():.4g})")
     print(f"zero diagonals: {int(zero_d.sum())}; negative: {int(np.sum(dg < 0))}")
     s = 1.0 / np.sqrt(np.maximum(np.abs(dg), 1e-300))
     r = bg - A @ xg
