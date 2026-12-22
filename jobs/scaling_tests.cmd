@@ -53,6 +53,8 @@
 set -e
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 mkdir -p slurms
+# the job's whole environment (the settings it was submitted with: a restart can repeat them exactly)
+[ -n "$SLURM_JOB_ID" ] && env | sort > slurms/scaling_${SLURM_JOB_ID}.env || true
 export ELMER_MODULE=${ELMER_MODULE:?ELMER_MODULE not set}
 export GL_CONFIG=${GL_CONFIG:-configs/test_gl_bed.toml}
 WORK=$(python3 -c "import sys, os; sys.path.insert(0, '.'); from ess.config import load_config; print(os.path.relpath(load_config('$GL_CONFIG')['_work']))" | tail -1)
