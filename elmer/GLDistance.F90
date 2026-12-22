@@ -534,6 +534,7 @@ END SUBROUTINE GLDistance
 !------------------------------------------------------------------------------
 INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   USE DefUtils
+  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag
   USE MeshBasics, ONLY : CommunicateParallelSystemTag
   USE ParallelUtils, ONLY : ParallelReduction
   IMPLICIT NONE
