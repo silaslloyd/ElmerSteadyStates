@@ -384,6 +384,9 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
             log.info(f"remesh: directional: {r_}")
     _, area = node_areas(x, y, tri)
     hmin, hmax, hc, g = opt["fine"], opt["h_max"], opt["coarse"], opt["grade"]
+    # --h-max-bg: the background and the grounded bed near the curves capped lower than --h-max, so only the far
+    # upstream (--far-h) and the shelf (--shelf-h) reach --h-max (default: --h-max for all)
+    hbmax = min(float(opt.get("h_max_bg") or hmax), hmax)
     count = lambda h: float(np.sum(area / (0.433 * h ** 2)))
 
     def excess(cls, sc_, floor=0.0):
@@ -400,11 +403,11 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
         ect = excess(cls_ct, bct / opt["ct_band"], opt.get("band_min_ct", 2e3) if prev is not None else 0.0)
         hgl = hmin + g * np.maximum(eg, 0)
         hct = opt.get("fine_ct", hmin) + g * np.maximum(ect, 0)   # the margins: their own (finer) size
-        hbg = np.clip(sc * h_res, hmin, hmax)
+        hbg = np.clip(sc * h_res, hmin, hbmax)
         # the grounded bed away from both curves, cold (frozen) or temperate (the streams' interiors: fast, little
         # deformation), at least opt["coarse"]: only the boundaries are fine
         far = grounded & (eg > 0) & (ect > 0)
-        hbg[far] = np.maximum(hbg[far], min(hc, hmax))
+        hbg[far] = np.maximum(hbg[far], min(hc, hbmax))
         # and coarser still far from both (default 5 km beyond 200 km): the interior away from any margin
         far2 = grounded & (np.minimum(dgl, dct) > opt.get("far", np.inf))
         hbg[far2] = np.maximum(hbg[far2], min(opt.get("far_h", hc), hmax))
@@ -424,7 +427,7 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
         sc, note = 1.0, "no budget: the background res_points as they are"
     else:
         target = float(target)
-        sc_max = hmax / max(float(h_res.min()), 1.0)
+        sc_max = hbmax / max(float(h_res.min()), 1.0)
         while count(build(sc_max, bct)) > target and bct > hmin:
             bct *= 0.5                                       # even the coarsest background overshoots: narrower
         if hmin < bct < opt["ct_band"]:
@@ -469,7 +472,7 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
            f"{note}",
            f"fine (<= {1.5 * hmin:.0f} m): GL band +- {opt['gl_band'] / 1e3:g} km {np.sum(area[dgl < opt['gl_band']]) / 1e6:.0f} km2, "
            f"transition band +- {bct / 1e3:g} km {np.sum(area[dct < bct]) / 1e6:.0f} km2; growth {g:g} m/m away from "
-           f"them; grounded bed away from both (frozen or the streams' interiors) >= {min(hc, hmax):g} m"
+           f"them; grounded bed away from both (frozen or the streams' interiors) >= {min(hc, hbmax):g} m"
            + (f"; shelf outside the GL band >= {min(opt['shelf_h'], hmax):g} m" if opt.get("shelf_h") else ""),
            "area by size: " + ", ".join(f"{l} {v:.1f}%" for l, v in zip(lab, fr)),
            f"triangles: old mesh {len(tri)}, new ~{count(h):.0f}" + (f" (budget {target:.0f})" if target else "")
