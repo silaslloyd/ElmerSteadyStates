@@ -141,6 +141,12 @@ def region(files, ranks, tol, its):
         print(f"exact solutions of the region, as is and folded: largest difference {dd.max():.3e} K (T range "
               f"{u0.min():.2f} .. {u0.max():.2f}), at ({p0[np.argmax(dd), 0] / 1e3:.2f} km, {p0[np.argmax(dd), 1] / 1e3:.2f} km, "
               f"{p0[np.argmax(dd), 2]:.0f} m) ({time.time() - t1:.0f} s)  <- must be ~0: the fold an exact rewrite")
+        def sres(A_, b_, u_):
+            s_ = 1.0 / np.sqrt(np.maximum(np.abs(A_.diagonal()), 1e-300))
+            return np.linalg.norm(s_ * (b_ - A_ @ u_)) / np.linalg.norm(s_ * b_)
+        print(f"  cross-check (scaled |r|/|b|): as-is solution in the as-is system {sres(A0, b0, u0):.2e}, in the folded "
+              f"{sres(A1, b1, u0):.2e}; folded solution in the folded system {sres(A1, b1, u1):.2e}, in the as-is "
+              f"{sres(A0, b0, u1):.2e}  (all ~1e-12: the fold exact, the difference the direct solver's error)")
         for nm, (A_, b_, x_, ow_, p_) in (("as is", out[False]), ("folded in place", out[True])):
             print(f"== solve: {nm}")
             solve_tests(A_, b_, ow_, tol, its)
