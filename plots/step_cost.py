@@ -6,12 +6,12 @@ Stokes alone. The first STEPS_SKIP steps of each run (default 2: factorisations,
 needs at least 3 steps left to be shown.
 
     python3 plots/step_cost.py WORK JOB1,JOB2,.. OUT.png [--skip 2] [--title TEXT] [--x nodes|triangles] [--detail 1] [--norm-nodes 1]
-           [--jobs2 J1,J2,.. --label2 TEXT]
+           [--jobs2 J1,J2,.. --label2 TEXT] [--its-max N]
 
 --detail 1: four panels instead (Stokes s/step and GCR iterations/step vs nodes, linear-solve s per iteration vs the
 largest rank's matrix entries, iterations per step along the run; --norm-nodes 1: that last panel divided by the mesh's
 footprint nodes, per 100k); --jobs2: a second run in the same panels (open triangles, its own colours; its steps
-counted from 0 in the last panel), named --label2.
+counted from 0 in the last panel), named --label2. --its-max N: the iteration panels' y axis from 0 to N.
 
 Prints a table (run, job, mesh, nodes, triangles, steps, median step and Stokes seconds) and plots the median with the
 25-75 % range as error bars, one colour per job."""
@@ -213,6 +213,9 @@ def detail(rows, jobs, out, opts, plt, jobs2=()):
         ax_.grid(alpha=0.3)
         ax_.set_ylim(bottom=0)
         ax_.legend(fontsize=7)
+    if opts.get("its-max"):                     # the iteration panels' y axis capped (points above are cut off)
+        for ax_ in (a2, a4):
+            ax_.set_ylim(0, float(opts["its-max"]))
     fig.suptitle(opts.get("title", "Stokes cost breakdown"))
     fig.tight_layout()
     fig.savefig(out, dpi=120)
