@@ -3,8 +3,10 @@
 each switch dumped (FSSSALinsolve -> ResidualMap: switch<K>_rank<R>_*.bin in the run directory, the solve right
 after the switch), put back together over the ranks dumped, and compared between the switches of the run:
 
-    python3 plots/switch_analysis.py RUNDIR [--switch K] [--band KM] [--log-only 1] [--tol 1e-6] [--its 600] [--k 2]
-                                    [--top 25]
+    python3 plots/switch_analysis.py RUNDIR [--switch K] [--band KM] [--log-only 1] [--per-rank 1] [--tol 1e-6]
+                                    [--its 600] [--k 2] [--top 25]
+--per-rank 1: each dumped rank's own block alone (small: one rank at a time), its ILU pivots and how many GMRES
+iterations it needs: the weak blocks of block Jacobi.
 --log-only 1: only the switches and Elmer's iterations around each (harmful or not), no dumps read. --band KM: only
 the ranks owning rows within KM of the switched x range (a smaller region: the whole dump set of one switch can be
 2 million rows).
@@ -149,6 +151,53 @@ def where(A, b, M, n_its, P, owner, dof, top, lone):
               f"{nnz[i]:5d}  {off[i]:10.3e}   {int(tolone[i]):3d}   {rs[i]:.2e}")
 
 
+def per_rank(files, k, tol, its, top):
+    """each dumped rank alone: its owned rows and columns (Elmer's inside matrix), ILU(k) in its own order, the pivots'
+    sign flips and growth (as patch 05 judges them), and GMRES on that block with b = A x (the dumped solution): the
+    iterations it needs. A rank whose own block is much harder than the others' is the weak block of block Jacobi."""
+    import iluk
+    out = []
+    t0 = time.time()
+    for f in files:
+        d = read(f)
+        mine = np.nonzero(d["ow"] == d["rank"])[0]
+        if len(mine) == 0:
+            continue
+        L = sp.csr_matrix((d["vals"], d["cols"], d["rows"]), shape=(d["n"], d["n"]))
+        B = L[mine][:, mine].tocsr()
+        B.eliminate_zeros()
+        xb = d["x"][mine]
+        bb = B @ xb
+        fac = iluk.iluk(B, k)
+        # pivots: u_ii = the U factor's diagonal (first entry of each U row)
+        ud = fac["Ux"][fac["Up"][:-1]]
+        dg = B.diagonal()
+        ok = (dg != 0) & (ud != 0)
+        flips = int(np.sum(np.sign(ud[ok]) != np.sign(dg[ok])))
+        growth = float(np.max(np.abs(ud[ok] / dg[ok]))) if ok.any() else 0.0
+        res = []
+        Mv = lambda v: iluk.ilu_solve(fac, v)
+        AM = sla.LinearOperator(B.shape, matvec=lambda v: B @ Mv(v), dtype=float)
+        try:
+            sla.gmres(AM, bb, rtol=tol, restart=min(its, 250), maxiter=int(np.ceil(its / min(its, 250))),
+                      callback=res.append, callback_type="pr_norm")
+        except TypeError:
+            sla.gmres(AM, bb, tol=tol, restart=min(its, 250), maxiter=int(np.ceil(its / min(its, 250))),
+                      callback=res.append, callback_type="pr_norm")
+        offd = np.asarray(abs(B).sum(1)).ravel() - np.abs(dg)
+        out.append((len(res), d["rank"], len(mine), flips, growth, float(np.mean(d["X"][mine])) / 1e3,
+                    float(np.mean(d["Y"][mine])) / 1e3, int(np.sum(offd == 0)), replaced_of(fac)))
+    print(f"   per rank ({len(out)} ranks, {time.time() - t0:.0f} s): GMRES iterations of the rank's own block with "
+          f"its ILU({k}), to {tol:g} (cap {its}); median {np.median([o_[0] for o_ in out]):.0f}")
+    print("     rank   its   rows   ILU flips   growth     centre x km  y km   lone-diagonal rows   pivots replaced")
+    for o_ in sorted(out, reverse=True)[:top]:
+        print(f"     {o_[1]:4d}  {o_[0]:4d}  {o_[2]:6d}  {o_[3]:6d}   {o_[4]:9.2e}   {o_[5]:8.1f} {o_[6]:6.1f}   {o_[7]:8d}   {o_[8]:6d}")
+
+
+def replaced_of(fac):
+    return int(fac.get("replaced", 0))
+
+
 def main(argv):
     o, pos = opts(argv)
     if len(pos) != 1:
@@ -183,6 +232,9 @@ def main(argv):
                     keep.append(f)
             print(f"   --band {o['band']}: {len(keep)} of {len(files)} ranks own rows within x {bx0:.1f} .. {bx1:.1f} km")
             files = keep
+        if "per-rank" in o:
+            per_rank(files, k, tol, min(its, 400), int(o.get("top", 25)))
+            continue
         t0 = time.time()
         A, b, x, P, owner, dof, ranks = region(files)
         dg = A.diagonal()
