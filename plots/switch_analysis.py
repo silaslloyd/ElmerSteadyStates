@@ -3,7 +3,11 @@
 each switch dumped (FSSSALinsolve -> ResidualMap: switch<K>_rank<R>_*.bin in the run directory, the solve right
 after the switch), put back together over the ranks dumped, and compared between the switches of the run:
 
-    python3 plots/switch_analysis.py RUNDIR [--switch K] [--tol 1e-6] [--its 600] [--k 2] [--top 25]
+    python3 plots/switch_analysis.py RUNDIR [--switch K] [--band KM] [--log-only 1] [--tol 1e-6] [--its 600] [--k 2]
+                                    [--top 25]
+--log-only 1: only the switches and Elmer's iterations around each (harmful or not), no dumps read. --band KM: only
+the ranks owning rows within KM of the switched x range (a smaller region: the whole dump set of one switch can be
+2 million rows).
 
 Per switch K:
   - the switch from the run's log (solve number, elements switched, x range) and the GCR iterations Elmer needed at
@@ -166,6 +170,19 @@ def main(argv):
             before = [logits[q] for q in ks if s_[0] - 8 <= q < s_[0]]
             after = [logits[q] for q in ks if s_[0] <= q < s_[0] + 8]
             print(f"   Elmer's GCR iterations, 8 solves before: {before}; from the switch on: {after}")
+        if "log-only" in o:
+            continue
+        m0 = re.search(r"their x \(km\)\s+([-0-9.]+)\s+([-0-9.]+)", s_[1])
+        if m0 and "band" in o:                    # only the ranks owning rows within --band km of the switched x
+            bx0, bx1 = float(m0.group(1)) - float(o["band"]), float(m0.group(2)) + float(o["band"])
+            keep = []
+            for f in files:
+                d = read(f)
+                mine = d["ow"] == d["rank"]
+                if np.any(mine & (d["X"] >= bx0 * 1e3) & (d["X"] <= bx1 * 1e3)):
+                    keep.append(f)
+            print(f"   --band {o['band']}: {len(keep)} of {len(files)} ranks own rows within x {bx0:.1f} .. {bx1:.1f} km")
+            files = keep
         t0 = time.time()
         A, b, x, P, owner, dof, ranks = region(files)
         dg = A.diagonal()
