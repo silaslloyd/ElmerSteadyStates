@@ -44,11 +44,12 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER :: rmL, rmKK, rmNsh
   REAL(KIND=dp) :: rsS, bsS, rnS, rtotS, btotS, relS, shareS, smaxS, rmMis, rmAbs, rmDk, rmAxv, rmRl
   REAL(KIND=dp) :: lgSum, lgMin, lgMax, lgN, lgJ, rmMisG
-  ! "Residual Map Dump Solve = Integer K" (jobs HEAT_DUMP=K[:R1:R2..]): at the K-th solve the rank holding the largest
+  ! "Residual Map Dump Solve = Integer K" (jobs HEAT_DUMP=K[:R1:R2..]): at that solver's K-th solve the rank holding the largest
   ! share of |r|^2, and the ranks of "Residual Map Dump Ranks" (String "500 34"), write their local system (CRS
   ! matrix, b, x, each row's node position, shared flags) to <Residual Map Dump Name>_rank<R>_<K>.bin in the run
   ! directory, the layout of FSSSALinsolve's dumps (plots/rank_matrix.py)
   INTEGER :: rmDumpK, dpI0, dpI1, dpR
+  INTEGER, SAVE :: rmDumpCall = 0           ! this solver's own calls (ncall counts every solver's: Stokes and heat)
   LOGICAL :: rmDo, gotDp
   CHARACTER(:), ALLOCATABLE :: dpStr
   ResidualMap = 0
@@ -169,7 +170,8 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   END IF
 
   rmDumpK = ListGetInteger( Solver % Values, 'Residual Map Dump Solve', Found )
-  IF ( Found .AND. ncall == rmDumpK ) THEN
+  IF ( Found ) rmDumpCall = rmDumpCall + 1
+  IF ( Found .AND. rmDumpCall == rmDumpK ) THEN
     rmDo = ( nown > 0 .AND. share >= smax * (1.0_dp - 1.0e-12_dp) )
     dpStr = ListGetString( Solver % Values, 'Residual Map Dump Ranks', gotDp )
     IF ( gotDp ) THEN
@@ -218,7 +220,7 @@ CONTAINS
     END DO
     dBase = ListGetString( Solver % Values, 'Residual Map Dump Name', gotName )
     IF ( .NOT. gotName ) dBase = 'system'
-    WRITE( dName, '(A,A,I0,A,I0,A)' ) TRIM(dBase), '_rank', ParEnv % MyPE, '_', ncall, '.bin'
+    WRITE( dName, '(A,A,I0,A,I0,A)' ) TRIM(dBase), '_rank', ParEnv % MyPE, '_', rmDumpCall, '.bin'
     OPEN( NEWUNIT=dU, FILE=TRIM(dName), ACCESS='STREAM', FORM='UNFORMATTED', STATUS='REPLACE' )
     WRITE( dU ) n, A % Rows(n+1) - 1, DOFs, ncall
     WRITE( dU ) A % Rows(1:n+1), A % Cols(1:A % Rows(n+1)-1), A % Values(1:A % Rows(n+1)-1)
