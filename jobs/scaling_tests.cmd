@@ -369,6 +369,9 @@ export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}
 # HEAT_FOLD=1: the periodic slave columns folded out of the heat matrix before each solve (GLDistance
 # ESSFoldLinsolve): the seam's master rows get their diagonal back; block-Jacobi ILUT 201 -> 23 iterations offline
 [ "$HEAT_FOLD" = 1 ] && export ESS_HEAT_FOLD=1 && echo "  heat: periodic slave columns folded (ESSFoldLinsolve)"
+# PARTITION_WORK=1: remeshes partition with ElmerGrid -metisper -metisperwork (elements weighted by their matrix work:
+# the periodic seam's rows carry both sides' neighbours; needs ElmerGrid with elmer/patches/06; ess/case.py)
+[ "$PARTITION_WORK" = 1 ] && export ESS_PARTITION_WORK=1 && echo "  partitions weighted by matrix work (ElmerGrid -metisperwork)"
 # HEAT_DUMP=K[:R1:R2..] (with RESIDUAL_MAP / ESS_RESIDUAL_MAP=1): at heat solve K the rank holding the largest share
 # of the heat residual, and ranks R1.., write their local heat systems (heat_rank<R>_<K>.bin; plots/rank_matrix.py)
 [ -n "$HEAT_DUMP" ] && export ESS_HEAT_DUMP="$HEAT_DUMP" && echo "  heat solve ${HEAT_DUMP%%:*}: the worst rank's heat system dumped"

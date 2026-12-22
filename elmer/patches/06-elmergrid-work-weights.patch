@@ -1,0 +1,116 @@
+diff --git a/elmergrid/src/egnative.c b/elmergrid/src/egnative.c
+index 8397e39..b39c846 100644
+--- a/elmergrid/src/egnative.c
++++ b/elmergrid/src/egnative.c
+@@ -246,6 +246,8 @@ void Instructions()
+ #if USE_METIS
+   printf("-metisper int        : Metis (dual graph, Kway) on a periodic mesh (with -periodic), every periodic\n");
+   printf("                       node in the same partitions as its counterpart\n");
++  printf("-metisperwork        : with -metisper, each element weighted by its share of the matrix rows' entries\n");
++  printf("                       (seam rows carry both sides' neighbours), so partitions get equal work\n");
+ #endif
+   
+   
+@@ -3623,6 +3625,7 @@ void InitParameters(struct ElmergridType *eg)
+   eg->metis = 0;
+   eg->metis_contig = FALSE;
+   eg->metisper = 0;
++  eg->metisperwork = FALSE;
+   eg->metis_volcut = FALSE;
+   eg->metis_seed = 0;
+   eg->metis_ncuts = 1;
+@@ -4358,6 +4361,10 @@ int InlineParameters(struct ElmergridType *eg,int argc,char *argv[],int first,in
+       eg->metisper = atoi(argv[arg+1]);
+       printf("Metis partitioning of the periodic mesh into %d partitions, periodic partners together\n",eg->metisper);
+     }
++    else if(strcmp(argv[arg],"-metisperwork") == 0) {
++      eg->metisperwork = TRUE;
++      printf("Periodic Metis: elements weighted by their matrix work\n");
++    }
+     else if(strcmp(argv[arg],"-partfile") == 0) {
+       if(arg+1 >= argc) {
+ 	printf("The partitioning file is required as a parameter\n");
+diff --git a/elmergrid/src/egparallel.c b/elmergrid/src/egparallel.c
+index 22a2f64..3873246 100644
+--- a/elmergrid/src/egparallel.c
++++ b/elmergrid/src/egparallel.c
+@@ -2692,7 +2692,7 @@ int PartitionMetisPeriodic(struct FemType *data,struct ElmergridType *eg,int par
+   int mirrored, nomirror, *mirrorof;
+   int passi,i,j,k,l,e,e2,r,noelements,noknots,nl,ncommon,nnb,changed,viol,best,bestn,ok;
+   int *indxper,*mcnt,*mstart,*mlist,*rcnt,*rstart,*rlist,*shared,*touched,*part;
+-  idx_t *xadj,*adjncy,nvtxs,ncon,nparts,objval,*mpart;
++  idx_t *xadj,*adjncy,nvtxs,ncon,nparts,objval,*mpart,*vwgt;
+   idx_t options[METIS_NOPTIONS];
+ 
+   noelements = data->noelements;
+@@ -2772,12 +2772,56 @@ int PartitionMetisPeriodic(struct FemType *data,struct ElmergridType *eg,int par
+     xadj[noelements] = nnb;
+   }
+ 
++  /* -metisperwork: element weights = the element's share of the matrix entries. A partition's local matrix has a
++     row for each node of its elements; a row's entries are the node's neighbours. On the seam Elmer couples a slave
++     node's row and its master's with each other's neighbours, so both carry the merged (both-side) stencil: a raw
++     node costs c(merged node) = the number of distinct merged neighbours (itself included), shared out over the
++     raw node's elements. Unweighted, partitions along the seam had ~2x the entries per row and ~1.5x the rows of
++     the others (3x the work of a Krylov iteration: job 32856, 1024 ranks; every rank waits for them). */
++  vwgt = NULL;
++  if(eg->metisperwork) {
++    int *cm, *mark, nmark;
++    double wsum = 0.0, wmax = 0.0;
++    cm = Ivector(1,noknots); mark = Ivector(1,noknots);
++    for(i=1;i<=noknots;i++) { cm[i] = 0; mark[i] = 0; }
++    for(r=1;r<=noknots;r++) {
++      if(mstart[r+1] == mstart[r]) continue;
++      nmark = 0;
++      for(k=mstart[r];k<mstart[r+1];k++) {
++	e2 = mlist[k];
++	nl = LinearNodes(data->elementtypes[e2]);
++	for(j=0;j<nl;j++) {
++	  l = indxper[data->topology[e2][j]];
++	  if(mark[l] != r) { mark[l] = r; nmark++; }
++	}
++      }
++      cm[r] = nmark;
++    }
++    vwgt = (idx_t*) malloc(noelements*sizeof(idx_t));
++    for(e=1;e<=noelements;e++) {
++      double w = 0.0;
++      nl = LinearNodes(data->elementtypes[e]);
++      for(j=0;j<nl;j++) {
++	k = data->topology[e][j];
++	if(rcnt[k] > 0) w += (double) cm[indxper[k]] / rcnt[k];
++      }
++      vwgt[e-1] = (idx_t) (10.0 * w + 0.5);
++      if(vwgt[e-1] < 1) vwgt[e-1] = 1;
++      wsum += vwgt[e-1];
++      if(vwgt[e-1] > wmax) wmax = vwgt[e-1];
++    }
++    if(info) printf("Periodic Metis: element work weights, mean %.1f, max %.0f\n",wsum/noelements,wmax);
++    free_Ivector(cm,1,noknots); free_Ivector(mark,1,noknots);
++  }
++
+   nvtxs = noelements; ncon = 1; nparts = partitions;
+   mpart = (idx_t*) malloc(noelements*sizeof(idx_t));
+   SetMetisOptions(options,eg,info);
+   options[METIS_OPTION_DBGLVL] = 0;
+-  printf("Starting METIS_PartGraphKway on the periodic dual graph (%d edges)\n",nnb/2);
+-  METIS_PartGraphKway(&nvtxs,&ncon,xadj,adjncy,NULL,NULL,NULL,&nparts,NULL,NULL,options,&objval,mpart);
++  printf("Starting METIS_PartGraphKway on the periodic dual graph (%d edges)%s\n",nnb/2,
++	 vwgt ? ", elements weighted by work" : "");
++  METIS_PartGraphKway(&nvtxs,&ncon,xadj,adjncy,vwgt,NULL,NULL,&nparts,NULL,NULL,options,&objval,mpart);
++  if(vwgt) free(vwgt);
+   if(info) printf("Edge cut %d\n",(int)objval);
+ 
+   if(!data->partitionexist) {
+diff --git a/elmergrid/src/egtypes.h b/elmergrid/src/egtypes.h
+index 1d08b65..dc8eba8 100644
+--- a/elmergrid/src/egtypes.h
++++ b/elmergrid/src/egtypes.h
+@@ -300,6 +300,7 @@ struct ElmergridType {
+     metis,      /* number of Metis partitions */
+     metis_contig,  /* is Metis partitioning contiguous */
+     metisper,      /* -metisper: Metis on the elements of the periodic mesh, partners kept together */
++    metisperwork,  /* -metisperwork: -metisper with element weights from the matrix work (seam rows longer) */
+     metis_minconn,  /* is Metis partitioning contiguous */
+     metis_seed,   /* seed for Metis partitioning routines */
+     metis_volcut, /* minimize edgecut (default) or total communication volume when true */

@@ -570,6 +570,14 @@ def strip_cut_geo(points, L, W, seed, side_file=None, max_turn_deg=60.0):
     return "\n".join(out) + "\n"
 
 
+def _work_weights():
+    """ESS_PARTITION_WORK=1 (jobs PARTITION_WORK=1): ElmerGrid -metisper with -metisperwork (elmer/patches/
+    06-elmergrid-work-weights.patch): each element weighted by its share of the matrix entries, so the ranks on the
+    periodic seam (rows coupled to both sides' neighbours) get fewer elements. Unweighted, the seam ranks of job 32856
+    had ~2x the entries per row and ~1.5x the rows (3x the work per Krylov iteration)."""
+    return ["-metisperwork"] if os.environ.get("ESS_PARTITION_WORK") == "1" else []
+
+
 def sector_partition(case, mesh_db, n, angle_deg, front, elmergrid="ElmerGrid", metisper=True, msh="footprint.msh",
                      side_file=None, strip_width=None):
     """partitioning.<n> of a sector footprint (sector_geo) in case/mesh_db, every periodic pair in one partition.
@@ -629,7 +637,7 @@ def sector_partition(case, mesh_db, n, angle_deg, front, elmergrid="ElmerGrid", 
             true[f[0]] = f[2:]
             out.append(f"{f[0]} {f[1]} {xmap(x, y)!r} {ymap(x, y)!r} {f[4]}\n")
         open(nodes, "w").writelines(out)
-        _run([elmergrid, "2", "2", tmp, "-periodic", "0", "1", "0", "-metisper", str(n)], case)
+        _run([elmergrid, "2", "2", tmp, "-periodic", "0", "1", "0", "-metisper", str(n)] + _work_weights(), case)
     else:
         _run([elmergrid, "2", "2", tmp, "-partition", str(n), "1", "1"], case)
     part = os.path.join(d, f"partitioning.{n}")
@@ -817,7 +825,7 @@ def setup_case(cfg, mesh=True):
     elif n > 1:
         part = c.get("partition")              # [px, py]: px x py boxes (px * py = n), e.g. [64, 4] (stream.cmd)
         if c.get("partitioner") == "metisper":  # Metis on the element graph, periodic partners kept together
-            cmd += ["-metisper", str(n)]        # (ElmerGrid with elmer/patches/03-elmergrid-metisper.patch)
+            cmd += ["-metisper", str(n)] + _work_weights()   # (ElmerGrid with elmer/patches/03-elmergrid-metisper.patch)
         elif part:
             px, py = (int(v) for v in part)
             if px * py != n:

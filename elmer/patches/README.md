@@ -70,3 +70,14 @@ Without the keyword Elmer behaves as unpatched.
   Note: ESS's FSSSALinsolve diagnostics compare pivots with the matrix's own diagonal: on a rank that keeps the reversed
   factors those pivot statistics are not meaningful (the CRS_IncompleteLUSelect line is).
 Without the keyword Elmer behaves as unpatched.
+
+06-elmergrid-work-weights.patch (elmergrid/src/egnative.c, egparallel.c, egtypes.h; on top of 03): ElmerGrid
+       -metisperwork   (with -metisper)
+  each element of the periodic dual graph weighted by its share of the matrix entries: a raw node's row carries the
+  merged (both-side) stencil of its periodic pair, c = the distinct merged neighbours, shared out over the node's
+  elements (weight = 10 x the sum over its nodes, integer). Partitions on the seam then get fewer elements. Why: with
+  unweighted -metisper the seam ranks of job 32856 (1024 ranks) had ~2x the entries per row and ~1.5x the rows of the
+  others, ~3x the work of every Krylov iteration (MatrixStats: rank 554 3.13M entries, mean 1.06M), and all ranks wait
+  for them. ESS: PARTITION_WORK=1 (ESS_PARTITION_WORK, ess/case.py). Check a mesh's balance before a run:
+  jobs/partition_test.sh (plots/partition_balance.py), on the login node.
+Without the flag ElmerGrid behaves as with 03 alone.
