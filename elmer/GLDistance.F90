@@ -2149,8 +2149,10 @@ END FUNCTION FSSSAAfterLinsolve
 ! each entry in a constraint column moved to that row's master columns, within the row's stored pattern (entries
 ! whose masters are not all in it are left: 0.4 % in the test), b likewise; an exact rewrite of the same system.
 ! Tested offline on the dumped system (plots/global_system.py --fold-local): block-Jacobi ILUT 201 -> 23 iterations.
-! Constraint rows: a negative diagonal and at most 12 nonzero entries (the heat matrix has no other negative
-! diagonals away from the seam).
+! Constraint rows: the rows of the periodic slave nodes (the projectors of the BCs with "Periodic BC Temperature",
+! or "ESS Fold Periodic Variable" if given) that are constraints locally (a negative diagonal, at most 12 nonzero
+! entries). Job 32853 chose by the row's shape alone: 132,297 rows of ~101,000 slaves, the rest shared rows whose
+! local part only looked like one; folding with a partial row is not exact and the temperature blew up.
 !------------------------------------------------------------------------------
 INTEGER FUNCTION ESSFoldLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   USE DefUtils
@@ -2161,16 +2163,43 @@ INTEGER FUNCTION ESSFoldLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   TYPE(Matrix_t), POINTER :: A
   INTEGER :: n, DOFs
   REAL(KIND=dp) :: b(n), x(n), Norm
-  LOGICAL, ALLOCATABLE :: con(:)
-  INTEGER :: q, L, L2, k, m, nz, p
+  LOGICAL, ALLOCATABLE :: con(:), slaveNode(:)
+  TYPE(Matrix_t), POINTER :: Proj
+  INTEGER, POINTER :: vPerm(:)
+  CHARACTER(:), ALLOCATABLE :: fvar
+  LOGICAL :: gotVar, isPer
+  INTEGER :: q, L, L2, k, m, nz, p, bc, i, ii, dd
   REAL(KIND=dp) :: c, akk, nMoved, nLeft, nCon
   LOGICAL :: allIn
   LOGICAL, SAVE :: reported = .FALSE.
   ESSFoldLinsolve = 0
   IF ( n <= 0 ) RETURN
+  vPerm => Solver % Variable % Perm
+  IF ( .NOT. ASSOCIATED( vPerm ) ) RETURN
+  fvar = ListGetString( Solver % Values, 'ESS Fold Periodic Variable', gotVar )
+  IF ( .NOT. gotVar ) fvar = 'Temperature'
+  ALLOCATE( slaveNode( Solver % Mesh % NumberOfNodes ) )
+  slaveNode = .FALSE.
+  DO bc = 1, Model % NumberOfBCs
+    isPer = ListGetLogical( Model % BCs(bc) % Values, 'Periodic BC ' // TRIM(fvar), gotVar )
+    IF ( .NOT. isPer ) CYCLE
+    Proj => Model % BCs(bc) % PMatrix
+    IF ( .NOT. ASSOCIATED( Proj ) ) CYCLE
+    DO i = 1, Proj % NumberOfRows
+      ii = Proj % InvPerm(i)
+      IF ( ii <= 0 .OR. ii > SIZE( slaveNode ) ) CYCLE
+      DO L = Proj % Rows(i), Proj % Rows(i+1) - 1
+        IF ( Proj % Cols(L) > 0 .AND. Proj % Values(L) /= 0.0_dp ) slaveNode(ii) = .TRUE.
+      END DO
+    END DO
+  END DO
   ALLOCATE( con(n) )
   con = .FALSE.
-  DO q = 1, n
+  DO i = 1, MIN( SIZE( slaveNode ), SIZE( vPerm ) )
+   IF ( .NOT. slaveNode(i) .OR. vPerm(i) <= 0 ) CYCLE
+   DO dd = 1, DOFs
+    q = DOFs * ( vPerm(i) - 1 ) + dd
+    IF ( q > n ) CYCLE
     IF ( A % Diag(q) <= 0 ) CYCLE
     IF ( A % Values( A % Diag(q) ) >= 0.0_dp ) CYCLE
     nz = 0
@@ -2178,7 +2207,9 @@ INTEGER FUNCTION ESSFoldLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
       IF ( A % Values(L) /= 0.0_dp ) nz = nz + 1
     END DO
     IF ( nz > 1 .AND. nz <= 12 ) con(q) = .TRUE.
+   END DO
   END DO
+  DEALLOCATE( slaveNode )
   nMoved = 0.0_dp; nLeft = 0.0_dp; nCon = REAL( COUNT( con ), dp )
   DO q = 1, n
     IF ( con(q) ) CYCLE

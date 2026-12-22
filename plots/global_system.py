@@ -52,7 +52,7 @@ def read(path):
                 sh=sh.astype(bool), g=g.astype(np.int64) - 1, ow=ow)
 
 
-def fold_local(d):
+def fold_local(d, gcon=None):
     """the in-place fold of elmer/GLDistance.F90 ESSFoldLinsolve on one rank's local matrix, emulated: constraint
     rows = a negative diagonal and at most 12 nonzero entries; in every other row each entry in such a column goes to
     the constraint row's master columns, within the row's stored pattern (Elmer's, zeros included); entries whose
@@ -66,6 +66,8 @@ def fold_local(d):
     nzc = np.bincount(r_[vals != 0], minlength=n)
     dv = np.where(diag >= 0, vals[np.maximum(diag, 0)], 0.0)
     con = (dv < 0) & (nzc <= 12) & (nzc > 1)
+    if gcon is not None:                          # only the rows of real slave nodes (as the projector in Fortran)
+        con &= gcon[d["g"]]
     moved = missed = 0
     for q in range(n):
         if con[q]:
@@ -92,6 +94,28 @@ def fold_local(d):
     return vals, b, moved, missed, int(con.sum())
 
 
+def global_constraints(files):
+    """the global constraint (periodic slave) rows, as Elmer's projector names them: rows whose summed diagonal is
+    negative and whose largest local part has at most 12 nonzero entries"""
+    gd, gn, N = {}, {}, 0
+    parts = []
+    for f in files:
+        d = read(f)
+        n = d["n"]
+        r_ = np.repeat(np.arange(n), np.diff(d["rows"]))
+        dm = d["cols"] == r_
+        dv = np.zeros(n); dv[r_[dm]] = d["vals"][dm]
+        nz = np.bincount(r_[d["vals"] != 0], minlength=n)
+        parts.append((d["g"], dv, nz))
+        N = max(N, int(d["g"].max()) + 1)
+    D = np.zeros(N); M = np.zeros(N, np.int64)
+    for g, dv, nz in parts:
+        np.add.at(D, g, dv); np.maximum.at(M, g, nz)
+    con = (D < 0) & (M <= 12) & (M > 1)
+    print(f"global constraint rows (summed diagonal < 0, <= 12 entries): {int(con.sum())}")
+    return con
+
+
 def region(files, ranks, tol, its):
     """--ranks R1,R2,..: only the rows those ranks own (complete: every rank's part of them summed; the right-hand
     side the owner's, Elmer's convention), every value outside held at the solve's x (moved to the right-hand side):
@@ -101,11 +125,47 @@ def region(files, ranks, tol, its):
     bo, own, posd = {}, {}, {}
     N = 0
     floc = "--fold-local" in sys.argv
+    gcon = global_constraints(files) if floc else None
+    if "--fold-shape" in sys.argv:                  # job 32853's rule (the row's shape alone): for comparison
+        gcon = None
+        print("constraint rows by the local row's shape alone (job 32853's rule)")
+    out = {}
+    for mode in ((False, True) if floc else (False,)):
+        out[mode] = region_system(files, ranks, mode, gcon)
+    if floc:
+        (A0, b0, x0, ow0, p0), (A1, b1, x1, ow1, p1) = out[False], out[True]
+        t1 = time.time()
+        u0 = sla.spsolve(A0.tocsc(), b0)
+        u1 = sla.spsolve(A1.tocsc(), b1)
+        dd = np.abs(u1 - u0)
+        print(f"exact solutions of the region, as is and folded: largest difference {dd.max():.3e} K (T range "
+              f"{u0.min():.2f} .. {u0.max():.2f}), at ({p0[np.argmax(dd), 0] / 1e3:.2f} km, {p0[np.argmax(dd), 1] / 1e3:.2f} km, "
+              f"{p0[np.argmax(dd), 2]:.0f} m) ({time.time() - t1:.0f} s)  <- must be ~0: the fold an exact rewrite")
+        for nm, (A_, b_, x_, ow_, p_) in (("as is", out[False]), ("folded in place", out[True])):
+            print(f"== solve: {nm}")
+            solve_tests(A_, b_, ow_, tol, its)
+        return
+    A, b, x, owner, pos = out[False]
+    yy = pos[:, 1]
+    W = 65000.0 if (yy.max() - yy.min()) < 60000 else float(yy.max() - yy.min())
+    side1 = yy > yy.min() + W - 1000.0
+    print("== solve: as is")
+    solve_tests(A, b, owner, tol, its)
+    Ar, br, ow2 = fold(A, b, x, owner, side1, pos)
+    print("== solve: slaves folded out")
+    solve_tests(Ar, br, ow2, tol, its)
+
+
+def region_system(files, ranks, floc, gcon):
+    t0 = time.time()
+    R, C, V, xs = [], [], [], {}
+    bo, own, posd = {}, {}, {}
+    N = 0
     tot = [0, 0, 0]
     for f in files:
         d = read(f)
         if floc and np.isin(d["ow"], ranks).any():
-            d["vals"], d["b"], mv, ms, nc = fold_local(d)
+            d["vals"], d["b"], mv, ms, nc = fold_local(d, gcon)
             tot[0] += mv; tot[1] += ms; tot[2] += nc
         N = max(N, int(d["g"].max()) + 1)
         mine = d["ow"] == d["rank"]
@@ -135,20 +195,13 @@ def region(files, ranks, tol, its):
     if floc:
         print(f"in-place fold on the local matrices (as ESSFoldLinsolve): {tot[2]} constraint rows, {tot[0]} entries moved, "
               f"{tot[1]} left (a master not in the row's pattern)")
-    print(f"region: ranks {','.join(map(str, ranks))}: {n} rows, {A.nnz} nonzeros, {bnd.nnz} couplings to outside "
-          f"(held at x) ({time.time() - t0:.0f} s)")
+    print(f"region{' (folded in place)' if floc else ''}: ranks {','.join(map(str, ranks))}: {n} rows, {A.nnz} nonzeros, "
+          f"{bnd.nnz} couplings to outside (held at x) ({time.time() - t0:.0f} s)")
     dg = A.diagonal()
     s_ = 1.0 / np.sqrt(np.maximum(np.abs(dg), 1e-300))
     print(f"  the solve's x in the region: scaled |r|/|b| {np.linalg.norm(s_ * (b - A @ x)) / np.linalg.norm(s_ * b):.3e}; "
           f"negative diagonals {int(np.sum(dg < 0))}")
-    yy = pos[:, 1]
-    W = 65000.0 if (yy.max() - yy.min()) < 60000 else float(yy.max() - yy.min())
-    side1 = yy > yy.min() + W - 1000.0
-    print("== solve: as is")
-    solve_tests(A, b, owner, tol, its)
-    Ar, br, ow2 = fold(A, b, x, owner, side1, pos)
-    print("== solve: slaves folded out")
-    solve_tests(Ar, br, ow2, tol, its)
+    return A, b, x, owner, pos
 
 
 def main():
