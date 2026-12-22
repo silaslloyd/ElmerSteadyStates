@@ -75,7 +75,8 @@ Without the keyword Elmer behaves as unpatched.
        -metisperwork   (with -metisper)
   each element of the periodic dual graph weighted by its share of the matrix entries: a raw node's row carries the
   merged (both-side) stencil of its periodic pair, c = the distinct merged neighbours, shared out over the node's
-  elements (weight = 10 x the sum over its nodes, integer). Partitions on the seam then get fewer elements. Why: with
+  elements (weight = 10 x the sum over its nodes, integer; -metisperseam F: the seam part, merged minus own
+  neighbours, times F, fitted by jobs/partition_test.sh). Partitions on the seam then get fewer elements. Why: with
   unweighted -metisper the seam ranks of job 32856 (1024 ranks) had ~2x the entries per row and ~1.5x the rows of the
   others, ~3x the work of every Krylov iteration (MatrixStats: rank 554 3.13M entries, mean 1.06M), and all ranks wait
   for them. ESS: PARTITION_WORK=1 (ESS_PARTITION_WORK, ess/case.py). Check a mesh's balance before a run:

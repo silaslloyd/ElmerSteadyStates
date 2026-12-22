@@ -2,7 +2,7 @@
 """Load balance of a periodic strip's partitioning: each partition's share of the Stokes matrix, estimated from the 2D
 footprint (the 3D mesh is its extrusion, so a partition's rows and entries are its footprint's times the layers).
 
-    python3 plots/partition_balance.py CASE MESH NPROCS [--log ELMER.LOG] [--part PARTFILE] [--top N] [--width W]
+    python3 plots/partition_balance.py CASE MESH NPROCS [--log ELMER.LOG] [--part PARTFILE] [--top N] [--width W] [--seam-factor F]
 
 CASE/MESH: the Elmer 2D mesh (mesh.nodes, mesh.elements) with CASE/MESH/partitioning.NPROCS (part.K.elements, K =
 rank + 1), or --part: an element partitioning, one partition 1..N per line in mesh.elements' order (ElmerGrid
@@ -17,7 +17,8 @@ row with each other's neighbours, so seam rows are about twice as long. Two mode
 With --log (an elmer.log of a run on this partitioning, with DIAGNOSTICS: 'MatrixStats: solve 1 rank R local: rows
 .. nnz ..'), each model is compared with the measured entries per rank (correlation; the ratio measured / model should
 be constant across ranks if the model is right). Then: the heaviest partitions, their seam share and y extent, and
-max / mean of the work (the slowest rank sets the time of every Krylov iteration)."""
+max / mean of the work (the slowest rank sets the time of every Krylov iteration). The work counts the seam
+coupling (seam minus plain) times F: --seam-factor, else (with --log) fitted to the measured entries, else 1."""
 import os
 import re
 import sys
@@ -137,7 +138,7 @@ def main(argv):
     args = [a for a in argv if not a.startswith("--")]
     opts = dict(a[2:].split("=", 1) if "=" in a else (a[2:], "1") for a in argv if a.startswith("--"))
     # --log FILE / --part FILE given as separate words
-    for k in ("log", "part", "top", "width"):
+    for k in ("log", "part", "top", "width", "seam-factor"):
         if k in opts and opts[k] == "1" and f"--{k}" in argv:
             i = argv.index(f"--{k}")
             opts[k] = argv[i + 1]
@@ -161,21 +162,40 @@ def main(argv):
         nd = np.unique(t)
         res[k - 1] = [len(t), r, e0, e1, np.mean(side[nd] > 0)]
     tri_, rows_, e_plain, e_seam, seamfrac = res.T
+    F = float(opts.get("seam-factor", 1.0))
     if "log" in opts:
         mr, mn = measured(opts["log"], n)
         ok = np.isfinite(mn)
         print(f"measured ranks: {ok.sum()}")
+
+        def rank_corr(a_, b_):
+            ra, rb = np.argsort(np.argsort(a_)), np.argsort(np.argsort(b_))
+            return np.corrcoef(ra, rb)[0, 1]
         for name, e in (("plain", e_plain), ("seam", e_seam)):
             ratio = mn[ok] / e[ok]
-            c = np.corrcoef(mn[ok], e[ok])[0, 1]
-            print(f"  model {name:5s}: correlation with measured entries {c:.4f}; measured/model ratio median "
-                  f"{np.median(ratio):.1f}, 1-99 % {np.percentile(ratio, 1):.1f} .. {np.percentile(ratio, 99):.1f}")
-        rr = mr[ok] / rows_[ok]
-        print(f"  rows: measured/footprint ratio median {np.median(rr):.1f}, 1-99 % {np.percentile(rr, 1):.1f} .. "
-              f"{np.percentile(rr, 99):.1f}")
-    work = e_seam
+            print(f"  model {name:5s}: correlation with measured entries {np.corrcoef(mn[ok], e[ok])[0, 1]:.3f} (rank "
+                  f"order {rank_corr(mn[ok], e[ok]):.3f}); measured/model median {np.median(ratio):.1f}, 1-99 % "
+                  f"{np.percentile(ratio, 1):.1f} .. {np.percentile(ratio, 99):.1f}")
+        # measured = a plain + b (seam - plain): the seam coupling's real weight F = b / a
+        A = np.c_[e_plain[ok], (e_seam - e_plain)[ok]]
+        (a_, b_), *_ = np.linalg.lstsq(A, mn[ok], rcond=None)
+        fit = A @ [a_, b_]
+        r2 = 1 - np.sum((mn[ok] - fit) ** 2) / np.sum((mn[ok] - mn[ok].mean()) ** 2)
+        F = b_ / a_ if "seam-factor" not in opts else F
+        print(f"  fit measured = {a_:.1f} x plain + {b_:.1f} x seam coupling: seam factor {b_ / a_:.2f}, R^2 {r2:.3f}"
+              f"{'' if 'seam-factor' not in opts else f' (using --seam-factor {F:g})'}")
+        res_ = (mn[ok] - fit) / fit
+        ids = np.nonzero(ok)[0]
+        o2 = np.argsort(-np.abs(res_))[:8]
+        print("  worst fitted ranks: rank  measured  fitted  rel.err  seam share  footprint rows  measured rows")
+        for i in o2:
+            r = ids[i]
+            print(f"    {r:5d} {mn[r]:9.0f} {fit[i]:9.0f} {res_[i]:+7.2f} {seamfrac[r]:6.2f} {rows_[r]:6.0f} {mr[r]:8.0f}")
+        mw = mn[ok]
+        print(f"  measured entries: mean {mw.mean():.0f}, max {mw.max():.0f}, max/mean {mw.max() / mw.mean():.2f}")
+    work = e_plain + F * (e_seam - e_plain)
     o = np.argsort(-work)
-    print(f"\nwork (model seam, footprint entries): mean {work.mean():.0f}, max {work.max():.0f} (rank {o[0]}), "
+    print(f"\nwork (seam factor {F:.2f}, footprint entries): mean {work.mean():.0f}, max {work.max():.0f} (rank {o[0]}), "
           f"max/mean {work.max() / work.mean():.2f}; triangles per partition: mean {tri_.mean():.0f}, max "
           f"{tri_.max():.0f}; partitions holding seam nodes: {np.sum(seamfrac > 0)}")
     print(f"heaviest {top}: rank  work  work/mean  triangles  rows  seam-node share  x range (km)  y range (km)")

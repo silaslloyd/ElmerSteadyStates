@@ -575,7 +575,10 @@ def _work_weights():
     06-elmergrid-work-weights.patch): each element weighted by its share of the matrix entries, so the ranks on the
     periodic seam (rows coupled to both sides' neighbours) get fewer elements. Unweighted, the seam ranks of job 32856
     had ~2x the entries per row and ~1.5x the rows (3x the work per Krylov iteration)."""
-    return ["-metisperwork"] if os.environ.get("ESS_PARTITION_WORK") == "1" else []
+    if os.environ.get("ESS_PARTITION_WORK") != "1":
+        return []
+    f = os.environ.get("ESS_PARTITION_SEAM")      # jobs PARTITION_SEAM=F: the seam coupling's weight (default 1)
+    return ["-metisperwork"] + (["-metisperseam", str(float(f))] if f else [])
 
 
 def sector_partition(case, mesh_db, n, angle_deg, front, elmergrid="ElmerGrid", metisper=True, msh="footprint.msh",
