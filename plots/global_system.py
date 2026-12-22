@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""The whole parallel linear system put back together from every rank's dump (HEAT_DUMP=K:all, or any
+"Residual Map Dump Ranks = all"; the dumps carry each row's global number and owner rank), and why its iterative
+solve stalls:
+
+  - the global matrix and right-hand side as Elmer's parallel solver sees them: each rank's local rows summed by
+    global row number (a shared row is split between the ranks holding it);
+  - the solution x the solve ended with (from each row's owner), and how far the ranks' copies of a shared row's x
+    differ;
+  - the global residual r = b - A x, plain and scaled as the solver sees it (rows and columns by 1/sqrt|a_ii|):
+    its |r|/|b| (the plateau), and the rows that hold it: where, which ranks share them, and whether the ranks'
+    own parts of such a row disagree in kind (one rank a lone diagonal, a Dirichlet row, another an assembled
+    row), or are otherwise odd;
+  - the solve itself: right-preconditioned GMRES (as GCR) to --tol with block Jacobi, an ILUT per rank on the rows
+    it owns (Elmer's), against one ILUT of the whole matrix (no blocks): if the blocks stall and the whole one does
+    not, the stall is between the ranks.
+
+    python3 plots/global_system.py DIR/heat_rank*_2.bin [--tol=5e-9] [--its=300] [--no-solve] [--whole]
+"""
+import functools
+import glob
+import sys
+import time
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as sla
+
+print = functools.partial(print, flush=True)   # noqa: A001
+
+
+def read(path):
+    with open(path, "rb") as f:
+        n, nnz, dofs, solve = np.fromfile(f, np.int32, 4)
+        rows = np.fromfile(f, np.int32, n + 1)
+        cols = np.fromfile(f, np.int32, nnz)
+        vals = np.fromfile(f, np.float64, nnz)
+        b = np.fromfile(f, np.float64, n)
+        x = np.fromfile(f, np.float64, n)
+        X = np.fromfile(f, np.float64, n)
+        Y = np.fromfile(f, np.float64, n)
+        Z = np.fromfile(f, np.float64, n)
+        np.fromfile(f, np.int32, n)                   # slave flags (not set for these dumps)
+        sh = np.fromfile(f, np.int32, n)
+        g = np.fromfile(f, np.int32, n)
+        ow = np.fromfile(f, np.int32, n)
+    if len(g) != n or len(ow) != n:
+        raise SystemExit(f"{path}: no global row numbers (an older dump): needs the HEAT_DUMP of 22 Dec 15:30 or later")
+    rank = int(path.rsplit("_rank", 1)[1].split("_")[0])
+    return dict(rank=rank, n=int(n), rows=rows - 1, cols=cols - 1, vals=vals, b=b, x=x, X=X, Y=Y, Z=Z,
+                sh=sh.astype(bool), g=g.astype(np.int64) - 1, ow=ow)
+
+
+def main():
+    files = sorted(a for a in sys.argv[1:] if not a.startswith("--"))
+    if not files:
+        raise SystemExit(__doc__)
+    tol = next((float(a.split("=")[1]) for a in sys.argv if a.startswith("--tol=")), 5e-9)
+    its = next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--its=")), 300)
+    t0 = time.time()
+    D = [read(f) for f in files]
+    N = int(max(d["g"].max() for d in D)) + 1
+    print(f"{len(D)} ranks, {N} global rows, {sum(len(d['vals']) for d in D)} local nonzeros ({time.time() - t0:.0f} s)")
+
+    # the global system: local rows summed by global number
+    R, C, V = [], [], []
+    bg = np.zeros(N)
+    nrank = np.zeros(N, np.int32)                    # ranks holding each row
+    xg = np.full(N, np.nan)
+    xmin = np.full(N, np.inf)
+    xmax = np.full(N, -np.inf)
+    owner = np.full(N, -1, np.int32)
+    pos = np.zeros((N, 3))
+    lone = np.zeros(N, np.int32)                     # ranks whose part of the row is a lone diagonal (Dirichlet-like)
+    for d in D:
+        n = d["n"]
+        r_ = np.repeat(np.arange(n), np.diff(d["rows"]))
+        R.append(d["g"][r_]); C.append(d["g"][d["cols"]]); V.append(d["vals"])
+        np.add.at(bg, d["g"], d["b"])
+        np.add.at(nrank, d["g"], 1)
+        np.minimum.at(xmin, d["g"], d["x"]); np.maximum.at(xmax, d["g"], d["x"])
+        mine = d["ow"] == d["rank"]
+        xg[d["g"][mine]] = d["x"][mine]
+        owner[d["g"][mine]] = d["rank"]
+        pos[d["g"], 0], pos[d["g"], 1], pos[d["g"], 2] = d["X"], d["Y"], d["Z"]
+        A_ = sp.csr_matrix((d["vals"], d["cols"], d["rows"]), shape=(n, n))
+        off = np.asarray(abs(A_).sum(axis=1)).ravel() - np.abs(A_.diagonal())
+        ld = off <= 1e-12 * np.maximum(np.abs(A_.diagonal()), 1e-300)
+        np.add.at(lone, d["g"][ld], 1)
+    A = sp.csr_matrix((np.concatenate(V), (np.concatenate(R), np.concatenate(C))), shape=(N, N))
+    A.sum_duplicates()
+    miss = np.isnan(xg)
+    if miss.any():
+        print(f"  {int(miss.sum())} rows without their owner's dump: x from another rank")
+        xg[miss] = xmin[miss]
+    print(f"global matrix: {A.nnz} nonzeros ({time.time() - t0:.0f} s); rows held by 1/2/3/4+ ranks: "
+          + " / ".join(str(int(np.sum(nrank == k))) for k in (1, 2, 3)) + f" / {int(np.sum(nrank >= 4))}")
+    dx = xmax - xmin
+    print(f"ranks' copies of x on shared rows: largest difference {np.nanmax(dx[nrank > 1]):.3e} "
+          f"(x range {np.nanmin(xg):.4g} .. {np.nanmax(xg):.4g})")
+    mixed = (lone > 0) & (lone < nrank)
+    print(f"rows a lone diagonal on some ranks and assembled on others (mixed Dirichlet): {int(mixed.sum())}; "
+          f"lone on all ranks: {int(np.sum((lone > 0) & (lone == nrank)))}")
+
+    dg = A.diagonal()
+    zero_d = np.abs(dg) == 0
+    print(f"zero diagonals: {int(zero_d.sum())}; negative: {int(np.sum(dg < 0))}")
+    s = 1.0 / np.sqrt(np.maximum(np.abs(dg), 1e-300))
+    r = bg - A @ xg
+    rs, bs = s * r, s * bg
+    print(f"global residual of the solve's x: |r|/|b| {np.linalg.norm(r) / np.linalg.norm(bg):.3e}, scaled (as the "
+          f"solver sees it) {np.linalg.norm(rs) / np.linalg.norm(bs):.3e}")
+    w = rs ** 2
+    tot = w.sum()
+    for nm, m in (("held by 1 rank", nrank == 1), ("shared", nrank > 1), ("mixed Dirichlet", mixed),
+                  ("lone diagonal everywhere", (lone > 0) & (lone == nrank))):
+        print(f"  scaled |r|^2 share on rows {nm}: {w[m].sum() / max(tot, 1e-300):.3f} ({int(m.sum())} rows)")
+    print("  largest scaled residuals:")
+    for i in np.argsort(-np.abs(rs))[:12]:
+        cols = A.indices[A.indptr[i]:A.indptr[i + 1]]
+        print(f"    row {i}: ({pos[i, 0] / 1e3:.2f} km, {pos[i, 1] / 1e3:.2f} km, {pos[i, 2]:.0f} m), owner {owner[i]}, "
+              f"{nrank[i]} rank(s), lone on {lone[i]}; scaled r {rs[i]:.3e}, diag {dg[i]:.4g}, b {bg[i]:.4g}, "
+              f"x {xg[i]:.6g} (ranks' copies differ by {dx[i]:.2e}), {len(cols)} entries")
+    # by rank: who owns the residual
+    if (owner >= 0).all():
+        byr = np.bincount(owner, weights=w, minlength=owner.max() + 1)
+        top = np.argsort(-byr)[:6]
+        print("  scaled |r|^2 by owner rank: " + ", ".join(f"{k} {byr[k] / tot:.3f}" for k in top))
+
+    if "--no-solve" in sys.argv:
+        return
+    S = (sp.diags(s) @ A @ sp.diags(s)).tocsr()
+    rhs = bs
+
+    def gmres(Minv, name):
+        res = []
+        AM = sla.LinearOperator(S.shape, matvec=lambda v: S @ Minv(v), dtype=float)
+        t1 = time.time()
+        try:
+            y, _ = sla.gmres(AM, rhs, rtol=tol, restart=its, maxiter=1, callback=res.append, callback_type="pr_norm")
+        except TypeError:
+            y, _ = sla.gmres(AM, rhs, tol=tol, restart=its, maxiter=1, callback=res.append, callback_type="pr_norm")
+        xs = Minv(y)
+        tr = np.linalg.norm(rhs - S @ xs) / np.linalg.norm(rhs)
+        marks = "  ".join(f"{q}: {res[q - 1]:.1e}" for q in (10, 50, 100, 200, 300, 500) if q <= len(res))
+        print(f"  {name}: {len(res)} its{' (cap)' if len(res) >= its else ' (converged)'}, true scaled |r|/|b| {tr:.2e} "
+              f"({time.time() - t1:.0f} s); residual at {marks}")
+
+    # block Jacobi: one ILUT per owner rank on its owned rows and columns (Elmer's InsideMatrix)
+    blocks = []
+    t1 = time.time()
+    for k in np.unique(owner):
+        ix = np.nonzero(owner == k)[0]
+        try:
+            il = sla.spilu(S[ix][:, ix].tocsc(), drop_tol=1e-3, fill_factor=20, permc_spec="NATURAL",
+                           diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
+        except Exception as ex:
+            print(f"  rank {k}: ILUT failed ({ex})")
+            il = None
+        blocks.append((ix, il))
+    print(f"block ILUT(1e-3) on {len(blocks)} ranks ({time.time() - t1:.0f} s)")
+
+    def bj(v):
+        out = np.empty_like(v)
+        for ix, il in blocks:
+            out[ix] = il.solve(v[ix]) if il is not None else v[ix]
+        return out
+    gmres(bj, "block Jacobi ILUT (Elmer's set-up)")
+    if "--whole" not in sys.argv:                 # one ILUT of millions of rows: minutes and many GB
+        print("  (one ILUT of the whole matrix: --whole)")
+        return
+    try:
+        t1 = time.time()
+        ilg = sla.spilu(S.tocsc(), drop_tol=1e-3, fill_factor=20, permc_spec="NATURAL", diag_pivot_thresh=0.0,
+                        options=dict(SymmetricMode=True))
+        print(f"whole-matrix ILUT(1e-3) ({time.time() - t1:.0f} s)")
+        gmres(ilg.solve, "one ILUT of the whole matrix")
+    except Exception as ex:
+        print(f"  whole-matrix ILUT: failed ({type(ex).__name__}: {ex})")
+
+
+if __name__ == "__main__":
+    main()

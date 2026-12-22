@@ -187,8 +187,12 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
         ELSE
           dpI1 = dpI0 + dpI1 - 2
         END IF
-        READ( dpStr(dpI0:dpI1), * ) dpR
-        IF ( dpR == ParEnv % MyPE ) rmDo = .TRUE.
+        IF ( dpStr(dpI0:dpI1) == 'all' ) THEN      ! every rank (the whole system, put together offline by
+          rmDo = .TRUE.                            ! plots/global_system.py from the global node numbers)
+        ELSE
+          READ( dpStr(dpI0:dpI1), * ) dpR
+          IF ( dpR == ParEnv % MyPE ) rmDo = .TRUE.
+        END IF
         dpI0 = dpI1 + 1
       END DO
     END IF
@@ -201,12 +205,12 @@ CONTAINS
 
   SUBROUTINE rmDump()
     REAL(KIND=dp), ALLOCATABLE :: dX(:), dY(:), dZ(:)
-    INTEGER, ALLOCATABLE :: dSl(:), dSh(:)
+    INTEGER, ALLOCATABLE :: dSl(:), dSh(:), dG(:), dOw(:)
     INTEGER :: dU, dJ, dD, dRow
     CHARACTER(LEN=MAX_NAME_LEN) :: dName, dBase
     LOGICAL :: gotName
-    ALLOCATE( dX(n), dY(n), dZ(n), dSl(n), dSh(n) )
-    dX = 0.0_dp; dY = 0.0_dp; dZ = 0.0_dp; dSl = 0; dSh = 0
+    ALLOCATE( dX(n), dY(n), dZ(n), dSl(n), dSh(n), dG(n), dOw(n) )
+    dX = 0.0_dp; dY = 0.0_dp; dZ = 0.0_dp; dSl = 0; dSh = 0; dG = 0; dOw = ParEnv % MyPE
     DO dJ = 1, MIN( SIZE( Perm ), Mesh % NumberOfNodes )
       IF ( Perm(dJ) <= 0 ) CYCLE
       DO dD = 1, DOFs
@@ -215,6 +219,10 @@ CONTAINS
         dX(dRow) = Mesh % Nodes % x(dJ); dY(dRow) = Mesh % Nodes % y(dJ); dZ(dRow) = Mesh % Nodes % z(dJ)
         IF ( par ) THEN
           IF ( SIZE( Mesh % ParallelInfo % NeighbourList(dJ) % Neighbours ) > 1 ) dSh(dRow) = 1
+          dG(dRow) = DOFs * ( Mesh % ParallelInfo % GlobalDOFs(dJ) - 1 ) + dD     ! the global row number
+          dOw(dRow) = Mesh % ParallelInfo % NeighbourList(dJ) % Neighbours(1)    ! the row's owner rank
+        ELSE
+          dG(dRow) = dRow
         END IF
       END DO
     END DO
@@ -225,10 +233,11 @@ CONTAINS
     WRITE( dU ) n, A % Rows(n+1) - 1, DOFs, ncall
     WRITE( dU ) A % Rows(1:n+1), A % Cols(1:A % Rows(n+1)-1), A % Values(1:A % Rows(n+1)-1)
     WRITE( dU ) b(1:n), xc(1:n), dX, dY, dZ, dSl, dSh
+    WRITE( dU ) dG, dOw                                        ! global row numbers, owner ranks (newer dumps)
     CLOSE( dU )
     WRITE( *, '(A,I0,A,F6.2,A,A)' ) 'ResidualMap: rank ', ParEnv % MyPE, ' (share ', 100.0_dp * share, &
         ' %) wrote its system to ', TRIM(dName)
-    DEALLOCATE( dX, dY, dZ, dSl, dSh )
+    DEALLOCATE( dX, dY, dZ, dSl, dSh, dG, dOw )
   END SUBROUTINE rmDump
 
 END FUNCTION ResidualMap
