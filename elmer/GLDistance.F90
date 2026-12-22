@@ -625,6 +625,13 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER :: dgN, dgK, dgI, dgL, dgNeg, dgZero, dgP3, dgP6, dgFlip, dgNd, dgT
   INTEGER, SAVE :: dgStalls = 0
   REAL(KIND=dp), SAVE :: dgFast = -1.0_dp
+  ! a JUMP counts as a stall too: the last solve over 1.6x the mean of the 8 before it (job 32857, 22 Dec: the Stokes
+  ! iterations doubled from one solve to the next, ~85 -> ~180, and stayed there, with no breakdown reported and the
+  ! grounding-line flips unchanged; 2x never reached the 4x-the-fastest rule, so no rank reported its factors)
+  REAL(KIND=dp), SAVE :: dgHist(8) = 0.0_dp
+  INTEGER, SAVE :: dgNh = 0
+  LOGICAL, SAVE :: dgPrevReb = .FALSE.       ! this rank rebuilt its ILU factors at the previous solve
+  REAL(KIND=dp) :: dgMean, dgPivMax
   REAL(KIND=dp) :: dgT1, dgDom, dgDomMin, dgOff, dgPiv, dgPivMin, dgA, dgDz, dgDzMin, dgH, dgAsp, dgAspMax
   REAL(KIND=dp) :: dgXd(3), dgXz(3), dgXa(3)
   LOGICAL :: dgOn, dgStall
@@ -690,13 +697,22 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     IF ( .NOT. Found ) dgT1 = 0.0_dp
     IF ( ParEnv % PEs > 1 ) dgT1 = ParallelReduction( dgT1, 2 )
     IF ( dgT1 > 0.0_dp ) THEN
+      dgMean = 0.0_dp
+      IF ( dgNh >= 8 ) dgMean = SUM( dgHist ) / 8.0_dp
       IF ( dgFast > 0.0_dp .AND. dgT1 > 4.0_dp * dgFast .AND. dgStalls < 4 ) THEN
         dgStall = .TRUE.; dgStalls = dgStalls + 1
         WRITE( Message, '(A,F9.1,A,F9.1,A)' ) 'Diagnostics: the last solve took ', dgT1, ' s (fastest so far ', dgFast, &
             ' s): a stall, every rank reports'
         CALL Info( 'FSSSALinsolve', Message, Level=3 )
+      ELSE IF ( dgMean > 0.0_dp .AND. dgT1 > 1.6_dp * dgMean .AND. dgStalls < 4 ) THEN
+        dgStall = .TRUE.; dgStalls = dgStalls + 1
+        WRITE( Message, '(A,F9.1,A,F9.1,A)' ) 'Diagnostics: the last solve took ', dgT1, ' s (mean of the 8 before ', &
+            dgMean, ' s): a jump, every rank reports'
+        CALL Info( 'FSSSALinsolve', Message, Level=3 )
       END IF
       IF ( dgFast < 0.0_dp .OR. dgT1 < dgFast ) dgFast = dgT1
+      dgHist( MOD( dgNh, 8 ) + 1 ) = dgT1
+      dgNh = dgNh + 1
     END IF
     IF ( msCall < dgN .OR. dgStall ) msNow = .TRUE.
   END IF
@@ -900,6 +916,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   IF ( .NOT. Found ) thrGm = 1
   rebuild = ( nchgLoc > 0.0_dp .AND. nchgLoc >= REAL(thrEl, dp) ) .OR. ( ngm > 0.0_dp .AND. ngm >= REAL(thrGm, dp) )
   nreb = MERGE( 1.0_dp, 0.0_dp, rebuild )
+  dgPrevReb = rebuild                         ! for the next solve's diagnostics (they see these factors)
   IF ( ParEnv % PEs > 1 ) THEN
     npas = ParallelReduction( npas ); nchg = ParallelReduction( nchg ); ngm = ParallelReduction( ngm )
     nreb = ParallelReduction( nreb )
@@ -1535,7 +1552,7 @@ CONTAINS
       END DO
     END DO
     ! the ILU factors this rank solved with (Elmer keeps the inverted pivot on the factor's diagonal)
-    dgNd = 0; dgP3 = 0; dgP6 = 0; dgFlip = 0; dgPivMin = HUGE(1.0_dp); dgIluNnz = 0; dgRep = 0
+    dgNd = 0; dgP3 = 0; dgP6 = 0; dgFlip = 0; dgPivMin = HUGE(1.0_dp); dgPivMax = 0.0_dp; dgIluNnz = 0; dgRep = 0
     dgM => A                                   ! the matrix carrying this rank's factors (the inside matrix in parallel)
     IF ( ASSOCIATED( A % ParMatrix ) ) THEN
       IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix ) ) THEN
@@ -1556,6 +1573,7 @@ CONTAINS
           IF ( dgPiv * dgA < 0.0_dp ) dgFlip = dgFlip + 1
           dgPiv = ABS(dgPiv) / ABS(dgA)
           dgPivMin = MIN( dgPivMin, dgPiv )
+          dgPivMax = MAX( dgPivMax, dgPiv )
           IF ( dgPiv < 1.0e-3_dp ) dgP3 = dgP3 + 1
           IF ( dgPiv < 1.0e-6_dp ) dgP6 = dgP6 + 1
         END DO
@@ -1588,12 +1606,13 @@ CONTAINS
     dgSl = -1                                  ! the periodic slave nodes (known from the first solve on)
     IF ( ALLOCATED( pCnt ) ) dgSl = COUNT( pCnt > 0 )
     WRITE( *, '(A,I0,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,3F10.1,A,I0,A,ES9.2,A,I0,A,I0,A,I0,' // &
-               'A,I0,A,I0,A,F8.2,A,3F10.1,A,ES9.2,A,3F10.1)' ) &
+               'A,I0,A,I0,A,F8.2,A,3F10.1,A,ES9.2,A,3F10.1,A,ES9.2,A,I0)' ) &
         'Diagnostics: solve ', msCall, ' rank ', ParEnv % MyPE, ': slaves ', dgSl, &
         '; diagonals zero ', dgZero, ' negative ', dgNeg, '; weakest dominance ', dgDomMin, ' at ', dgXd, &
         '; ILU rows ', dgNd, ' smallest pivot/diag ', dgPivMin, ' below 1e-3 ', dgP3, ' below 1e-6 ', dgP6, &
         ' sign flips ', dgFlip, ' replaced ', dgRep, ' factor nnz ', dgIluNnz, '; thinnest layer (m) ', dgDzMin, ' at ', dgXz, &
-        '; flattest element h/dz ', dgAspMax, ' at ', dgXa
+        '; flattest element h/dz ', dgAspMax, ' at ', dgXa, &
+        '; largest pivot/diag ', dgPivMax, '; rebuilt at the previous solve ', MERGE( 1, 0, dgPrevReb )
   END SUBROUTINE essDiagnostics
 
   ! the position of column c in row r of A (0: not in the pattern)

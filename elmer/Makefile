@@ -36,8 +36,10 @@ RotateGuess.so: RotateGuess.F90
 	$(ELMERF90) -o $@ $<
 
 # the distance to the grounding line, every time step ([elmer] fs_ssa_km: the moving full-Stokes region)
+# (built under a new name, then renamed over the old: a running ElmerSolver keeps the library it loaded, and its next
+# run after a remesh loads the new one; a failed build leaves the old library in place)
 GLDistance.so: GLDistance.F90 ResidualMap.F90
-	$(ELMERF90) -o $@ $^
+	$(ELMERF90) -o GLDistance_new.so $^ && mv -f GLDistance_new.so $@
 
 PeriodicGL.so: PeriodicUtils.F90 FixPeriodicLoads.F90 ContactPeriodic.F90
 	@[ -n "$(ELMERICE_USF)" ] || echo "warning: ElmerIceUSF.so not found; SlidCoef_ContactPeriodic needs it loaded"
