@@ -6,7 +6,7 @@ Stokes alone. The first STEPS_SKIP steps of each run (default 2: factorisations,
 needs at least 3 steps left to be shown.
 
     python3 plots/step_cost.py WORK JOB1,JOB2,.. OUT.png [--skip 2] [--title TEXT] [--x nodes|triangles] [--detail 1] [--norm-nodes 1]
-           [--jobs2 J1,J2,.. --label2 TEXT] [--its-max N] [--only-run 1]
+           [--jobs2 J1,J2,.. --label2 TEXT] [--its-max N] [--only-run 1] [--no-legend 1]
 
 --detail 1: four panels instead (Stokes s/step and GCR iterations/step vs nodes, linear-solve s per iteration vs the
 largest rank's matrix entries, iterations per step along the run; --norm-nodes 1: that last panel divided by the mesh's
@@ -220,7 +220,8 @@ def detail(rows, jobs, out, opts, plt, jobs2=()):
     for ax_ in axs.ravel():
         ax_.grid(alpha=0.3)
         ax_.set_ylim(bottom=0)
-        ax_.legend(fontsize=7)
+        if opts.get("no-legend") != "1":
+            ax_.legend(fontsize=7)
     if opts.get("its-max"):                     # the iteration panels' y axis capped (points above are cut off)
         for ax_ in ((a2, a4) if not only_run else (a4,)):
             ax_.set_ylim(0, float(opts["its-max"]))
