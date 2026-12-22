@@ -6,10 +6,12 @@ Stokes alone. The first STEPS_SKIP steps of each run (default 2: factorisations,
 needs at least 3 steps left to be shown.
 
     python3 plots/step_cost.py WORK JOB1,JOB2,.. OUT.png [--skip 2] [--title TEXT] [--x nodes|triangles] [--detail 1] [--norm-nodes 1]
+           [--jobs2 J1,J2,.. --label2 TEXT]
 
 --detail 1: four panels instead (Stokes s/step and GCR iterations/step vs nodes, linear-solve s per iteration vs the
 largest rank's matrix entries, iterations per step along the run; --norm-nodes 1: that last panel divided by the mesh's
-footprint nodes, per 100k).
+footprint nodes, per 100k); --jobs2: a second run in the same panels (open triangles, its own colours; its steps
+counted from 0 in the last panel), named --label2.
 
 Prints a table (run, job, mesh, nodes, triangles, steps, median step and Stokes seconds) and plots the median with the
 25-75 % range as error bars, one colour per job."""
@@ -92,6 +94,8 @@ def main(argv):
     if len(args) != 3:
         raise SystemExit(__doc__)
     work, jobs, out = args[0], args[1].split(","), args[2]
+    jobs2 = opts["jobs2"].split(",") if opts.get("jobs2") else []    # a second run (--detail): its own markers
+    jobs = jobs + [j for j in jobs2 if j not in jobs]
     skip = int(opts.get("skip", 2))
     xkey = opts.get("x", "nodes")
     rows = []
@@ -127,7 +131,7 @@ def main(argv):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     if opts.get("detail"):
-        return detail(rows, jobs, out, opts, plt)
+        return detail(rows, jobs, out, opts, plt, jobs2)
     fig, ax = plt.subplots(figsize=(10, 6))
     # one colour per job (tab20: distinct up to 20 jobs; beyond, the marker shape changes as well)
     cols = [plt.cm.tab20(k % 20) for k in range(20)]
@@ -154,7 +158,7 @@ def main(argv):
     print(f"wrote {out}")
 
 
-def detail(rows, jobs, out, opts, plt):
+def detail(rows, jobs, out, opts, plt, jobs2=()):
     """four panels: Stokes s/step vs nodes; Stokes GCR its/step vs nodes; s per iteration vs the largest rank's
     entries; its/step along the run (each step, in run order: drift within a mesh = the state, jumps at remeshes =
     the mesh)"""
@@ -162,26 +166,42 @@ def detail(rows, jobs, out, opts, plt):
     norm = opts.get("norm-nodes") == "1"
     fig, axs = plt.subplots(2, 2, figsize=(14, 9))
     a1, a2, a3, a4 = axs.ravel()
-    pos = 0
-    for k, j in enumerate(jobs):
+    cols2 = [plt.cm.Dark2(k % 8) for k in range(8)]
+    lab2 = opts.get("label2", "2nd run")
+    pos, pos2, k1, k2 = 0, 0, 0, 0
+    for j in jobs:
         rr = [r for r in rows if r["job"] == j]
-        c = cols[k % 10]
+        second = j in jobs2
+        if second:                                  # the second run: open triangles, its own colours and step axis
+            c, mk, mfc, k2 = cols2[k2 % 8], "^", "none", k2 + 1
+        else:
+            c, mk, mfc, k1 = cols[k1 % 10], "o", None, k1 + 1
         for i, r in enumerate(rr):
-            lab = j if i == 0 else None
+            lab = (f"{j} ({lab2})" if second else j) if i == 0 else None
+            if second:
+                pos, pos2 = pos2, pos               # the second run's steps counted on their own
             x = r["nodes"] / 1e3
             for ax_, key in ((a1, "stokes"), (a2, "its")):
                 q = np.percentile(r[key], [25, 50, 75])
-                ax_.errorbar([x], [q[1]], yerr=[[q[1] - q[0]], [q[2] - q[1]]], fmt="o", color=c, capsize=2, label=lab)
+                ax_.errorbar([x], [q[1]], yerr=[[q[1] - q[0]], [q[2] - q[1]]], fmt=mk, color=c, mfc=mfc or c, capsize=2,
+                             label=lab)
             if np.isfinite(r["nnz_max"]):
                 q = np.percentile(r["sit"], [25, 50, 75])
-                a3.errorbar([r["nnz_max"] / 1e6], [q[1]], yerr=[[q[1] - q[0]], [q[2] - q[1]]], fmt="o", color=c,
+                a3.errorbar([r["nnz_max"] / 1e6], [q[1]], yerr=[[q[1] - q[0]], [q[2] - q[1]]], fmt=mk, color=c,
+                            mfc=mfc or c,
                             capsize=2, label=lab)
             n = len(r["its"])
             y4 = r["its"] / (r["nodes"] / 1e5) if norm else r["its"]
-            a4.plot(np.arange(pos, pos + n), y4, ".", color=c, ms=3, label=lab)
-            a4.axvline(pos - 0.5, color="0.85", lw=0.8)
-            a4.text(pos, np.nanmax(y4), f"{r['nodes'] / 1e3:.0f}k", fontsize=6, color=c, va="bottom")
+            a4.plot(np.arange(pos, pos + n), y4, "^" if second else ".", color=c, ms=3, mfc="none" if second else c,
+                    label=lab)
+            if second:                              # the second run's meshes: faint dashed lines, no labels
+                a4.axvline(pos - 0.5, color="0.9", lw=0.6, ls="--")
+            else:
+                a4.axvline(pos - 0.5, color="0.85", lw=0.8)
+                a4.text(pos, np.nanmax(y4), f"{r['nodes'] / 1e3:.0f}k", fontsize=6, color=c, va="bottom")
             pos += n
+            if second:
+                pos, pos2 = pos2, pos
     a1.set(xlabel="footprint nodes (thousands)", ylabel="Stokes s per step", title="Stokes time per step")
     a2.set(xlabel="footprint nodes (thousands)", ylabel="Stokes GCR iterations per step", title="Stokes iterations")
     a3.set(xlabel="largest rank's matrix entries (millions)", ylabel="linear-solve s per GCR iteration",
