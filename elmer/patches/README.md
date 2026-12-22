@@ -58,10 +58,15 @@ Without the keyword Elmer behaves as unpatched.
        Linear System ILU Order Select = Logical True
   for ILUn preconditioning (Elmer's own Krylov solvers, also partition-local in parallel): ILU(n) is computed in the
   matrix's order; if its pivots show a breakdown (a pivot of the other sign than its diagonal, or |u_ii| > 1e3 |a_ii|)
-  it is computed again in the reversed order (the factors of P A P^T) and the one with fewer sign flips, then smaller
-  growth, is kept. Matrix_t gets a last component ILUPerm (the reversal when those factors are kept); CRS_LUSolve applies
-  it. One line per rank that tried both (Info level 3, CRS_IncompleteLUSelect). Why: with patch 04's reversed order for
-  all ranks ILU2 broke down on other partitions (962-976 of job 32840) than in Elmer's (990, 34 of 32833).
+  it is computed again in other orders (the factors of P A P^T): reversed, and for a solver of several unknowns per node
+  (Stokes, pressure the last one) velocity first with the pressure rows last, in the matrix's order and reversed. It stops
+  at the first order with clean pivots; otherwise the one with the fewest sign flips, then the smallest growth, is kept.
+  Matrix_t gets a last component ILUPerm (P when those factors are kept); CRS_LUSolve applies it. Every rank that tried
+  more than one order prints a line of its own (WRITE to stdout, not rank 0's Info only): each order's flips and growth
+  and the one kept. Why: with patch 04's reversed order for all ranks ILU2 broke down on other partitions (962-976 of
+  job 32840) than in Elmer's (990, 34 of 32833); in job 32854 rank 684 broke down in both. Offline (ranks 990 and 34 of
+  32837) the pressure-last orders gave 0 sign flips. Checked against Elmer's own CRS_IncompleteLU on P A P^T (ILU0-2,
+  all four orders, bit-identical preconditioner) with bounds checking.
   Note: ESS's FSSSALinsolve diagnostics compare pivots with the matrix's own diagonal: on a rank that keeps the reversed
   factors those pivot statistics are not meaningful (the CRS_IncompleteLUSelect line is).
 Without the keyword Elmer behaves as unpatched.
