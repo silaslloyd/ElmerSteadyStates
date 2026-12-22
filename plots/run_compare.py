@@ -129,7 +129,8 @@ def measures(d, points, ymid):
 
 def profile(d, dx=2e3):
     x = d["tx"]
-    b = np.floor(x / dx).astype(int)
+    b0 = int(np.floor(x.min() / dx))              # x can start a little below 0 (the jagged ends)
+    b = np.floor(x / dx).astype(int) - b0
     sp = np.hypot(d["vx"], d["vy"])
     zb = d["zb"][d["mb"]] if d["mb"] is not None else None
     out = {}
@@ -139,7 +140,7 @@ def profile(d, dx=2e3):
         num = np.bincount(b, d["wt"] * v)
         den = np.bincount(b, d["wt"])
         ok = den > 0
-        out[name] = ((np.nonzero(ok)[0] + 0.5) * dx / 1e3, num[ok] / den[ok])
+        out[name] = ((np.nonzero(ok)[0] + b0 + 0.5) * dx / 1e3, num[ok] / den[ok])
     return out
 
 
