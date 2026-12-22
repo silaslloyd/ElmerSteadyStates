@@ -636,6 +636,14 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER, SAVE :: dgNh = 0
   LOGICAL, SAVE :: dgPrevReb = .FALSE.       ! this rank rebuilt its ILU factors at the previous solve
   REAL(KIND=dp) :: dgMean, dgPivMax
+  ! a rank whose ILU factors no longer fit its matrix (a pivot over "FS SSA Rebuild Pivot Ratio" x the current
+  ! diagonal, default 1e3; 0: off) rebuilds them: 32857, after some full-Stokes switches one rank on the seam kept
+  ! factors with a pivot 2e4-5e5 x its diagonal until the next remesh (no other rank above 15) and every Stokes
+  ! solve took ~2x the iterations. Logged when any rank does it.
+  REAL(KIND=dp) :: prRatio, prThr, prN, prMax
+  ! at most once every 10 solves per rank (a fresh factorisation can itself be over the ratio: then it is not
+  ! rebuilt every solve; the log shows the ratio before and, at the next diagnostics, after)
+  INTEGER, SAVE :: prLast = -1000
   INTEGER :: dgImax                          ! the factor row with the largest pivot/diag
   REAL(KIND=dp) :: dgT1, dgDom, dgDomMin, dgOff, dgPiv, dgPivMin, dgA, dgDz, dgDzMin, dgH, dgAsp, dgAspMax
   REAL(KIND=dp) :: dgXd(3), dgXz(3), dgXa(3)
@@ -964,6 +972,26 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   thrGm = ListGetInteger( Solver % Values, 'FS SSA Rebuild Min Grounding Changes', Found )
   IF ( .NOT. Found ) thrGm = 1
   rebuild = ( nchgLoc > 0.0_dp .AND. nchgLoc >= REAL(thrEl, dp) ) .OR. ( ngm > 0.0_dp .AND. ngm >= REAL(thrGm, dp) )
+  prThr = ListGetConstReal( Solver % Values, 'FS SSA Rebuild Pivot Ratio', Found )
+  IF ( .NOT. Found ) prThr = 1.0e3_dp
+  prN = 0.0_dp; prMax = 0.0_dp
+  IF ( prThr > 0.0_dp .AND. .NOT. rebuild ) THEN
+    prRatio = essPivotRatio()
+    prMax = prRatio
+    IF ( prRatio > prThr .AND. ncall - prLast >= 10 ) THEN
+      rebuild = .TRUE.; prN = 1.0_dp; prLast = ncall
+      WRITE( *, '(A,I0,A,I0,A,ES9.2)' ) 'FSSSALinsolve: rank ', ParEnv % MyPE, ' solve ', ncall + 1, &
+          ': ILU factors rebuilt, largest pivot/diag ', prRatio
+    END IF
+  END IF
+  IF ( ParEnv % PEs > 1 ) THEN
+    prN = ParallelReduction( prN ); prMax = ParallelReduction( prMax, 2 )
+  END IF
+  IF ( prN > 0.0_dp ) THEN
+    WRITE( Message, '(A,I0,A,I0,A,ES9.2,A,ES9.2,A)' ) 'solve ', ncall + 1, ': ILU factors rebuilt on ', NINT(prN), &
+        ' rank(s) whose factors no longer fit the matrix (largest pivot/diag ', prMax, ' > ', prThr, ')'
+    CALL Info( 'FSSSALinsolve', Message, Level=3 )
+  END IF
   nreb = MERGE( 1.0_dp, 0.0_dp, rebuild )
   dgPrevReb = rebuild                         ! for the next solve's diagnostics (they see these factors)
   IF ( ParEnv % PEs > 1 ) THEN
@@ -1673,6 +1701,33 @@ CONTAINS
   ! unknown. Printed: the unknown (1-3 velocity, 4 pressure), the node's x, y, z, whether it is a periodic slave, its
   ! GL Distance against the FS SSA cut, the local row's diagonal, entries and sum of |off-diagonals|, and how many
   ! of the node's elements (of this solver) are passive (a node beyond the cut) out of all.
+  ! the largest |u_ii| / |a_ii| of this rank's current ILU factors against the matrix's current diagonal (Elmer keeps
+  ! the inverted pivot on the factor's diagonal); 0 without factors. The matrix carrying the factors: in parallel
+  ! the inside matrix
+  FUNCTION essPivotRatio() RESULT( r )
+    REAL(KIND=dp) :: r
+    TYPE(Matrix_t), POINTER :: M
+    INTEGER :: ii
+    REAL(KIND=dp) :: aa, pp
+    r = 0.0_dp
+    M => A
+    IF ( ASSOCIATED( A % ParMatrix ) ) THEN
+      IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix ) ) THEN
+        IF ( ASSOCIATED( A % ParMatrix % SplittedMatrix % InsideMatrix ) ) M => A % ParMatrix % SplittedMatrix % InsideMatrix
+      END IF
+    END IF
+    IF ( .NOT. ASSOCIATED( M ) ) RETURN
+    IF ( .NOT. ( ASSOCIATED( M % ILUValues ) .AND. ASSOCIATED( M % ILUDiag ) .AND. ASSOCIATED( M % Diag ) ) ) RETURN
+    DO ii = 1, MIN( M % NumberOfRows, SIZE( M % ILUDiag ), SIZE( M % Diag ) )
+      IF ( M % ILUDiag(ii) <= 0 .OR. M % Diag(ii) <= 0 ) CYCLE
+      IF ( M % ILUDiag(ii) > SIZE( M % ILUValues ) .OR. M % Diag(ii) > SIZE( M % Values ) ) CYCLE
+      aa = M % Values( M % Diag(ii) )
+      pp = M % ILUValues( M % ILUDiag(ii) )
+      IF ( aa == 0.0_dp .OR. pp == 0.0_dp ) CYCLE
+      r = MAX( r, ABS( 1.0_dp / pp ) / ABS( aa ) )
+    END DO
+  END FUNCTION essPivotRatio
+
   SUBROUTINE essWorstRow()
     INTEGER :: wr, wl, wo, wn, wk, wi, wsl, wel, wpa, wt, wj, wnz
     REAL(KIND=dp) :: wdg, woff, wd, wcut
