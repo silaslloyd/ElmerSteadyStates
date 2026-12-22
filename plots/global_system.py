@@ -94,7 +94,9 @@ def main():
         ld = off <= 1e-12 * np.maximum(np.abs(A_.diagonal()), 1e-300)
         np.add.at(lone, d["g"][ld], 1)
     A = sp.csr_matrix((np.concatenate(V), (np.concatenate(R), np.concatenate(C))), shape=(N, N))
+    del R, C, V
     A.sum_duplicates()
+    A.eliminate_zeros()                              # Elmer keeps zero entries in its rows: real entries only
     miss = np.isnan(xg)
     if miss.any():
         print(f"  {int(miss.sum())} rows without their owner's dump: x from another rank")
@@ -109,7 +111,9 @@ def main():
           f"lone on all ranks: {int(np.sum((lone > 0) & (lone == nrank)))}")
 
     Ao = sp.csr_matrix((np.concatenate(Vo), (np.concatenate(Ro), np.concatenate(Co))), shape=(N, N))
+    del Ro, Co, Vo
     Ao.sum_duplicates()
+    Ao.eliminate_zeros()
     # which convention is Elmer's: the one whose residual of the solve's x is at the solver's level (~1e-7)
     print("conventions for a shared row (the solve's x should leave ~1e-7 in Elmer's):")
     best = None
@@ -124,6 +128,7 @@ def main():
             best = (v, nm, M_, b_)
     print(f"  -> {best[1]} (used below)")
     A, bg = best[2], best[3]
+    del Ao, best
     dg = A.diagonal()
     zero_d = np.abs(dg) == 0
     neg = dg < 0
@@ -196,8 +201,11 @@ def fold(A, b, x, owner, side1, pos):
     t1 = time.time()
     dg = A.diagonal()
     ln = np.diff(A.indptr)
-    sl = np.nonzero(side1 & (dg < 0) & (ln <= 12))[0]
-    print(f"fold: {len(sl)} slave constraint rows (side W, negative diagonal, <= 12 entries)")
+    cand = side1 & (dg < 0)
+    sl = np.nonzero(cand & (ln <= 12))[0]
+    print(f"fold: {len(sl)} slave constraint rows (side W, negative diagonal, <= 12 nonzero entries); side-W negative "
+          f"diagonals with more entries: {int(np.sum(cand & (ln > 12)))} (entries median "
+          f"{int(np.median(ln[cand])) if cand.any() else 0})")
     N = A.shape[0]
     keep = np.setdiff1d(np.arange(N), sl)
     pk = -np.ones(N, np.int64); pk[keep] = np.arange(len(keep))
@@ -234,10 +242,12 @@ def solve_tests(A, bg, owner, tol, its):
         res = []
         AM = sla.LinearOperator(S.shape, matvec=lambda v: S @ Minv(v), dtype=float)
         t1 = time.time()
+        rst = min(its, 60)                            # restarted (the Krylov basis of millions of rows: memory)
+        mi = int(np.ceil(its / rst))
         try:
-            y, _ = sla.gmres(AM, rhs, rtol=tol, restart=its, maxiter=1, callback=res.append, callback_type="pr_norm")
+            y, _ = sla.gmres(AM, rhs, rtol=tol, restart=rst, maxiter=mi, callback=res.append, callback_type="pr_norm")
         except TypeError:
-            y, _ = sla.gmres(AM, rhs, tol=tol, restart=its, maxiter=1, callback=res.append, callback_type="pr_norm")
+            y, _ = sla.gmres(AM, rhs, tol=tol, restart=rst, maxiter=mi, callback=res.append, callback_type="pr_norm")
         xs = Minv(y)
         tr = np.linalg.norm(rhs - S @ xs) / np.linalg.norm(rhs)
         marks = "  ".join(f"{q}: {res[q - 1]:.1e}" for q in (10, 50, 100, 200, 300, 500) if q <= len(res))
