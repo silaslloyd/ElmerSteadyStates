@@ -127,6 +127,25 @@ def main():
     dg = A.diagonal()
     zero_d = np.abs(dg) == 0
     neg = dg < 0
+    W = float(np.nanmax(pos[:, 1]) - np.nanmin(pos[:, 1]))
+    y0 = np.nanmin(pos[:, 1])
+    side0 = pos[:, 1] < y0 + 1000.0                  # within 1 km of side y = 0 (jagged: +-0.5 km)
+    side1 = pos[:, 1] > y0 + W - 1000.0              # within 1 km of side y = W
+    mid = ~side0 & ~side1
+    rs0 = (bg - A @ xg) / np.sqrt(np.maximum(np.abs(dg), 1e-300))
+    w0 = rs0 ** 2
+    print(f"by band (strip width {W / 1e3:.2f} km): rows / negative diagonals / scaled |r|^2 share")
+    for nm, m in (("side y = 0 (1 km)", side0), ("side y = W (1 km)", side1), ("interior", mid)):
+        print(f"  {nm}: {int(m.sum())} / {int(np.sum(neg & m))} / {w0[m].sum() / max(w0.sum(), 1e-300):.3f}")
+    # what the worst rows couple to: their columns' sides
+    print("  the worst rows' couplings (columns on side y = 0 / interior / side y = W; the row's own entries):")
+    for i in np.argsort(-np.abs(rs0))[:4]:
+        cols = A.indices[A.indptr[i]:A.indptr[i + 1]]
+        vals = A.data[A.indptr[i]:A.indptr[i + 1]]
+        far = side1[cols]
+        print(f"    row {i} ({pos[i, 0] / 1e3:.2f} km, {pos[i, 1] / 1e3:.2f} km, {pos[i, 2]:.0f} m), diag {dg[i]:.4g}: columns "
+              f"{int(side0[cols].sum())} / {int(mid[cols].sum())} / {int(far.sum())}; sum of entries to side W "
+              f"{vals[far].sum():.4g}, to the rest {vals[~far & (cols != i)].sum():.4g}")
     if neg.any():
         z = pos[neg, 2]
         print(f"negative diagonals: {int(neg.sum())}; z {z.min():.0f} .. {z.max():.0f} m (median {np.median(z):.0f}); "
