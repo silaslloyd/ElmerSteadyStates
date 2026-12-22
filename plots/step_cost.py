@@ -6,12 +6,12 @@ Stokes alone. The first STEPS_SKIP steps of each run (default 2: factorisations,
 needs at least 3 steps left to be shown.
 
     python3 plots/step_cost.py WORK JOB1,JOB2,.. OUT.png [--skip 2] [--title TEXT] [--x nodes|triangles] [--detail 1] [--norm-nodes 1]
-           [--jobs2 J1,J2,.. --label2 TEXT] [--its-max N]
+           [--jobs2 J1,J2,.. --label2 TEXT] [--its-max N] [--only-run 1]
 
 --detail 1: four panels instead (Stokes s/step and GCR iterations/step vs nodes, linear-solve s per iteration vs the
 largest rank's matrix entries, iterations per step along the run; --norm-nodes 1: that last panel divided by the mesh's
 footprint nodes, per 100k); --jobs2: a second run in the same panels (open triangles, its own colours; its steps
-counted from 0 in the last panel), named --label2. --its-max N: the iteration panels' y axis from 0 to N.
+counted from 0 in the last panel), named --label2. --its-max N: the iteration panels' y axis from 0 to N. --only-run 1: only the iterations-along-the-run panel.
 
 Prints a table (run, job, mesh, nodes, triangles, steps, median step and Stokes seconds) and plots the median with the
 25-75 % range as error bars, one colour per job."""
@@ -164,8 +164,14 @@ def detail(rows, jobs, out, opts, plt, jobs2=()):
     the mesh)"""
     cols = [plt.cm.tab10(k % 10) for k in range(10)]
     norm = opts.get("norm-nodes") == "1"
-    fig, axs = plt.subplots(2, 2, figsize=(14, 9))
-    a1, a2, a3, a4 = axs.ravel()
+    only_run = opts.get("only-run") == "1"         # just the iterations-along-the-run panel
+    if only_run:
+        fig, a4 = plt.subplots(1, 1, figsize=(14, 5.5))
+        a1 = a2 = a3 = None
+        axs = np.array([a4])
+    else:
+        fig, axs = plt.subplots(2, 2, figsize=(14, 9))
+        a1, a2, a3, a4 = axs.ravel()
     cols2 = [plt.cm.Dark2(k % 8) for k in range(8)]
     lab2 = opts.get("label2", "2nd run")
     pos, pos2, k1, k2 = 0, 0, 0, 0
@@ -181,11 +187,11 @@ def detail(rows, jobs, out, opts, plt, jobs2=()):
             if second:
                 pos, pos2 = pos2, pos               # the second run's steps counted on their own
             x = r["nodes"] / 1e3
-            for ax_, key in ((a1, "stokes"), (a2, "its")):
+            for ax_, key in (((a1, "stokes"), (a2, "its")) if not only_run else ()):
                 q = np.percentile(r[key], [25, 50, 75])
                 ax_.errorbar([x], [q[1]], yerr=[[q[1] - q[0]], [q[2] - q[1]]], fmt=mk, color=c, mfc=mfc or c, capsize=2,
                              label=lab)
-            if np.isfinite(r["nnz_max"]):
+            if np.isfinite(r["nnz_max"]) and not only_run:
                 q = np.percentile(r["sit"], [25, 50, 75])
                 a3.errorbar([r["nnz_max"] / 1e6], [q[1]], yerr=[[q[1] - q[0]], [q[2] - q[1]]], fmt=mk, color=c,
                             mfc=mfc or c,
@@ -202,9 +208,11 @@ def detail(rows, jobs, out, opts, plt, jobs2=()):
             pos += n
             if second:
                 pos, pos2 = pos2, pos
-    a1.set(xlabel="footprint nodes (thousands)", ylabel="Stokes s per step", title="Stokes time per step")
-    a2.set(xlabel="footprint nodes (thousands)", ylabel="Stokes GCR iterations per step", title="Stokes iterations")
-    a3.set(xlabel="largest rank's matrix entries (millions)", ylabel="linear-solve s per GCR iteration",
+    if not only_run:
+        a1.set(xlabel="footprint nodes (thousands)", ylabel="Stokes s per step", title="Stokes time per step")
+        a2.set(xlabel="footprint nodes (thousands)", ylabel="Stokes GCR iterations per step", title="Stokes iterations")
+    if not only_run:
+        a3.set(xlabel="largest rank's matrix entries (millions)", ylabel="linear-solve s per GCR iteration",
            title="cost of one iteration (runs with MatrixStats)")
     a4.set(xlabel="step (runs in order; grey lines: a new mesh, label: its nodes)",
            ylabel="Stokes GCR its per step" + (" per 100k footprint nodes" if norm else ""),
@@ -214,7 +222,7 @@ def detail(rows, jobs, out, opts, plt, jobs2=()):
         ax_.set_ylim(bottom=0)
         ax_.legend(fontsize=7)
     if opts.get("its-max"):                     # the iteration panels' y axis capped (points above are cut off)
-        for ax_ in (a2, a4):
+        for ax_ in ((a2, a4) if not only_run else (a4,)):
             ax_.set_ylim(0, float(opts["its-max"]))
     fig.suptitle(opts.get("title", "Stokes cost breakdown"))
     fig.tight_layout()
