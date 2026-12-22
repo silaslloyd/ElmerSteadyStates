@@ -3,7 +3,7 @@
 each switch dumped (FSSSALinsolve -> ResidualMap: switch<K>_rank<R>_*.bin in the run directory, the solve right
 after the switch), put back together over the ranks dumped, and compared between the switches of the run:
 
-    python3 plots/switch_analysis.py RUNDIR [--switch K] [--band KM] [--log-only 1] [--per-rank 1] [--tol 1e-6]
+    python3 plots/switch_analysis.py RUNDIR [--switch K] [--band KM] [--log-only 1] [--per-rank 1 [--fast 1]] [--tol 1e-6]
                                     [--its 600] [--k 2] [--top 25]
 --per-rank 1: each dumped rank's own block alone (small: one rank at a time), its ILU pivots and how many GMRES
 iterations it needs: the weak blocks of block Jacobi.
@@ -151,7 +151,7 @@ def where(A, b, M, n_its, P, owner, dof, top, lone):
               f"{nnz[i]:5d}  {off[i]:10.3e}   {int(tolone[i]):3d}   {rs[i]:.2e}")
 
 
-def per_rank(files, k, tol, its, top):
+def per_rank(files, k, tol, its, top, fast=0):
     """each dumped rank alone: its owned rows and columns (Elmer's inside matrix), ILU(k) in its own order, the pivots'
     sign flips and growth (as patch 05 judges them), and GMRES on that block with b = A x (the dumped solution): the
     iterations it needs. A rank whose own block is much harder than the others' is the weak block of block Jacobi."""
@@ -177,6 +177,18 @@ def per_rank(files, k, tol, its, top):
         growth = float(np.max(np.abs(ud[ok] / dg[ok]))) if ok.any() else 0.0
         res = []
         Mv = lambda v: iluk.ilu_solve(fac, v)
+        if fast:
+            # one preconditioner application instead of a GMRES run: how far M^-1 A x is from x (0 = exact inverse).
+            # A bad block (flipped or tiny pivots, wrong order) shows here as an error of order 1 or more.
+            e = float(np.linalg.norm(xb - Mv(bb)) / max(np.linalg.norm(xb), 1e-300))
+            res = [None] * 0
+            row = (e, d["rank"], len(mine), flips, growth, float(np.mean(d["X"][mine])) / 1e3,
+                   float(np.mean(d["Y"][mine])) / 1e3, int(np.sum((np.asarray(abs(B).sum(1)).ravel() - np.abs(dg)) == 0)),
+                   replaced_of(fac))
+            out.append(row)
+            print(f"     rank {row[1]:4d}: error {e:9.2e}, {row[2]} rows, flips {flips}, growth {growth:.2e}, "
+                  f"x {row[5]:.1f} km, pivots replaced {row[8]}  ({time.time() - t0:.0f} s)", flush=True)
+            continue
         AM = sla.LinearOperator(B.shape, matvec=lambda v: B @ Mv(v), dtype=float)
         try:
             sla.gmres(AM, bb, rtol=tol, restart=min(its, 250), maxiter=int(np.ceil(its / min(its, 250))),
@@ -187,6 +199,14 @@ def per_rank(files, k, tol, its, top):
         offd = np.asarray(abs(B).sum(1)).ravel() - np.abs(dg)
         out.append((len(res), d["rank"], len(mine), flips, growth, float(np.mean(d["X"][mine])) / 1e3,
                     float(np.mean(d["Y"][mine])) / 1e3, int(np.sum(offd == 0)), replaced_of(fac)))
+    if fast:
+        print(f"   per rank, sorted ({len(out)} ranks, {time.time() - t0:.0f} s): error of one ILU({k}) application "
+              f"|x - M^-1 A x| / |x|; median {np.median([o_[0] for o_ in out]):.2e}")
+        print("     rank   error      rows   ILU flips   growth     centre x km  y km   lone-diagonal rows   pivots replaced")
+        for o_ in sorted(out, reverse=True)[:top]:
+            print(f"     {o_[1]:4d}  {o_[0]:9.2e}  {o_[2]:6d}  {o_[3]:6d}   {o_[4]:9.2e}   {o_[5]:8.1f} {o_[6]:6.1f}   "
+                  f"{o_[7]:8d}   {o_[8]:6d}")
+        return
     print(f"   per rank ({len(out)} ranks, {time.time() - t0:.0f} s): GMRES iterations of the rank's own block with "
           f"its ILU({k}), to {tol:g} (cap {its}); median {np.median([o_[0] for o_ in out]):.0f}")
     print("     rank   its   rows   ILU flips   growth     centre x km  y km   lone-diagonal rows   pivots replaced")
@@ -233,7 +253,7 @@ def main(argv):
             print(f"   --band {o['band']}: {len(keep)} of {len(files)} ranks own rows within x {bx0:.1f} .. {bx1:.1f} km")
             files = keep
         if "per-rank" in o:
-            per_rank(files, k, tol, min(its, 400), int(o.get("top", 25)))
+            per_rank(files, k, tol, min(its, 400), int(o.get("top", 25)), fast=int(o.get("fast", 0)))
             continue
         t0 = time.time()
         A, b, x, P, owner, dof, ranks = region(files)
