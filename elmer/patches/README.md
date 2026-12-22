@@ -67,6 +67,10 @@ Without the keyword Elmer behaves as unpatched.
   job 32840) than in Elmer's (990, 34 of 32833); in job 32854 rank 684 broke down in both. Offline (ranks 990 and 34 of
   32837) the pressure-last orders gave 0 sign flips. Checked against Elmer's own CRS_IncompleteLU on P A P^T (ILU0-2,
   all four orders, bit-identical preconditioner) with bounds checking.
+  Each process remembers the order it kept last; when that was not the matrix order, it is tried first at the next
+  factorisation and kept if its pivots are clean (one factorisation instead of two to four); otherwise the full search
+  from the matrix order. Why: in 32857 rank 339 broke down in Elmer's order at every rebuild (its grounding line moving
+  every solve) and factorised twice each time; every rank waited (Stokes 8 -> 14-35 s per solve at equal iterations).
   Note: ESS's FSSSALinsolve diagnostics compare pivots with the matrix's own diagonal: on a rank that keeps the reversed
   factors those pivot statistics are not meaningful (the CRS_IncompleteLUSelect line is).
 Without the keyword Elmer behaves as unpatched.

@@ -1,8 +1,8 @@
 diff --git a/fem/src/CRSMatrix.F90 b/fem/src/CRSMatrix.F90
-index 42019d2..33bc6bf 100644
+index 42019d2..912a79c 100644
 --- a/fem/src/CRSMatrix.F90
 +++ b/fem/src/CRSMatrix.F90
-@@ -4456,6 +4456,235 @@ SUBROUTINE CRS_RowSumInfo( A, Values )
+@@ -4456,6 +4456,290 @@ SUBROUTINE CRS_RowSumInfo( A, Values )
  !------------------------------------------------------------------------------
  !------------------------------------------------------------------------------
    END FUNCTION CRS_IncompleteLU
@@ -29,25 +29,27 @@ index 42019d2..33bc6bf 100644
 +    TYPE(Matrix_t), POINTER :: B, Best
 +    REAL(KIND=dp), POINTER :: AV(:)
 +    INTEGER, ALLOCATABLE :: P(:), IP(:), bestP(:)
-+    INTEGER :: n, i, k, q, cand, dofs, nvel, bestCand, nf, cf(4)
++    INTEGER :: n, k, cand, dofs, bestCand, nf, cf(4), c0
 +    REAL(KIND=dp) :: g, cg(4)
-+    LOGICAL :: st, stb, okDofs, tried(4)
++    LOGICAL :: st, stb, okDofs, tried(4), okP
 +    CHARACTER(LEN=24) :: names(4)
 +    CHARACTER(LEN=600) :: line
 +    CHARACTER(LEN=80) :: part
++    ! the order this process kept last time (1: the matrix's own). A rank whose matrix order broke down at one
++    ! factorisation tends to at the next as well (job 32857: rank 339 at every rebuild, its grounding line moving
++    ! every solve; two factorisations each time, which every rank waited for): that order is tried first, and kept
++    ! when its pivots are clean; otherwise the full search below, from the matrix order.
++    INTEGER, SAVE :: lastKept = 1
 +!------------------------------------------------------------------------------
 +    names(1) = 'matrix order'; names(2) = 'reversed'; names(3) = 'pressure last'; names(4) = 'reversed, p last'
 +    n = A % NumberOfRows
 +    CALL essFreeILU( A )
 +    IF ( ASSOCIATED( A % ILUPerm ) ) DEALLOCATE( A % ILUPerm )
 +    A % ILUPerm => NULL()
-+    Status = CRS_IncompleteLU( A, ILUn, Params )
-+    IF ( n == 0 ) RETURN
-+    tried = .FALSE.; cf = 0; cg = 0.0_dp
-+    CALL essILUQuality( A, cf(1), cg(1) )
-+    tried(1) = .TRUE.
-+    IF ( cf(1) == 0 .AND. cg(1) < 1.0e3_dp ) RETURN
-+
++    IF ( n == 0 ) THEN
++      Status = CRS_IncompleteLU( A, ILUn, Params )
++      RETURN
++    END IF
 +    IF ( ASSOCIATED( A % PrecValues ) ) THEN
 +      AV => A % PrecValues
 +    ELSE
@@ -59,38 +61,44 @@ index 42019d2..33bc6bf 100644
 +    END IF
 +    okDofs = ( dofs > 1 .AND. MOD( n, MAX(dofs,1) ) == 0 )
 +    ALLOCATE( P(n), IP(n), bestP(n) )
++
++    IF ( lastKept > 1 ) THEN                     ! the order that worked last time, first
++      c0 = lastKept
++      CALL essMakeOrder( c0, okP )
++      IF ( okP ) THEN
++        B => essPermuted( P, IP )
++        IF ( ASSOCIATED( B ) ) THEN
++          st = CRS_IncompleteLU( B, ILUn, Params )
++          CALL essILUQuality( B, nf, g )
++          IF ( nf == 0 .AND. g < 1.0e3_dp ) THEN
++            CALL essInstall( B, P, st )
++            Status = st
++            DEALLOCATE( P, IP, bestP )
++            RETURN
++          END IF
++          WRITE( *, '(A,I0,A,A,A,I0,A,ES9.2,A)' ) 'CRS_IncompleteLUSelect: rank ', ParEnv % MyPE, ': ', &
++              TRIM(names(c0)), ' (last kept) no longer clean (flips ', nf, ', growth ', g, '): full search'
++          CALL essFreeAll( B )
++        END IF
++      END IF
++    END IF
++
++    Status = CRS_IncompleteLU( A, ILUn, Params )
++    tried = .FALSE.; cf = 0; cg = 0.0_dp
++    CALL essILUQuality( A, cf(1), cg(1) )
++    tried(1) = .TRUE.
++    IF ( cf(1) == 0 .AND. cg(1) < 1.0e3_dp ) THEN
++      lastKept = 1
++      DEALLOCATE( P, IP, bestP )
++      RETURN
++    END IF
++
 +    Best => NULL()
 +    bestCand = 1
 +    stb = Status
 +    DO cand = 2, 4
-+      IF ( cand >= 3 .AND. .NOT. okDofs ) CYCLE
-+      ! P(k): the original row of the new row k
-+      SELECT CASE( cand )
-+      CASE( 2 )
-+        DO k = 1, n
-+          P(k) = n - k + 1
-+        END DO
-+      CASE( 3, 4 )
-+        nvel = 0
-+        DO i = 1, n                            ! velocity rows first (node by node, the last unknown is the pressure)
-+          IF ( MOD( i - 1, dofs ) /= dofs - 1 ) THEN
-+            nvel = nvel + 1; P(nvel) = i
-+          END IF
-+        END DO
-+        q = nvel
-+        DO i = 1, n
-+          IF ( MOD( i - 1, dofs ) == dofs - 1 ) THEN
-+            q = q + 1; P(q) = i
-+          END IF
-+        END DO
-+        IF ( cand == 4 ) THEN                  ! each part reversed, the pressure still last
-+          P(1:nvel) = P(nvel:1:-1)
-+          P(nvel+1:n) = P(n:nvel+1:-1)
-+        END IF
-+      END SELECT
-+      DO k = 1, n
-+        IP(P(k)) = k
-+      END DO
++      CALL essMakeOrder( cand, okP )
++      IF ( .NOT. okP ) CYCLE
 +      B => essPermuted( P, IP )
 +      IF ( .NOT. ASSOCIATED( B ) ) CYCLE
 +      st = CRS_IncompleteLU( B, ILUn, Params )
@@ -117,28 +125,75 @@ index 42019d2..33bc6bf 100644
 +    line = TRIM(line) // ' kept: ' // TRIM(names(bestCand))
 +    WRITE( *, '(A)' ) TRIM(line)
 +
++    lastKept = bestCand
 +    IF ( bestCand > 1 .AND. ASSOCIATED( Best ) ) THEN
-+      CALL essFreeILU( A )
-+      A % ILURows => Best % ILURows
-+      A % ILUCols => Best % ILUCols
-+      A % ILUDiag => Best % ILUDiag
-+      A % ILUValues => Best % ILUValues
-+      ALLOCATE( A % ILUPerm(n) )
-+      A % ILUPerm = bestP
++      CALL essInstall( Best, bestP, stb )
 +      Status = stb
-+      IF ( .NOT. ASSOCIATED( A % ILURows, Best % Rows ) ) DEALLOCATE( Best % Rows )
-+      IF ( .NOT. ASSOCIATED( A % ILUCols, Best % Cols ) ) DEALLOCATE( Best % Cols )
-+      IF ( .NOT. ASSOCIATED( A % ILUDiag, Best % Diag ) ) DEALLOCATE( Best % Diag )
-+      DEALLOCATE( Best % Values )
-+      NULLIFY( Best % Rows, Best % Cols, Best % Diag, Best % Values, Best % ILURows, Best % ILUCols, &
-+          Best % ILUDiag, Best % ILUValues )
-+      DEALLOCATE( Best )
 +    ELSE IF ( ASSOCIATED( Best ) ) THEN
 +      CALL essFreeAll( Best )
 +    END IF
 +    DEALLOCATE( P, IP, bestP )
 +
 +  CONTAINS
++
++    SUBROUTINE essMakeOrder( c, ok )               ! P(k): the original row of the new row k, and IP its inverse
++      INTEGER :: c
++      LOGICAL :: ok
++      INTEGER :: ii, qq, nv
++      ok = .TRUE.
++      SELECT CASE( c )
++      CASE( 2 )
++        DO ii = 1, n
++          P(ii) = n - ii + 1
++        END DO
++      CASE( 3, 4 )
++        IF ( .NOT. okDofs ) THEN
++          ok = .FALSE.; RETURN
++        END IF
++        nv = 0
++        DO ii = 1, n                             ! velocity rows first (node by node, the last unknown is the pressure)
++          IF ( MOD( ii - 1, dofs ) /= dofs - 1 ) THEN
++            nv = nv + 1; P(nv) = ii
++          END IF
++        END DO
++        qq = nv
++        DO ii = 1, n
++          IF ( MOD( ii - 1, dofs ) == dofs - 1 ) THEN
++            qq = qq + 1; P(qq) = ii
++          END IF
++        END DO
++        IF ( c == 4 ) THEN                       ! each part reversed, the pressure still last
++          P(1:nv) = P(nv:1:-1)
++          P(nv+1:n) = P(n:nv+1:-1)
++        END IF
++      CASE DEFAULT
++        ok = .FALSE.; RETURN
++      END SELECT
++      DO ii = 1, n
++        IP(P(ii)) = ii
++      END DO
++    END SUBROUTINE essMakeOrder
++
++    SUBROUTINE essInstall( M, Pm, stM )            ! M's factors become A's (with ILUPerm = Pm); M itself freed
++      TYPE(Matrix_t), POINTER :: M
++      INTEGER :: Pm(:)
++      LOGICAL :: stM
++      CALL essFreeILU( A )
++      A % ILURows => M % ILURows
++      A % ILUCols => M % ILUCols
++      A % ILUDiag => M % ILUDiag
++      A % ILUValues => M % ILUValues
++      IF ( ASSOCIATED( A % ILUPerm ) ) DEALLOCATE( A % ILUPerm )
++      ALLOCATE( A % ILUPerm(n) )
++      A % ILUPerm = Pm
++      IF ( .NOT. ASSOCIATED( A % ILURows, M % Rows ) ) DEALLOCATE( M % Rows )
++      IF ( .NOT. ASSOCIATED( A % ILUCols, M % Cols ) ) DEALLOCATE( M % Cols )
++      IF ( .NOT. ASSOCIATED( A % ILUDiag, M % Diag ) ) DEALLOCATE( M % Diag )
++      DEALLOCATE( M % Values )
++      NULLIFY( M % Rows, M % Cols, M % Diag, M % Values, M % ILURows, M % ILUCols, M % ILUDiag, M % ILUValues )
++      DEALLOCATE( M )
++      M => NULL()
++    END SUBROUTINE essInstall
 +
 +    FUNCTION essPermuted( Pm, IPm ) RESULT( M )   ! P A P^T, each row's columns ascending, its diagonal found
 +      INTEGER :: Pm(:), IPm(:)
@@ -238,7 +293,7 @@ index 42019d2..33bc6bf 100644
  !------------------------------------------------------------------------------
  
  !------------------------------------------------------------------------------
-@@ -5364,6 +5593,7 @@ SUBROUTINE CRS_RowSumInfo( A, Values )
+@@ -5364,6 +5648,7 @@ SUBROUTINE CRS_RowSumInfo( A, Values )
      DOUBLE PRECISION :: s1,s2,s3,s4
      DOUBLE PRECISION, POINTER CONTIG :: Values(:)
      INTEGER, POINTER CONTIG :: Cols(:),Rows(:),Diag(:)
@@ -246,7 +301,7 @@ index 42019d2..33bc6bf 100644
  #ifdef HAVE_MKL
      INTERFACE
        SUBROUTINE mkl_dcsrtrsv(uplo, transa, diag, m, a, ia, ja, x, y)
-@@ -5395,6 +5625,33 @@ SUBROUTINE CRS_RowSumInfo( A, Values )
+@@ -5395,6 +5680,33 @@ SUBROUTINE CRS_RowSumInfo( A, Values )
         RETURN
      END IF
  
