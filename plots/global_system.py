@@ -52,6 +52,46 @@ def read(path):
                 sh=sh.astype(bool), g=g.astype(np.int64) - 1, ow=ow)
 
 
+def fold_local(d):
+    """the in-place fold of elmer/GLDistance.F90 ESSFoldLinsolve on one rank's local matrix, emulated: constraint
+    rows = a negative diagonal and at most 12 nonzero entries; in every other row each entry in such a column goes to
+    the constraint row's master columns, within the row's stored pattern (Elmer's, zeros included); entries whose
+    masters are not all in the pattern are left (counted). Returns (vals, b, moved, missed, constraint rows)."""
+    n, rows, cols = d["n"], d["rows"], d["cols"]
+    vals, b = d["vals"].copy(), d["b"].copy()
+    diag = np.full(n, -1, np.int64)
+    r_ = np.repeat(np.arange(n), np.diff(rows))
+    dmask = cols == r_
+    diag[r_[dmask]] = np.nonzero(dmask)[0]
+    nzc = np.bincount(r_[vals != 0], minlength=n)
+    dv = np.where(diag >= 0, vals[np.maximum(diag, 0)], 0.0)
+    con = (dv < 0) & (nzc <= 12) & (nzc > 1)
+    moved = missed = 0
+    for q in range(n):
+        if con[q]:
+            continue
+        a0, a1 = rows[q], rows[q + 1]
+        cq = cols[a0:a1]
+        for L in range(a0, a1):
+            k = cols[L]
+            if not con[k] or vals[L] == 0:
+                continue
+            c = vals[L]
+            k0, k1 = rows[k], rows[k + 1]
+            ms = [(cols[t], vals[t]) for t in range(k0, k1) if cols[t] != k and vals[t] != 0]
+            posn = [np.searchsorted(cq, m) for m, _ in ms]
+            if not all(p_ < len(cq) and cq[p_] == m for p_, (m, _) in zip(posn, ms)):
+                missed += 1
+                continue
+            akk = vals[diag[k]]
+            for p_, (m, w) in zip(posn, ms):
+                vals[a0 + p_] -= c * w / akk
+            b[q] -= c * b[k] / akk
+            vals[L] = 0.0
+            moved += 1
+    return vals, b, moved, missed, int(con.sum())
+
+
 def region(files, ranks, tol, its):
     """--ranks R1,R2,..: only the rows those ranks own (complete: every rank's part of them summed; the right-hand
     side the owner's, Elmer's convention), every value outside held at the solve's x (moved to the right-hand side):
@@ -60,8 +100,13 @@ def region(files, ranks, tol, its):
     R, C, V, xs = [], [], [], {}
     bo, own, posd = {}, {}, {}
     N = 0
+    floc = "--fold-local" in sys.argv
+    tot = [0, 0, 0]
     for f in files:
         d = read(f)
+        if floc and np.isin(d["ow"], ranks).any():
+            d["vals"], d["b"], mv, ms, nc = fold_local(d)
+            tot[0] += mv; tot[1] += ms; tot[2] += nc
         N = max(N, int(d["g"].max()) + 1)
         mine = d["ow"] == d["rank"]
         for gi, xv in zip(d["g"][mine], d["x"][mine]):
@@ -87,6 +132,9 @@ def region(files, ranks, tol, its):
     x = xg[rows]
     owner = np.array([own[g] for g in rows], np.int32)
     pos = np.array([posd[g] for g in rows])
+    if floc:
+        print(f"in-place fold on the local matrices (as ESSFoldLinsolve): {tot[2]} constraint rows, {tot[0]} entries moved, "
+              f"{tot[1]} left (a master not in the row's pattern)")
     print(f"region: ranks {','.join(map(str, ranks))}: {n} rows, {A.nnz} nonzeros, {bnd.nnz} couplings to outside "
           f"(held at x) ({time.time() - t0:.0f} s)")
     dg = A.diagonal()
