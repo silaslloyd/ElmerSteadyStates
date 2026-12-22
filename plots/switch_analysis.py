@@ -3,7 +3,7 @@
 each switch dumped (FSSSALinsolve -> ResidualMap: switch<K>_rank<R>_*.bin in the run directory, the solve right
 after the switch), put back together over the ranks dumped, and compared between the switches of the run:
 
-    python3 plots/switch_analysis.py RUNDIR [--tol 1e-6] [--its 600] [--k 2] [--top 25]
+    python3 plots/switch_analysis.py RUNDIR [--switch K] [--tol 1e-6] [--its 600] [--k 2] [--top 25]
 
 Per switch K:
   - the switch from the run's log (solve number, elements switched, x range) and the GCR iterations Elmer needed at
@@ -155,6 +155,8 @@ def main(argv):
     tags = sorted({int(re.search(r"switch(\d+)_rank", f).group(1)) for f in glob.glob(os.path.join(rd, "switch*_rank*.bin"))})
     if not tags:
         raise SystemExit(f"{rd}: no switch*_rank*.bin dumps")
+    if "switch" in o:                             # --switch K: one switch only (less memory and time)
+        tags = [t for t in tags if t == int(o["switch"])]
     for K in tags:
         files = sorted(glob.glob(os.path.join(rd, f"switch{K}_rank*.bin")))
         s_ = sw[K - 1] if K - 1 < len(sw) else (None, "")
