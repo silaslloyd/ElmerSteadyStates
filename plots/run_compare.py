@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Two runs of the same strip compared over model time, from their packed frames (plots/job_frames.py: OUT_seg*.npz,
+e.g. every 1000 yr), as plots: one figure of whole-domain measures against time, one of along-flow profiles at
+chosen times.
+
+    python3 plots/run_compare.py --a LABEL "GLOB" --b LABEL "GLOB" OUT.png [--tmax 14000] [--points 300,400,500,540]
+                                 [--y KM] [--profiles 2000,8000,14000]
+
+e.g. --a half "work/coarse_rect_gl549/half1000_seg*.npz" --b fine "work/coarse_rect_gl549/edge1000_seg*.npz"
+
+Measures (each frame; integrals over the footprint with node areas from a Delaunay triangulation of the nodes,
+triangles with an edge over 25 km left out):
+  ice volume (km^3, surface minus base), grounded area (km^2, GroundedMask > 0.5), grounding line x (km: mean, min,
+  max of the grounding-line nodes, |GroundedMask| < 0.5), temperate share of the grounded bed (ColdTempMask > 0),
+  mean and max surface speed over grounded ice, surface speed at points (x km, at y = --y, default mid-strip),
+  basal melt over the grounded bed (km^3/yr, Melt Rate when written), mean water sheet thickness over the grounded
+  temperate bed (Water Sheet Thickness), mean basal temperature over the grounded bed.
+Profiles (OUT with _profiles before the extension): across-strip means in 2 km bins of x of the surface and base
+elevation and the surface speed, at the frames nearest --profiles (default: 3 times up to --tmax), both runs.
+Frames after --tmax are left out. The runs need not share meshes or output times."""
+import glob
+import sys
+
+import numpy as np
+
+
+def opts_of(argv):
+    o, pos, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--a", "--b"):
+            o[a[2:]] = (argv[i + 1], argv[i + 2])
+            i += 3
+        elif a.startswith("--"):
+            o[a[2:]] = argv[i + 1]
+            i += 2
+        else:
+            pos.append(a)
+            i += 1
+    return o, pos
+
+
+def weights(x, y, emax=25e3):
+    from scipy.spatial import Delaunay
+    tri = Delaunay(np.c_[x, y]).simplices
+    P = np.stack([np.c_[x[tri[:, k]], y[tri[:, k]]] for k in range(3)], 1)
+    e = np.max([np.linalg.norm(P[:, (k + 1) % 3] - P[:, k], axis=1) for k in range(3)], 0)
+    tri = tri[e < emax]
+    a = 0.5 * np.abs((x[tri[:, 1]] - x[tri[:, 0]]) * (y[tri[:, 2]] - y[tri[:, 0]])
+                     - (x[tri[:, 2]] - x[tri[:, 0]]) * (y[tri[:, 1]] - y[tri[:, 0]]))
+    w = np.zeros(len(x))
+    for k in range(3):
+        np.add.at(w, tri[:, k], a / 3)
+    return w
+
+
+def match(xa, ya, xb, yb):
+    """index into (xb, yb) of each (xa, ya) node (same nodes, maybe another order), or None"""
+    if len(xa) != len(xb):
+        return None
+    ka = np.round(xa).astype(np.int64) * 10_000_000 + np.round(ya).astype(np.int64)
+    kb = np.round(xb).astype(np.int64) * 10_000_000 + np.round(yb).astype(np.int64)
+    ob = np.argsort(kb)
+    pos = np.searchsorted(kb[ob], ka)
+    pos = np.clip(pos, 0, len(kb) - 1)
+    if not np.all(kb[ob][pos] == ka):
+        return None
+    return ob[pos]
+
+
+def frames(pattern, tmax):
+    """per frame: (t, dict of the frame's arrays and weights); segments in name order, later ones win for a time"""
+    out = {}
+    for f in sorted(glob.glob(pattern)):
+        z = np.load(f, allow_pickle=True)
+        ts = np.atleast_1d(z["frame_times"])
+        tx, ty = z["top_x"], z["top_y"]
+        bx, by = z["base_x"], z["base_y"]
+        wt, wb = weights(tx, ty), weights(bx, by)
+        mb = match(tx, ty, bx, by)             # base value of each top node
+        for k, t in enumerate(ts):
+            if t > tmax + 1e-6:
+                continue
+            g = lambda n: z[n][k] if n in z.files and z[n].ndim == 2 else None
+            d = dict(tx=tx, ty=ty, bx=bx, by=by, wt=wt, wb=wb, mb=mb, zs=g("top_z"), zb=g("base_z"),
+                     vx=g("top_vx"), vy=g("top_vy"), mask=g("base_mask"), ct=g("base_ct"), melt=g("base_melt"),
+                     hw=g("base_hw"), T=g("base_T"))
+            out[round(float(t), 3)] = d
+    return [(t, out[t]) for t in sorted(out)]
+
+
+def measures(d, points, ymid):
+    from scipy.interpolate import LinearNDInterpolator
+    r = {}
+    if d["mb"] is not None:
+        H = d["zs"] - d["zb"][d["mb"]]
+    else:                                         # different node sets: the base interpolated to the surface nodes
+        H = d["zs"] - LinearNDInterpolator(np.c_[d["bx"], d["by"]], d["zb"])(d["tx"], d["ty"])
+    r["volume"] = np.nansum(d["wt"] * H) / 1e9
+    sp = np.hypot(d["vx"], d["vy"])
+    m = d["mask"]
+    if m is not None:
+        gr = m > 0.5
+        r["grounded area"] = np.sum(d["wb"][gr]) / 1e6
+        gl = np.abs(m) < 0.5
+        if gl.any():
+            r["GL x mean"], r["GL x min"], r["GL x max"] = (np.mean(d["bx"][gl]) / 1e3, np.min(d["bx"][gl]) / 1e3,
+                                                            np.max(d["bx"][gl]) / 1e3)
+        # surface speed over grounded ice: the surface nodes over grounded base nodes
+        if d["mb"] is not None:
+            gt = gr[d["mb"]]
+            r["mean speed grounded"] = np.sum(d["wt"][gt] * sp[gt]) / np.sum(d["wt"][gt])
+            r["max speed grounded"] = np.max(sp[gt])
+        if d["ct"] is not None:
+            r["temperate share"] = np.sum(d["wb"][gr & (d["ct"] > 0)]) / np.sum(d["wb"][gr])
+        if d["melt"] is not None:
+            r["melt"] = np.sum(d["wb"][gr] * d["melt"][gr]) / 1e9
+        if d["hw"] is not None and d["ct"] is not None:
+            s = gr & (d["ct"] > 0)
+            if s.any():
+                r["sheet"] = np.sum(d["wb"][s] * d["hw"][s]) / np.sum(d["wb"][s])
+        if d["T"] is not None:
+            r["basal T"] = np.sum(d["wb"][gr] * d["T"][gr]) / np.sum(d["wb"][gr])
+    f = LinearNDInterpolator(np.c_[d["tx"], d["ty"]], sp)
+    for p in points:
+        r[f"speed {p:g} km"] = float(f(p * 1e3, ymid))
+    return r
+
+
+def profile(d, dx=2e3):
+    x = d["tx"]
+    b = np.floor(x / dx).astype(int)
+    sp = np.hypot(d["vx"], d["vy"])
+    zb = d["zb"][d["mb"]] if d["mb"] is not None else None
+    out = {}
+    for name, v in (("zs", d["zs"]), ("zb", zb), ("speed", sp)):
+        if v is None:
+            continue
+        num = np.bincount(b, d["wt"] * v)
+        den = np.bincount(b, d["wt"])
+        ok = den > 0
+        out[name] = ((np.nonzero(ok)[0] + 0.5) * dx / 1e3, num[ok] / den[ok])
+    return out
+
+
+def main(argv):
+    o, pos = opts_of(argv)
+    if "a" not in o or "b" not in o or len(pos) != 1:
+        raise SystemExit(__doc__)
+    out = pos[0]
+    tmax = float(o.get("tmax", 14000))
+    points = [float(v) for v in o.get("points", "300,400,500,540").split(",")]
+    runs = []
+    for key in ("a", "b"):
+        lab, pat = o[key]
+        fr = frames(pat, tmax)
+        if not fr:
+            raise SystemExit(f"{lab}: no frames in {pat} up to {tmax:g} yr")
+        y = fr[0][1]["ty"]
+        runs.append((lab, fr))
+        print(f"{lab}: {len(fr)} frames, t {fr[0][0]:g} .. {fr[-1][0]:g} yr")
+    yall = np.concatenate([fr[0][1]["ty"] for _, fr in runs])
+    ymid = float(o["y"]) * 1e3 if "y" in o else 0.5 * (yall.min() + yall.max())
+    series = []
+    for lab, fr in runs:
+        ms = [(t, measures(d, points, ymid)) for t, d in fr]
+        series.append((lab, ms))
+    keys = ["volume", "grounded area", "GL x mean", "temperate share", "mean speed grounded", "max speed grounded",
+            "melt", "sheet", "basal T"] + [f"speed {p:g} km" for p in points]
+    keys = [k for k in keys if any(k in m for _, ms in series for _, m in ms)]
+    units = {"volume": "km$^3$", "grounded area": "km$^2$", "GL x mean": "km (mean; band: min-max)",
+             "temperate share": "of the grounded bed", "mean speed grounded": "m/yr", "max speed grounded": "m/yr",
+             "melt": "km$^3$/yr", "sheet": "m", "basal T": "K (as written)"}
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    nc = 3
+    nr = int(np.ceil(len(keys) / nc))
+    fig, axs = plt.subplots(nr, nc, figsize=(15, 3.6 * nr), squeeze=False)
+    styles = [dict(color="#1f77b4", marker="o", ls="-"), dict(color="#d62728", marker="^", ls="--", mfc="none")]
+    for ax, k in zip(axs.ravel(), keys):
+        for (lab, ms), st in zip(series, styles):
+            t = np.array([tt for tt, m in ms if k in m]) / 1e3
+            v = np.array([m[k] for tt, m in ms if k in m])
+            if not len(t):
+                continue
+            ax.plot(t, v, ms=4, label=lab, **st)
+            if k == "GL x mean":
+                lo = np.array([m["GL x min"] for tt, m in ms if k in m])
+                hi = np.array([m["GL x max"] for tt, m in ms if k in m])
+                ax.fill_between(t, lo, hi, color=st["color"], alpha=0.12)
+        title = k if not k.startswith("speed ") else f"surface speed at x = {k[6:]} (y = {ymid / 1e3:.1f} km)"
+        ax.set_title(title, fontsize=10)
+        ax.set_ylabel(units.get(k, "m/yr"), fontsize=8)
+        ax.set_xlabel("model time (kyr)", fontsize=8)
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=8)
+    for ax in axs.ravel()[len(keys):]:
+        ax.axis("off")
+    fig.suptitle(f"{series[0][0]} vs {series[1][0]}, up to {tmax:g} yr", fontsize=12)
+    fig.tight_layout(rect=[0, 0, 1, 0.97])
+    fig.savefig(out, dpi=120)
+    print(f"wrote {out}")
+    # profiles
+    tp = [float(v) for v in o["profiles"].split(",")] if "profiles" in o else list(np.linspace(0, tmax, 4)[1:])
+    fig, axs = plt.subplots(3, 1, figsize=(13, 10), sharex=True)
+    shades = plt.cm.viridis(np.linspace(0, 0.85, len(tp)))
+    for (lab, fr), st in zip(runs, styles):
+        times = np.array([t for t, _ in fr])
+        for c, want in zip(shades, tp):
+            k = int(np.argmin(np.abs(times - want)))
+            pr = profile(fr[k][1])
+            for ax, name in zip(axs, ("zs", "zb", "speed")):
+                if name in pr:
+                    ax.plot(*pr[name], color=c, ls=st["ls"], lw=1.4, label=f"{lab} {times[k] / 1e3:g} kyr")
+    for ax, name, yl in zip(axs, ("zs", "zb", "speed"), ("surface (m)", "base (m)", "surface speed (m/yr)")):
+        ax.set_ylabel(yl)
+        ax.grid(alpha=0.3)
+    axs[0].legend(fontsize=7, ncol=2)
+    axs[-1].set_xlabel("x (km); across-strip means in 2 km bins")
+    fig.suptitle(f"along-flow profiles: {runs[0][0]} (solid) vs {runs[1][0]} (dashed)")
+    fig.tight_layout(rect=[0, 0, 1, 0.97])
+    pout = out.rsplit(".", 1)[0] + "_profiles." + out.rsplit(".", 1)[1]
+    fig.savefig(pout, dpi=120)
+    print(f"wrote {pout}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
