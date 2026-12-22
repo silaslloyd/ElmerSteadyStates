@@ -984,6 +984,21 @@ End
             text = self._sector(text)
         if self.fnoise:
             text = self._friction_noise(text)
+        if os.environ.get("ESS_HEAT_FOLD") == "1" and not self.stokes_only:
+            # the periodic slave columns folded out of the heat matrix before each solve (GLDistance ESSFoldLinsolve)
+            m = re.search(r'Equation = String "Homologous Temperature Equation"', text)
+            if not m:
+                log.warning("ESS_HEAT_FOLD: no heat solver in the sif")
+            else:
+                i0 = max(text.rfind("\nSolver ", 0, m.start()), 0)
+                i1 = text.index("\nEnd", m.start())
+                if re.search(r"\n *Before Linsolve *=", text[i0:i1]):
+                    log.warning("ESS_HEAT_FOLD: the heat solver already has a Before Linsolve: not folded")
+                else:
+                    lib = os.path.join(os.path.dirname(self.ess_lib), "GLDistance")
+                    text = (text[:i1] + f'\n  Before Linsolve = File "{lib}" "ESSFoldLinsolve"   ! ESS_HEAT_FOLD'
+                            + text[i1:])
+                    log.info("ESS_HEAT_FOLD: the periodic slave columns folded out of the heat matrix (ESSFoldLinsolve)")
         if os.environ.get("ESS_RESIDUAL_MAP") == "1":
             text = self._residual_map(text)
         every = os.environ.get("ESS_VTU_EVERY")

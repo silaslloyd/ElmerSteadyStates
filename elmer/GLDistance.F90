@@ -2137,3 +2137,103 @@ INTEGER FUNCTION FSSSAAfterLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
 !------------------------------------------------------------------------------
 END FUNCTION FSSSAAfterLinsolve
 !------------------------------------------------------------------------------
+
+
+!------------------------------------------------------------------------------
+! ESSFoldLinsolve: "Before Linsolve" of the heat solver (ESS_HEAT_FOLD=1, jobs HEAT_FOLD=1). Elmer writes a periodic
+! slave's equation as a constraint row (a negative diagonal, the slave and its few masters) and folds the slave's
+! physics into its master's row, leaving the slave's diagonal weight in the slave's COLUMN: the master rows on the
+! seam are left with a small or even negative diagonal (101,286 constraint rows and 186 negative master diagonals
+! on the dt = 20 strip, job 32851), and a partition-local ILUT stalls there (93 % of the heat residual on the seam;
+! GCR at its 2000-iteration cap, ~1.5e-7). Folding substitutes u_s = -sum_m a_sm u_m / a_ss into every other row:
+! each entry in a constraint column moved to that row's master columns, within the row's stored pattern (entries
+! whose masters are not all in it are left: 0.4 % in the test), b likewise; an exact rewrite of the same system.
+! Tested offline on the dumped system (plots/global_system.py --fold-local): block-Jacobi ILUT 201 -> 23 iterations.
+! Constraint rows: a negative diagonal and at most 12 nonzero entries (the heat matrix has no other negative
+! diagonals away from the seam).
+!------------------------------------------------------------------------------
+INTEGER FUNCTION ESSFoldLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
+  USE DefUtils
+  USE ParallelUtils, ONLY : ParallelReduction
+  IMPLICIT NONE
+  TYPE(Model_t) :: Model
+  TYPE(Solver_t) :: Solver
+  TYPE(Matrix_t), POINTER :: A
+  INTEGER :: n, DOFs
+  REAL(KIND=dp) :: b(n), x(n), Norm
+  LOGICAL, ALLOCATABLE :: con(:)
+  INTEGER :: q, L, L2, k, m, nz, p
+  REAL(KIND=dp) :: c, akk, nMoved, nLeft, nCon
+  LOGICAL :: allIn
+  LOGICAL, SAVE :: reported = .FALSE.
+  ESSFoldLinsolve = 0
+  IF ( n <= 0 ) RETURN
+  ALLOCATE( con(n) )
+  con = .FALSE.
+  DO q = 1, n
+    IF ( A % Diag(q) <= 0 ) CYCLE
+    IF ( A % Values( A % Diag(q) ) >= 0.0_dp ) CYCLE
+    nz = 0
+    DO L = A % Rows(q), A % Rows(q+1) - 1
+      IF ( A % Values(L) /= 0.0_dp ) nz = nz + 1
+    END DO
+    IF ( nz > 1 .AND. nz <= 12 ) con(q) = .TRUE.
+  END DO
+  nMoved = 0.0_dp; nLeft = 0.0_dp; nCon = REAL( COUNT( con ), dp )
+  DO q = 1, n
+    IF ( con(q) ) CYCLE
+    DO L = A % Rows(q), A % Rows(q+1) - 1
+      k = A % Cols(L)
+      IF ( k <= 0 .OR. k > n ) CYCLE
+      IF ( .NOT. con(k) ) CYCLE
+      c = A % Values(L)
+      IF ( c == 0.0_dp ) CYCLE
+      allIn = .TRUE.                         ! every master column of u_k in row q's pattern
+      DO L2 = A % Rows(k), A % Rows(k+1) - 1
+        m = A % Cols(L2)
+        IF ( m == k .OR. A % Values(L2) == 0.0_dp ) CYCLE
+        IF ( posIn( q, m ) == 0 ) allIn = .FALSE.
+      END DO
+      IF ( .NOT. allIn ) THEN
+        nLeft = nLeft + 1.0_dp
+        CYCLE
+      END IF
+      akk = A % Values( A % Diag(k) )
+      DO L2 = A % Rows(k), A % Rows(k+1) - 1
+        m = A % Cols(L2)
+        IF ( m == k .OR. A % Values(L2) == 0.0_dp ) CYCLE
+        p = posIn( q, m )
+        A % Values(p) = A % Values(p) - c * A % Values(L2) / akk
+      END DO
+      b(q) = b(q) - c * b(k) / akk
+      A % Values(L) = 0.0_dp
+      nMoved = nMoved + 1.0_dp
+    END DO
+  END DO
+  DEALLOCATE( con )
+  IF ( .NOT. reported ) THEN
+    IF ( ParEnv % PEs > 1 ) THEN
+      nMoved = ParallelReduction( nMoved ); nLeft = ParallelReduction( nLeft ); nCon = ParallelReduction( nCon )
+    END IF
+    WRITE( Message, '(A,I0,A,I0,A,I0,A)' ) 'periodic slave columns folded: ', NINT(nMoved), ' entries moved to their masters (', &
+        NINT(nCon), ' constraint rows, all ranks); ', NINT(nLeft), ' left (a master not in the row''s pattern)'
+    CALL Info( 'ESSFoldLinsolve', Message, Level=3 )
+    reported = .TRUE.
+  END IF
+
+CONTAINS
+
+  INTEGER FUNCTION posIn( row, col )        ! the position of column col in row row's stored pattern, or 0
+    INTEGER, INTENT(IN) :: row, col
+    INTEGER :: t
+    posIn = 0
+    DO t = A % Rows(row), A % Rows(row+1) - 1
+      IF ( A % Cols(t) == col ) THEN
+        posIn = t
+        RETURN
+      END IF
+    END DO
+  END FUNCTION posIn
+
+END FUNCTION ESSFoldLinsolve
+!------------------------------------------------------------------------------
