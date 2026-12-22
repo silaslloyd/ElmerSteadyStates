@@ -58,6 +58,7 @@ def report(path):
           f"x {d['X'].min() / 1e3:.1f}..{d['X'].max() / 1e3:.1f} km, y {d['Y'].min() / 1e3:.1f}..{d['Y'].max() / 1e3:.1f} km")
     asym = abs(A - A.T).sum() / max(abs(A).sum(), 1e-300)
     print(f"   asymmetry |A - A^T| / |A| {asym:.3e}")
+    residual_report(d)
     if NO_EIG:                                        # --no-eig: only the seam tests (scaled, Elmer-like ILU)
         seam_tests(d)
         return
@@ -188,6 +189,33 @@ def ilu_test(name, M, rhs, k=2, perm=None, quiet=False):
     marks = "  ".join(f"{q}: {res[q - 1]:.1e}" for q in (10, 50, 100, 200, 300, 500) if q <= len(res))
     print(f"   {name}, ILU{k}: GMRES {len(res)} iterations{' (cap)' if len(res) >= ITS else ' (converged)'}, true "
           f"|b-Ax|/|b| {true:.1e} ({time.time() - t1:.0f} s); relative residual at {marks}")
+
+
+def residual_report(d):
+    """the dumped solution's residual r = b - A x on this rank: where it sits (unshared rows: complete; shared rows:
+    only this rank's part of an assembled row), on Dirichlet-like rows (a lone diagonal), and the worst rows'
+    content: a row of the solve that cannot reach the tolerance shows here"""
+    A, b, x = d["A"].tocsr(), d["b"], d["x"]
+    r = b - A @ x
+    sh = d["sh"]
+    nnz_off = np.diff(A.indptr) - (A.diagonal() != 0)
+    offv = np.asarray(abs(A).sum(axis=1)).ravel() - np.abs(A.diagonal())
+    dir_ = offv <= 1e-12 * np.maximum(np.abs(A.diagonal()), 1e-300)        # a lone diagonal: a Dirichlet row
+    bn = max(np.linalg.norm(b), 1e-300)
+    for nm, m in (("unshared", ~sh), ("shared", sh)):
+        if not m.any():
+            continue
+        rr = np.abs(r[m])
+        print(f"   residual of the dumped x, {nm} rows ({int(m.sum())}): |r|/|b| {np.linalg.norm(r[m]) / bn:.2e}, max |r| "
+              f"{rr.max():.3e}; Dirichlet-like rows {int((dir_ & m).sum())} holding |r|^2 share "
+              f"{np.sum(r[dir_ & m] ** 2) / max(np.sum(r[m] ** 2), 1e-300):.2f}")
+    order = np.argsort(-np.abs(r))
+    for i in order[:5]:
+        cols = A.indices[A.indptr[i]:A.indptr[i + 1]]
+        vals = A.data[A.indptr[i]:A.indptr[i + 1]]
+        print(f"      row {i} ({'shared' if sh[i] else 'own'}{', Dirichlet' if dir_[i] else ''}) at ({d['X'][i] / 1e3:.2f} km, "
+              f"{d['Y'][i] / 1e3:.2f} km, {d['Z'][i]:.0f} m): r {r[i]:.3e}, b {b[i]:.4g}, x {x[i]:.6g}, diag {A[i, i]:.4g}, "
+              f"{len(cols)} entries, off-diagonal sum {offv[i]:.3g}")
 
 
 def ilut_test(name, M, rhs, drop=1e-3):
