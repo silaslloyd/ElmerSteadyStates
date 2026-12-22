@@ -180,14 +180,42 @@ def ilu_test(name, M, rhs, k=2, perm=None, quiet=False):
     AM = sla.LinearOperator(M.shape, matvec=lambda r: M @ ilu_solve(f, r), dtype=float)
     t1 = time.time()
     try:
-        ys, _ = sla.gmres(AM, rhs, rtol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
+        ys, _ = sla.gmres(AM, rhs, rtol=TOL, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
     except TypeError:
-        ys, _ = sla.gmres(AM, rhs, tol=1e-5, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
+        ys, _ = sla.gmres(AM, rhs, tol=TOL, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
     xs = ilu_solve(f, ys)
     true = np.linalg.norm(rhs - M @ xs) / max(np.linalg.norm(rhs), 1e-300)
     marks = "  ".join(f"{q}: {res[q - 1]:.1e}" for q in (10, 50, 100, 200, 300, 500) if q <= len(res))
     print(f"   {name}, ILU{k}: GMRES {len(res)} iterations{' (cap)' if len(res) >= ITS else ' (converged)'}, true "
           f"|b-Ax|/|b| {true:.1e} ({time.time() - t1:.0f} s); relative residual at {marks}")
+
+
+def ilut_test(name, M, rhs, drop=1e-3):
+    """an ILUT like Elmer's heat preconditioner (scipy's threshold ILU: drop_tol relative, natural order, no pivoting;
+    Elmer drops relative to the row norm: close, not identical), right-preconditioned GMRES as GCR"""
+    t0 = time.time()
+    try:
+        il = sla.spilu(M.tocsc(), drop_tol=drop, fill_factor=20, permc_spec="NATURAL", diag_pivot_thresh=0.0,
+                       options=dict(SymmetricMode=True))
+    except Exception as ex:
+        print(f"   {name}, ILUT({drop:g}): failed ({type(ex).__name__}: {ex})")
+        return
+    u = il.U.diagonal()
+    dref = M.diagonal()
+    rel = np.abs(u) / np.maximum(np.abs(dref), 1e-300)
+    flips = int(np.sum(np.sign(u) != np.sign(dref)))
+    res = []
+    AM = sla.LinearOperator(M.shape, matvec=lambda r: M @ il.solve(r), dtype=float)
+    try:
+        ys, _ = sla.gmres(AM, rhs, rtol=TOL, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
+    except TypeError:
+        ys, _ = sla.gmres(AM, rhs, tol=TOL, restart=ITS, maxiter=1, callback=res.append, callback_type="pr_norm")
+    xs = il.solve(ys)
+    true = np.linalg.norm(rhs - M @ xs) / max(np.linalg.norm(rhs), 1e-300)
+    marks = "  ".join(f"{q}: {res[q - 1]:.1e}" for q in (10, 50, 100, 200, 300, 500) if q <= len(res))
+    print(f"   {name}, ILUT({drop:g}): factor nnz {il.L.nnz + il.U.nnz}, pivots min |u/a| {rel.min():.2e}, flips {flips}; "
+          f"GMRES {len(res)} its{' (cap)' if len(res) >= ITS else ''}, true |b-Ax|/|b| {true:.1e} "
+          f"({time.time() - t0:.0f} s); residual at {marks}")
 
 
 def seam_tests(d):
@@ -243,9 +271,13 @@ def seam_tests(d):
                                                           rcm_n * dofs + dofs - 1]),
         "reversed": np.arange(n)[::-1],
     }
+    if ILUT:
+        ilut_test("as is", S, rhs)
     for nm, pm in orders.items():
         Sp = S[pm][:, pm].tocsr()
         ilu_test(nm, Sp, rhs[pm], 2, perm=pm)
+        if ILUT:
+            ilut_test(nm, Sp, rhs[pm])
     if not len(sl):
         return
     keep = np.setdiff1d(np.arange(n), sl)
@@ -281,7 +313,9 @@ def seam_tests(d):
 
 
 NO_EIG = "--no-eig" in sys.argv
+ILUT = "--ilut" in sys.argv                     # also Elmer-like ILUT(1e-3) (the heat solver's preconditioner)
 ITS = next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--its=")), 300)
+TOL = next((float(a.split("=")[1]) for a in sys.argv if a.startswith("--tol=")), 1e-5)   # --tol=5e-9: the heat solve's
 
 
 if __name__ == "__main__":

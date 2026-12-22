@@ -364,6 +364,9 @@ export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}
 # Reverse", Elmer patch 04: needs an Elmer built with it, ELMER_PREFIX). Partition-local ILU2 broke down in Elmer's
 # order on the seam partitions (rank 990 of 32837) and converged in the reversed one (plots/rank_matrix.py)
 [ "$REVERSE_ORDER" = 1 ] && export ESS_REVERSE_ORDER=1 && echo "  Stokes: node order reversed (Optimize Bandwidth Reverse)"
+# HEAT_DUMP=K[:R1:R2..] (with RESIDUAL_MAP / ESS_RESIDUAL_MAP=1): at heat solve K the rank holding the largest share
+# of the heat residual, and ranks R1.., write their local heat systems (heat_rank<R>_<K>.bin; plots/rank_matrix.py)
+[ -n "$HEAT_DUMP" ] && export ESS_HEAT_DUMP="$HEAT_DUMP" && echo "  heat solve ${HEAT_DUMP%%:*}: the worst rank's heat system dumped"
 # DUMP_RANKS=990:34:500 (with DIAGNOSTICS; separators : , or space): those ranks write their local Stokes system at the 2nd diagnostics solve and
 # at the first stall (stokes_rank<R>_<k>.bin in the run directory; plots/rank_matrix.py)
 [ -n "$DUMP_RANKS" ] && export ESS_DUMP_RANKS="$DUMP_RANKS" && echo "  dump the Stokes systems of ranks $DUMP_RANKS"

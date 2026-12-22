@@ -44,6 +44,13 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER :: rmL, rmKK, rmNsh
   REAL(KIND=dp) :: rsS, bsS, rnS, rtotS, btotS, relS, shareS, smaxS, rmMis, rmAbs, rmDk, rmAxv, rmRl
   REAL(KIND=dp) :: lgSum, lgMin, lgMax, lgN, lgJ, rmMisG
+  ! "Residual Map Dump Solve = Integer K" (jobs HEAT_DUMP=K[:R1:R2..]): at the K-th solve the rank holding the largest
+  ! share of |r|^2, and the ranks of "Residual Map Dump Ranks" (String "500 34"), write their local system (CRS
+  ! matrix, b, x, each row's node position, shared flags) to <Residual Map Dump Name>_rank<R>_<K>.bin in the run
+  ! directory, the layout of FSSSALinsolve's dumps (plots/rank_matrix.py)
+  INTEGER :: rmDumpK, dpI0, dpI1, dpR
+  LOGICAL :: rmDo, gotDp
+  CHARACTER(:), ALLOCATABLE :: dpStr
   ResidualMap = 0
   ncall = ncall + 1
   Mesh => Solver % Mesh
@@ -161,5 +168,65 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
     END IF
   END IF
 
+  rmDumpK = ListGetInteger( Solver % Values, 'Residual Map Dump Solve', Found )
+  IF ( Found .AND. ncall == rmDumpK ) THEN
+    rmDo = ( nown > 0 .AND. share >= smax * (1.0_dp - 1.0e-12_dp) )
+    dpStr = ListGetString( Solver % Values, 'Residual Map Dump Ranks', gotDp )
+    IF ( gotDp ) THEN
+      dpI0 = 1
+      DO WHILE ( dpI0 <= LEN_TRIM( dpStr ) )
+        IF ( dpStr(dpI0:dpI0) == ' ' ) THEN
+          dpI0 = dpI0 + 1
+          CYCLE
+        END IF
+        dpI1 = INDEX( dpStr(dpI0:), ' ' )
+        IF ( dpI1 == 0 ) THEN
+          dpI1 = LEN_TRIM( dpStr )
+        ELSE
+          dpI1 = dpI0 + dpI1 - 2
+        END IF
+        READ( dpStr(dpI0:dpI1), * ) dpR
+        IF ( dpR == ParEnv % MyPE ) rmDo = .TRUE.
+        dpI0 = dpI1 + 1
+      END DO
+    END IF
+    IF ( rmDo ) CALL rmDump()
+  END IF
+
   DEALLOCATE( xc, r )
+
+CONTAINS
+
+  SUBROUTINE rmDump()
+    REAL(KIND=dp), ALLOCATABLE :: dX(:), dY(:), dZ(:)
+    INTEGER, ALLOCATABLE :: dSl(:), dSh(:)
+    INTEGER :: dU, dJ, dD, dRow
+    CHARACTER(LEN=MAX_NAME_LEN) :: dName, dBase
+    LOGICAL :: gotName
+    ALLOCATE( dX(n), dY(n), dZ(n), dSl(n), dSh(n) )
+    dX = 0.0_dp; dY = 0.0_dp; dZ = 0.0_dp; dSl = 0; dSh = 0
+    DO dJ = 1, MIN( SIZE( Perm ), Mesh % NumberOfNodes )
+      IF ( Perm(dJ) <= 0 ) CYCLE
+      DO dD = 1, DOFs
+        dRow = DOFs * (Perm(dJ) - 1) + dD
+        IF ( dRow > n ) CYCLE
+        dX(dRow) = Mesh % Nodes % x(dJ); dY(dRow) = Mesh % Nodes % y(dJ); dZ(dRow) = Mesh % Nodes % z(dJ)
+        IF ( par ) THEN
+          IF ( SIZE( Mesh % ParallelInfo % NeighbourList(dJ) % Neighbours ) > 1 ) dSh(dRow) = 1
+        END IF
+      END DO
+    END DO
+    dBase = ListGetString( Solver % Values, 'Residual Map Dump Name', gotName )
+    IF ( .NOT. gotName ) dBase = 'system'
+    WRITE( dName, '(A,A,I0,A,I0,A)' ) TRIM(dBase), '_rank', ParEnv % MyPE, '_', ncall, '.bin'
+    OPEN( NEWUNIT=dU, FILE=TRIM(dName), ACCESS='STREAM', FORM='UNFORMATTED', STATUS='REPLACE' )
+    WRITE( dU ) n, A % Rows(n+1) - 1, DOFs, ncall
+    WRITE( dU ) A % Rows(1:n+1), A % Cols(1:A % Rows(n+1)-1), A % Values(1:A % Rows(n+1)-1)
+    WRITE( dU ) b(1:n), xc(1:n), dX, dY, dZ, dSl, dSh
+    CLOSE( dU )
+    WRITE( *, '(A,I0,A,F6.2,A,A)' ) 'ResidualMap: rank ', ParEnv % MyPE, ' (share ', 100.0_dp * share, &
+        ' %) wrote its system to ', TRIM(dName)
+    DEALLOCATE( dX, dY, dZ, dSl, dSh )
+  END SUBROUTINE rmDump
+
 END FUNCTION ResidualMap

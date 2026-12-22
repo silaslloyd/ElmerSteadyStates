@@ -1096,6 +1096,16 @@ End
         text = add(text, r'Procedure = [^\n]*"IncompressibleNSSolver"', "Stokes Residual", "Stokes")
         if not self.stokes_only:
             text = add(text, r'Equation = String "Homologous Temperature Equation"', "Heat Residual", "heat")
+            hd = os.environ.get("ESS_HEAT_DUMP")      # K[:R1:R2..]: at heat solve K the worst rank (and R1, R2..)
+            if hd:                                    # write their local heat systems (heat_rank<R>_<K>.bin)
+                k_, *rs_ = [v for v in re.split(r"[ ,:;]+", hd.strip()) if v]
+                m = re.search(r'Equation = String "Homologous Temperature Equation"', text)
+                i1 = text.index("\nEnd", m.start())
+                text = (text[:i1] + f"\n  Residual Map Dump Solve = Integer {int(k_)}   ! ESS_HEAT_DUMP"
+                        + (f'\n  Residual Map Dump Ranks = String "{" ".join(rs_)}"' if rs_ else "")
+                        + '\n  Residual Map Dump Name = String "heat"' + text[i1:])
+                log.info(f"ESS_HEAT_DUMP: heat solve {k_}: the worst rank" + (f" and ranks {' '.join(rs_)}" if rs_ else "")
+                         + " write their systems (heat_rank<R>_<K>.bin)")
         return text
 
     def _vtu_every(self, text, every):
