@@ -554,6 +554,10 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   LOGICAL, ALLOCATABLE, SAVE :: prevP(:)       ! passive state of each active element at the previous solve
   INTEGER, SAVE :: ncall = 0
   REAL(KIND=dp) :: npas, nchg, nchgLoc, ngm, nreb
+  ! where the active/passive switches are (each solve with any): elements to passive / to active, their x range,
+  ! footprint size, the GL distance at their nodes, their z range; the active region's x extent
+  REAL(KIND=dp) :: swToP, swToA, swX0, swX1, swH0, swH1, swHs, swD0, swD1, swZ0, swZ1, acX0, acX1, swXc, swHh, swE
+  INTEGER :: swJ, swK
   ! the side boundaries (y = ymin, y = ymax: walls, or the periodic seam): a face lying on them is never an interface
   ! face, though on an unstructured mesh all its nodes can belong to passive elements too (an active element at the
   ! wall whose wall edge has both ends on the active/passive boundary); it got the shelf stress, on the wall
@@ -872,6 +876,9 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     prevP = .FALSE.
   END IF
   npas = 0.0_dp; nchg = 0.0_dp
+  swToP = 0.0_dp; swToA = 0.0_dp; swX0 = HUGE(1.0_dp); swX1 = -HUGE(1.0_dp); swH0 = HUGE(1.0_dp); swH1 = 0.0_dp
+  swHs = 0.0_dp; swD0 = HUGE(1.0_dp); swD1 = -HUGE(1.0_dp); swZ0 = HUGE(1.0_dp); swZ1 = -HUGE(1.0_dp)
+  acX0 = HUGE(1.0_dp); acX1 = -HUGE(1.0_dp)
   DO t = 1, MIN( Solver % NumberOfActiveElements, SIZE(prevP) )
     El => Mesh % Elements( Solver % ActiveElements(t) )
     passive = .FALSE.
@@ -879,10 +886,51 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
       IF ( essNodeVal( dVar, El % NodeIndexes(j) ) > Dcut ) passive = .TRUE.
     END DO
     IF ( passive ) npas = npas + 1.0_dp
-    IF ( ncall > 0 .AND. ( passive .NEQV. prevP(t) ) ) nchg = nchg + 1.0_dp
+    swXc = SUM( Mesh % Nodes % x( El % NodeIndexes ) ) / El % TYPE % NumberOfNodes
+    IF ( .NOT. passive ) THEN
+      acX0 = MIN( acX0, swXc ); acX1 = MAX( acX1, swXc )
+    END IF
+    IF ( ncall > 0 .AND. ( passive .NEQV. prevP(t) ) ) THEN
+      nchg = nchg + 1.0_dp
+      IF ( passive ) THEN
+        swToP = swToP + 1.0_dp
+      ELSE
+        swToA = swToA + 1.0_dp
+      END IF
+      swX0 = MIN( swX0, swXc ); swX1 = MAX( swX1, swXc )
+      swHh = 0.0_dp                             ! the footprint size: the longest horizontal edge of its first 3 nodes
+      DO swJ = 1, MIN( 3, El % TYPE % NumberOfNodes )
+        swK = MOD( swJ, MIN( 3, El % TYPE % NumberOfNodes ) ) + 1
+        swE = SQRT( ( Mesh % Nodes % x( El % NodeIndexes(swJ) ) - Mesh % Nodes % x( El % NodeIndexes(swK) ) )**2 + &
+                    ( Mesh % Nodes % y( El % NodeIndexes(swJ) ) - Mesh % Nodes % y( El % NodeIndexes(swK) ) )**2 )
+        swHh = MAX( swHh, swE )
+      END DO
+      swH0 = MIN( swH0, swHh ); swH1 = MAX( swH1, swHh ); swHs = swHs + swHh
+      DO j = 1, El % TYPE % NumberOfNodes
+        swE = essNodeVal( dVar, El % NodeIndexes(j) )
+        swD0 = MIN( swD0, swE ); swD1 = MAX( swD1, swE )
+        swZ0 = MIN( swZ0, Mesh % Nodes % z( El % NodeIndexes(j) ) ); swZ1 = MAX( swZ1, Mesh % Nodes % z( El % NodeIndexes(j) ) )
+      END DO
+    END IF
     prevP(t) = passive
   END DO
   nchgLoc = nchg
+  IF ( ParEnv % PEs > 1 ) THEN
+    swToP = ParallelReduction( swToP ); swToA = ParallelReduction( swToA ); swHs = ParallelReduction( swHs )
+    swX0 = ParallelReduction( swX0, 1 ); swX1 = ParallelReduction( swX1, 2 )
+    swH0 = ParallelReduction( swH0, 1 ); swH1 = ParallelReduction( swH1, 2 )
+    swD0 = ParallelReduction( swD0, 1 ); swD1 = ParallelReduction( swD1, 2 )
+    swZ0 = ParallelReduction( swZ0, 1 ); swZ1 = ParallelReduction( swZ1, 2 )
+    acX0 = ParallelReduction( acX0, 1 ); acX1 = ParallelReduction( acX1, 2 )
+  END IF
+  IF ( swToP + swToA > 0.0_dp ) THEN
+    WRITE( Message, '(A,I0,A,I0,A,I0,A,2F9.2,A,3F8.2,A,2F8.2,A,F7.2,A,2F9.1,A,2F9.2,A)' ) 'switch at solve ', ncall + 1, &
+        ': ', NINT(swToP), ' elements to passive, ', NINT(swToA), ' to active; their x (km) ', swX0/1e3, swX1/1e3, &
+        '; footprint size (km) min/mean/max ', swH0/1e3, swHs/MAX(swToP+swToA,1.0_dp)/1e3, swH1/1e3, &
+        '; GL distance at their nodes (km) ', swD0/1e3, swD1/1e3, ' (cut ', Dcut/1e3, '); z (m) ', swZ0, swZ1, &
+        '; active region now x (km) ', acX0/1e3, acX1/1e3, ''
+    CALL Info( 'FSSSALinsolve', Message, Level=3 )
+  END IF
   ! the grounded mask's changes too (contact grounding line: a node that grounds or floats changes its rows a lot,
   ! sliding against free flotation): counted like the active-set changes, ILU rebuilt where any happened
   ngm = 0.0_dp
