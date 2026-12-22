@@ -68,6 +68,8 @@ def fold_local(d, gcon=None):
     con = (dv < 0) & (nzc <= 12) & (nzc > 1)
     if gcon is not None:                          # only the rows of real slave nodes (as the projector in Fortran)
         con &= gcon[d["g"]]
+    if "--fold-shared" not in sys.argv:           # slaves shared with another rank: their local row may be only a part
+        con &= ~d["sh"]                           # of the global one (left unfolded: exact)
     moved = missed = 0
     for q in range(n):
         if con[q]:

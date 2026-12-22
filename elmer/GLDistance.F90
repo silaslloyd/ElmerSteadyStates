@@ -2151,7 +2151,8 @@ END FUNCTION FSSSAAfterLinsolve
 ! Tested offline on the dumped system (plots/global_system.py --fold-local): block-Jacobi ILUT 201 -> 23 iterations.
 ! Constraint rows: the rows of the periodic slave nodes (the projectors of the BCs with "Periodic BC Temperature",
 ! or "ESS Fold Periodic Variable" if given) that are constraints locally (a negative diagonal, at most 12 nonzero
-! entries). Job 32853 chose by the row's shape alone: 132,297 rows of ~101,000 slaves, the rest shared rows whose
+! entries), and not shared with another rank (its local row could be only a part of the global one: the offline
+! cross-check left 1e-8 with shared slaves folded, 1e-12 without). Job 32853 chose by the row's shape alone: 132,297 rows of ~101,000 slaves, the rest shared rows whose
 ! local part only looked like one; folding with a partial row is not exact and the temperature blew up.
 !------------------------------------------------------------------------------
 INTEGER FUNCTION ESSFoldLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
@@ -2197,6 +2198,9 @@ INTEGER FUNCTION ESSFoldLinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   con = .FALSE.
   DO i = 1, MIN( SIZE( slaveNode ), SIZE( vPerm ) )
    IF ( .NOT. slaveNode(i) .OR. vPerm(i) <= 0 ) CYCLE
+   IF ( ParEnv % PEs > 1 ) THEN               ! a slave shared with another rank: this rank's row may be only a part
+     IF ( SIZE( Solver % Mesh % ParallelInfo % NeighbourList(i) % Neighbours ) > 1 ) CYCLE   ! (left: exact)
+   END IF
    DO dd = 1, DOFs
     q = DOFs * ( vPerm(i) - 1 ) + dd
     IF ( q > n ) CYCLE
