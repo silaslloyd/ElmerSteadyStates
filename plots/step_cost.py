@@ -87,15 +87,17 @@ def main(argv):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(10, 6))
-    cols = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    # one colour per job (tab20: distinct up to 20 jobs; beyond, the marker shape changes as well)
+    cols = [plt.cm.tab20(k % 20) for k in range(20)]
+    shapes = "oDv^<>"
     for k, j in enumerate(jobs):
         rr = [r for r in rows if r["job"] == j]
         if not rr:
             continue
         x = np.array([r["nodes" if xkey == "nodes" else "tri"] for r in rr]) / 1e3
-        for key, mk, fill in (("step", "o", True), ("stokes", "s", False)):
+        for key, mk, fill in (("step", shapes[(k // 20) % len(shapes)], True), ("stokes", "s", False)):
             q = np.array([np.percentile(r[key], [25, 50, 75]) for r in rr])
-            c = cols[k % len(cols)]
+            c = cols[(k * 2) % 20 if len(jobs) <= 10 else k % 20]
             ax.errorbar(x, q[:, 1], yerr=[q[:, 1] - q[:, 0], q[:, 2] - q[:, 1]], fmt=mk, color=c,
                         mfc=c if fill else "none", ms=6, capsize=2, lw=1,
                         label=f"{j} {'whole step' if key == 'step' else 'Stokes'}")
