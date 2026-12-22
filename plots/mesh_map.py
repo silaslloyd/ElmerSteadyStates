@@ -85,17 +85,25 @@ def figure(nrows, zoom, width=16.0):
 # have colours of their own (it was 200: everything up to ~250 m one yellow)
 HMIN = 80.0
 HFINE = 130.0            # the remesh trigger's "fine": 1.3 x --fine (100 m); at or below it one colour of its own
+HTOP = 6000.0            # the colour scale's top (m)
+
+
+def set_fine(fine):
+    """--fine F: the run's remesh --fine (m): pink at or below 1.3 F (the trigger's fine), the scale from 0.8 F to
+    max(6 km, 60 F) (a half-resolution run: --fine 200, pink <= 260 m, up to 12 km)"""
+    global HMIN, HFINE, HTOP
+    HMIN, HFINE, HTOP = 0.8 * fine, 1.3 * fine, max(6000.0, 60.0 * fine)
 
 
 def size_cmap():
-    """element-size colours on LogNorm(HMIN, 6000): at or below HFINE (what the remesh trigger counts as fine) pink,
+    """element-size colours on LogNorm(HMIN, HTOP): at or below HFINE (what the remesh trigger counts as fine) pink,
     above it viridis_r from yellow (just above HFINE) to purple (6 km)"""
     import matplotlib
     from matplotlib.colors import ListedColormap
     n = 512
-    v = HMIN * (6000.0 / HMIN) ** (np.arange(n) / (n - 1))
+    v = HMIN * (HTOP / HMIN) ** (np.arange(n) / (n - 1))
     base = matplotlib.colormaps["viridis_r"]
-    f = np.clip((np.log(v) - np.log(HFINE)) / (np.log(6000.0) - np.log(HFINE)), 0, 1)
+    f = np.clip((np.log(v) - np.log(HFINE)) / (np.log(HTOP) - np.log(HFINE)), 0, 1)
     cols = base(f)
     cols[v <= HFINE] = (1.0, 0.62, 0.77, 1.0)        # pink: the grounding line (red) and the transition (white) show on it
     return ListedColormap(cols)
@@ -105,7 +113,7 @@ def colorbar(fig, tc, cax):
     from matplotlib.ticker import FixedLocator, FuncFormatter
     cb = fig.colorbar(tc, cax=cax, orientation="horizontal")
     cb.set_label(f"element size (m, mean edge; pink: <= {HFINE:g} m, fine for the remesh trigger)")
-    cb.ax.xaxis.set_major_locator(FixedLocator([v for v in (100, 130, 250, 500, 1000, 2000, 5000) if v >= HMIN]))
+    cb.ax.xaxis.set_major_locator(FixedLocator([v for v in sorted({100, 250, 500, 1000, 2000, 5000, 10000, round(HFINE)}) if HMIN <= v <= HTOP]))
     cb.ax.xaxis.set_minor_locator(FixedLocator([]))
     cb.ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     return cb
@@ -191,7 +199,7 @@ def make_pngs(meshdir, state, outdir, name, prev_mesh=None, prev_state=None):
     import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm
     os.makedirs(outdir, exist_ok=True)
-    norm = LogNorm(HMIN, 6000)
+    norm = LogNorm(HMIN, HTOP)
     out = []
     meshes = [(meshdir, state)] + ([(prev_mesh, prev_state)] if prev_mesh else [])
     z = full_zoom(meshdir)
@@ -267,14 +275,17 @@ def main():
     ap.add_argument("--compare-state")
     ap.add_argument("--parts", type=int, help="draw the partition boundaries of MESHDIR/partitioning.N")
     ap.add_argument("--highlight-part", type=int, help="outline this rank's partition in red (with --parts)")
+    ap.add_argument("--fine", type=float, help="the run's remesh --fine (m; default 100): pink at or below 1.3x it")
     ap.add_argument("--width", type=float, help="the panel's width in inches (default 16, 12 with --zoom); the height "
                     "follows at true aspect, e.g. 40 for a whole 649 x 65 km strip")
     a = ap.parse_args()
+    if a.fine:
+        set_fine(a.fine)
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm
-    norm = LogNorm(HMIN, 6000)
+    norm = LogNorm(HMIN, HTOP)
     meshes = [a.mesh] + ([a.compare] if a.compare else [])
     x0, x1, y0, y1 = extent(a.mesh)
     z = a.zoom or [x0, x1, y0, y1]
