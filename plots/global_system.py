@@ -181,8 +181,54 @@ def main():
 
     if "--no-solve" in sys.argv:
         return
+    systems = [("as is", A, bg, owner)]
+    if "--fold" in sys.argv:
+        systems.append(("slaves folded out",) + fold(A, bg, xg, owner, side1, pos))
+    for nm, A_, b_, own_ in systems:
+        print(f"== solve: {nm}")
+        solve_tests(A_, b_, own_, tol, its)
+
+
+def fold(A, b, x, owner, side1, pos):
+    """the periodic slaves substituted out: a slave's constraint row (on side W: a negative diagonal, a few entries
+    to its masters) a_ss u_s + sum a_sm u_m = 0 gives u_s = -sum a_sm u_m / a_ss; every row's slave columns go to the
+    masters' columns and the constraint rows are dropped (an exact rewrite of the system)"""
+    t1 = time.time()
+    dg = A.diagonal()
+    ln = np.diff(A.indptr)
+    sl = np.nonzero(side1 & (dg < 0) & (ln <= 12))[0]
+    print(f"fold: {len(sl)} slave constraint rows (side W, negative diagonal, <= 12 entries)")
+    N = A.shape[0]
+    keep = np.setdiff1d(np.arange(N), sl)
+    pk = -np.ones(N, np.int64); pk[keep] = np.arange(len(keep))
+    ps = -np.ones(N, np.int64); ps[sl] = np.arange(len(sl))
+    As = A[sl].tocoo()
+    nd = As.col != sl[As.row]
+    c = -As.data[nd] / dg[sl[As.row[nd]]]
+    r_, col_ = As.row[nd], As.col[nd]
+    tk = pk[col_] >= 0
+    Ck = sp.csr_matrix((c[tk], (r_[tk], pk[col_[tk]])), shape=(len(sl), len(keep)))
+    Cs = sp.csr_matrix((c[~tk], (r_[~tk], ps[col_[~tk]])), shape=(len(sl), len(sl)))
+    Tsl = sp.csr_matrix(sla.spsolve((sp.identity(len(sl)) - Cs).tocsc(), Ck.tocsc())) if Cs.nnz else Ck
+    print(f"  slave-to-slave links {Cs.nnz}; each slave by {Tsl.nnz / max(len(sl), 1):.1f} unknowns")
+    T = sp.vstack([sp.identity(len(keep), format="csr"), Tsl]).tocsr()
+    order = np.concatenate([keep, sl])
+    Ar = (A[keep][:, order] @ T).tocsr()
+    br = b[keep]
+    xr = x[keep]
+    d2 = Ar.diagonal()
+    s2 = 1.0 / np.sqrt(np.maximum(np.abs(d2), 1e-300))
+    rr = s2 * (br - Ar @ xr)
+    print(f"  folded: {Ar.shape[0]} rows, {Ar.nnz} nonzeros ({time.time() - t1:.0f} s); negative diagonals "
+          f"{int(np.sum(d2 < 0))}; the solve's x there: scaled |r|/|b| {np.linalg.norm(rr) / np.linalg.norm(s2 * br):.3e}")
+    return Ar, br, owner[keep]
+
+
+def solve_tests(A, bg, owner, tol, its):
+    dg = A.diagonal()
+    s = 1.0 / np.sqrt(np.maximum(np.abs(dg), 1e-300))
     S = (sp.diags(s) @ A @ sp.diags(s)).tocsr()
-    rhs = bs
+    rhs = s * bg
 
     def gmres(Minv, name):
         res = []
