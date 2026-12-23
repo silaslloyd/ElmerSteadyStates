@@ -10,7 +10,10 @@ import scipy.sparse as sp
 
 try:
     from numba import njit
-except ImportError:                                   # slow but correct without numba
+except ImportError:                                   # correct, but 100-200 times slower without numba
+    import sys
+    print("iluk: numba is not installed: the factorisation runs in pure Python, 100-200 times slower. On tethys use "
+          "/SCRATCH/slloyd/venv-ess/bin/python", file=sys.stderr, flush=True)
     def njit(*a, **k):
         return (lambda f: f) if not a or not callable(a[0]) else a[0]
 
