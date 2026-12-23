@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Is the run converging? Per model-time bin over all runs (meshes) of a job set, from the elmer logs only:
+  u      the Stokes solution's norm (Elmer's ComputeChange NRM of stokes-vec, last nonlinear iteration of the step)
+  T      the temperature solution's norm (homologous temperature equation)
+  zs zb  the free surfaces' norms (every 'free surface' ComputeChange; the first two names found)
+  temp   temperate nodes (ColdTempMask: previously temperate)
+  GL     grounding-line nodes (RemeshTrigger)
+  dZs    max |dZs| per step (StepCheck, m)
+  ssa    the largest SSA shelf speed (FSSSAShelf, m/a)
+A norm is an rms over the mesh's nodes, so it can jump at a remesh (a new mesh weights regions differently): read its
+trend within a mesh. Also printed per mesh: the change per 1000 yr of each norm over the mesh's second half.
+
+    python3 plots/converge_log.py WORKDIR JOBS [--bin 1000]     (JOBS e.g. 32848,32849,32864)
+"""
+import glob
+import os
+import re
+import sys
+
+import numpy as np
+
+KEYS = ["u", "T", "zs", "zb", "temp", "GL", "dZs", "ssa"]
+
+
+def parse(log):
+    steps, cur, fsn = [], {}, []
+    for line in open(log, errors="replace"):
+        if "ComputeChange" in line and "(NRM,RELC)" in line:
+            m = re.search(r"\(\s*([0-9.E+-]+)\s+([0-9.E+-]+)\s*\)\s*::\s*(.+)$", line)
+            if not m:
+                continue
+            v, name = float(m.group(1)), m.group(3).strip()
+            if name == "stokes-vec":
+                cur["u"] = v
+            elif name.startswith("homologous temperature"):
+                cur["T"] = v
+            elif "free surface" in name:
+                if name not in fsn:
+                    fsn.append(name)
+                k = fsn.index(name)
+                if k < 2:
+                    cur[["zb", "zs"][k] if "sea" in fsn[0] else ["zs", "zb"][k]] = v
+        elif "ColdTempMask diag" in line:
+            n = re.findall(r"\s(\d+)", line.split(":")[-1])
+            if len(n) >= 2:
+                cur["temp"] = float(n[1])
+        elif "RemeshTrigger: remesh check t" in line:
+            m = re.search(r"grounding line \d+ of (\d+) nodes", line)
+            if m:
+                cur["GL"] = float(m.group(1))
+        elif "StepCheck: step check t" in line and "max |dZs|" in line:
+            m = re.search(r"max \|dZs\|\s+([0-9.E+-]+)", line)
+            if m:
+                cur["dZs"] = float(m.group(1))
+        elif "FSSSAShelf:" in line and "largest SSA speed" in line:
+            m = re.search(r"largest SSA speed:?\s+([0-9.E+-]+)", line)
+            if m:
+                cur["ssa"] = float(m.group(1))
+        elif "MAIN: Time:" in line:
+            try:
+                t = float(line.split()[-1])
+            except ValueError:
+                continue
+            steps.append((t, dict(cur)))
+            cur = {}
+    return steps
+
+
+def main(argv):
+    wd, jobs = argv[0], argv[1].split(",")
+    b = float(argv[argv.index("--bin") + 1]) if "--bin" in argv else 1000.0
+    runs = sorted(r for r in glob.glob(os.path.join(wd, "runs", "*_job*_*"))
+                  if any(f"_job{j}_" in os.path.basename(r) for j in jobs))
+    t0, allrows, permesh = 0.0, [], []
+    for r in runs:
+        L = os.path.join(r, "elmer.log")
+        if not os.path.exists(L):
+            continue
+        st = parse(L)
+        if not st:
+            continue
+        # the values logged during a step come BEFORE its MAIN line of the next step: attach them to the previous time
+        rows = [(t0 + st[i - 1][0], st[i][1]) for i in range(1, len(st))]
+        allrows += rows
+        dur = st[-1][0]
+        if len(rows) > 20:
+            half = [x for x in rows if x[0] >= t0 + dur / 2]
+            slope = {}
+            for k in ("u", "T", "zs", "zb", "temp"):
+                pts = [(t, d[k]) for t, d in half if k in d]
+                if len(pts) > 5:
+                    tt, vv = np.array(pts).T
+                    p = np.polyfit(tt, vv, 1)[0] * 1000.0
+                    slope[k] = p / max(abs(np.mean(vv)), 1e-30) * 100.0
+            permesh.append((os.path.basename(r)[:15], t0 / 1000, dur, slope))
+        t0 += dur
+    print(f"# per {b:.0f} yr bin (mean of the steps); model time in kyr at the bin centre")
+    print("  t_kyr " + " ".join(f"{k:>11s}" for k in KEYS))
+    edges = np.arange(0, t0 + b, b)
+    for a in edges[:-1]:
+        sel = [d for t, d in allrows if a <= t < a + b]
+        if not sel:
+            continue
+        vals = []
+        for k in KEYS:
+            v = [d[k] for d in sel if k in d]
+            vals.append(f"{np.mean(v):11.5g}" if v else f"{'':>11s}")
+        print(f"{(a + b / 2) / 1000:7.2f} " + " ".join(vals))
+    print("\n# per mesh, second half: change per 1000 yr in % of the mean (u, T, zs, zb, temperate nodes)")
+    for name, ts, dur, s in permesh:
+        print(f"{name} start {ts:6.1f} kyr, {dur:7.0f} yr: " + "  ".join(f"{k} {s[k]:+.3f}" for k in s))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
