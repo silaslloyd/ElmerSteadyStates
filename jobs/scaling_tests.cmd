@@ -213,8 +213,11 @@ fi
 if [ "$CHECKED" = 1 ]; then
     make -C elmer checked > ${L}_checked_build.log 2>&1 || { echo "checked build failed:"; tail -20 ${L}_checked_build.log; exit 1; }
     export ESS_ELMER_LIBDIR=$PWD/elmer/checked
-    export ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none} -x MALLOC_CHECK_=3 -x MALLOC_PERTURB_=165"
-    echo "CHECKED: ESS libraries from elmer/checked (bounds checks), glibc heap checks on"
+    # glibc >= 2.34 reads MALLOC_CHECK_ only with its debug allocator preloaded (libc_malloc_debug.so.0): without it
+    # the heap checks were silently off. With it a bad free stops the rank at that free, not later
+    MDBG=$(ls /lib/x86_64-linux-gnu/libc_malloc_debug.so.0 /usr/lib64/libc_malloc_debug.so.0 2>/dev/null | head -1)
+    export ESS_MPIRUN="$ESS_MPIRUN -x MALLOC_CHECK_=3 -x MALLOC_PERTURB_=165${MDBG:+ -x LD_PRELOAD=$MDBG}"
+    echo "CHECKED: ESS libraries from elmer/checked (bounds checks), glibc heap checks on (debug allocator: ${MDBG:-NOT FOUND})"
 fi
 SLOTS=${SLOTS:-$(( ${SLURM_NTASKS:-128} / RANKS ))}; [ $SLOTS -ge 1 ] || SLOTS=1   # runs at a time (SLOTS=1: one by one)
 # BIND=core: each MPI rank pinned to its own core (mpirun --bind-to core; default none). On the full nodes of tethys-3g

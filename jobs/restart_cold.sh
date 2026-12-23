@@ -12,7 +12,17 @@ J=${1:?job number}
 DT=${2:-20}
 W=work/coarse_rect_gl549
 squeue -h -j $J 2>/dev/null | grep -q . && { echo "job $J is still in the queue: not restarting"; exit 1; }
-PATH=/SCRATCH/slloyd/elmer/install6/bin:$PATH make -C elmer GLDistance.so || { echo "library build failed"; exit 1; }
+PATH=/SCRATCH/slloyd/elmer/install6/bin:$PATH make -C elmer GLDistance.so RemeshTrigger.so || { echo "library build failed"; exit 1; }
+# CHECKED=1: every ESS library with bounds checks and glibc's debug allocator (jobs/scaling_tests.cmd), and every rank
+# printing all messages from the remesh exit to the end (ESS_VERBOSE_FINISH): built here first, so a build error stops
+# before the submit
+if [ "$CHECKED" = 1 ]; then
+  PATH=/SCRATCH/slloyd/elmer/install6/bin:$PATH make -C elmer checked > slurms/checked_build.log 2>&1 \
+    || { echo "checked build failed:"; tail -20 slurms/checked_build.log; exit 1; }
+  ls elmer/checked/*.so | wc -l
+  export ESS_VERBOSE_FINISH=1
+  ls /lib/x86_64-linux-gnu/libc_malloc_debug.so.0 || { echo "no glibc debug allocator"; exit 1; }
+fi
 R=$(ls -td $W/runs/*_job${J}_*/ | head -1); R=${R%/}
 MESH=$(grep -m1 -i "Mesh DB" $R/run.sif | grep -o '"[^"]*"' | tail -1 | tr -d '"')
 S=$W/${MESH}_start.npz

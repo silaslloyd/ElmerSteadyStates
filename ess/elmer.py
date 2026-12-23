@@ -490,6 +490,7 @@ class ElmerModel(Model):
         if self._libdir:                     # ESS_ELMER_LIBDIR (see ess_lib): all of ESS's own libraries from there
             self.buoyancy_lib = os.path.join(self._libdir, os.path.basename(self.buoyancy_lib))
             self.periodic_lib = os.path.join(self._libdir, os.path.basename(self.periodic_lib))
+            self.thermal_libs = {k: os.path.join(self._libdir, os.path.basename(v)) for k, v in self.thermal_libs.items()}
         self._check_inputs()
 
     # ---------------------------------------------------------------- set-up checks
@@ -1878,6 +1879,8 @@ Solver {n}
         n = max(int(v) for v in re.findall(r"^Solver (\d+)", text, re.M)) + 1
         lib = os.path.join(os.path.dirname(self.periodic_lib), "RemeshTrigger")
         env = lambda k, d: float(os.environ.get(k) or d)
+        # ESS_VERBOSE_FINISH: every rank prints all of Elmer's messages from the exit on (where the end crashes)
+        vfin = "  Verbose Finish = Logical True" if os.environ.get("ESS_VERBOSE_FINISH") else ""
         blk = f"""
 ! ---- remesh trigger (ess run --remesh-auto): ends the run when the curves leave the fine mesh
 Solver {n}
@@ -1892,6 +1895,7 @@ Solver {n}
   Transition Safety Distance = Real {env("ESS_REMESH_CT_SAFETY", 1000.0)!r}
   Transition Fraction = Real {env("ESS_REMESH_CT_FRACTION", 0.05)!r}
   Minimum Steps = Integer {int(env("ESS_REMESH_MIN_STEPS", 100))}   ! steps on a mesh before it may trigger again
+{vfin}
 End
 """
         k = text.index("!---------------- BOUNDARY CONDITIONS")

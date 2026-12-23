@@ -152,6 +152,15 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
     WRITE( Message, '(A,F10.3,A,I0)' ) 'REMESH NEEDED at t', tnow, ', step ', nCalls
     CALL Info( Caller, Message, Level=1 )
     CALL ListAddConstReal( Model % Simulation, 'Exit Condition', 1.0_dp )
+    ! "Verbose Finish" (ESS_VERBOSE_FINISH): from here on every rank prints every message Elmer writes, prefixed
+    ! "PartN:", up to the end of the program: the freeing of the model after "ALL DONE" (FreeModel: meshes, each
+    ! variable released, each solver and its matrix) then shows on the rank that crashes which object it was freeing
+    IF ( ListGetLogical( Solver % Values, 'Verbose Finish', Found ) ) THEN
+      OutputPE = ParEnv % MyPe
+      MaxOutputPE = MAX( 1, ParEnv % PEs - 1 )
+      MaxOutputLevel = 32
+      OutputLevelMask = .TRUE.
+    END IF
     IF ( ParEnv % MyPe == 0 ) THEN
       OPEN( 31, FILE='remesh_needed', STATUS='REPLACE' )
       WRITE( 31, '(ES24.16,1X,I0,4(1X,I0))' ) tnow, nCalls, NINT(nGLc), NINT(nGL), NINT(nTrc), NINT(nTr)

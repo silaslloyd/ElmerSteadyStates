@@ -7,15 +7,24 @@ all: SteadyStateIO.so Buoyancy.so RotateGuess.so GLDistance.so
 
 # make -C elmer checked: the same libraries with bounds and pointer checks (-g -fcheck=all) in elmer/checked/, for
 # hunting memory corruption (ESS_ELMER_LIBDIR=$PWD/elmer/checked makes ess use them; jobs/scaling_tests.cmd CHECKED=1)
-CHECKFLAGS = -g -O0 -fcheck=all -fbacktrace
+CHECKFLAGS = -g -O0 -fcheck=bounds,do,mem,pointer,recursion -fbacktrace
+# every library a run loads (ESS_ELMER_LIBDIR remaps them all), so no unchecked copy of ESS's code is left in the run
+# (array-temps left out of -fcheck: it only warns, at every call)
 checked:
 	mkdir -p checked
 	$(ELMERF90) $(CHECKFLAGS) -o checked/SteadyStateIO.so SteadyStateIO.F90
 	$(ELMERF90) $(CHECKFLAGS) -o checked/Buoyancy.so Buoyancy.F90
 	$(ELMERF90) $(CHECKFLAGS) -o checked/RotateGuess.so RotateGuess.F90
+	$(ELMERF90) $(CHECKFLAGS) -o checked/GLDistance.so GLDistance.F90 ResidualMap.F90
 	$(ELMERF90) $(CHECKFLAGS) -o checked/PeriodicGL.so PeriodicUtils.F90 FixPeriodicLoads.F90 ContactPeriodic.F90 $(ELMERICE_USF)
+	$(ELMERF90) $(CHECKFLAGS) -o checked/ESSIncompressibleNS.so ESSIncompressibleNS.F90
 	$(ELMERF90) $(CHECKFLAGS) -o checked/ESSFreeSurface.so PeriodicUtils.F90 ESSFreeSurface.F90
 	$(ELMERF90) $(CHECKFLAGS) -o checked/StepCheck.so StepCheck.F90
+	$(ELMERF90) $(CHECKFLAGS) -o checked/RemeshTrigger.so RemeshTrigger.F90
+	$(ELMERF90) $(CHECKFLAGS) -o checked/ColdTempMask.so PeriodicUtils.F90 ColdTempMaskSolver.F90
+	$(ELMERF90) $(CHECKFLAGS) -o checked/SheetSolverhw.so SheetSolverhw.F90
+	$(ELMERF90) $(CHECKFLAGS) -o checked/SheetSolverhwCS.so SheetSolverhwCS.F90
+	$(ELMERF90) $(CHECKFLAGS) -o checked/NoWaterSheet.so NoWaterSheet.F90
 
 # not in `all` (only the periodic tests need it): make -C elmer PeriodicGL.so
 # PeriodicGL.so: PeriodicUtils (periodic copies of nodal fields), the FixPeriodicLoads solver and the periodic
