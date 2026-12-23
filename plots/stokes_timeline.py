@@ -34,7 +34,8 @@ def main(argv):
             m = re.search(r"changed active/passive since the previous solve (\d+), grounded/floating (\d+); "
                           r"ILU factors rebuilt on ranks: (\d+)", line)
             rows[n] = dict(chg=m.group(1), gm=m.group(2), reb=m.group(3)) if m else {}
-        elif n in rows and "flow solution" in line and "share" in line and "rank " in line and "centre" in line:
+        elif n in rows and "flow solution" in line and "share" in line and "rank " in line and "centre" in line \
+                and "holds the largest scaled share" not in line:
             m = re.search(r"rank (\d+) share\s+([0-9.]+) %, centre \(km\)\s+([-0-9.]+)\s+([-0-9.]+), largest \|r\| at "
                           r"\(km, km, m\)\s+([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)", line)
             if m and "rank" not in rows[n]:
