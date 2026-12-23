@@ -163,6 +163,10 @@ export ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none}"
 # InfiniBand adapter only: tethys nodes have an InfiniBand and a RoCE/Ethernet adapter; 32726 after the 9 Dec reboot ran
 # its Stokes GCR ~20x slower than 31845 with nothing else different)
 [ -n "$MPI_EXTRA" ] && export ESS_MPIRUN="$ESS_MPIRUN $MPI_EXTRA" && echo "  mpirun extra options: $MPI_EXTRA"
+# VALGRIND_RANK=N: that rank under valgrind memcheck (jobs/valgrind_rank.sh; the report valgrind_rankN.log in each run
+# directory), the others as usual: for a heap corruption that hits one rank deterministically
+[ -n "$VALGRIND_RANK" ] && export ESS_MPIRUN="$ESS_MPIRUN -x VG_RANK=$VALGRIND_RANK $PWD/jobs/valgrind_rank.sh" \
+    && echo "  rank $VALGRIND_RANK under valgrind (jobs/valgrind_rank.sh)"
 case $SET in *[CDE]*)
     CW=work/${CNAME}_c$(python3 -c "print(round($CUT))")     # short: Elmer cuts mesh paths at 128 characters
     CUTCFG=$CW/cut.toml

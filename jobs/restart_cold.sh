@@ -13,6 +13,13 @@ DT=${2:-20}
 W=work/coarse_rect_gl549
 squeue -h -j $J 2>/dev/null | grep -q . && { echo "job $J is still in the queue: not restarting"; exit 1; }
 PATH=/SCRATCH/slloyd/elmer/install6/bin:$PATH make -C elmer GLDistance.so RemeshTrigger.so || { echo "library build failed"; exit 1; }
+# VALGRIND_RANK=N: that rank under valgrind (jobs/valgrind_rank.sh, report valgrind_rankN.log in the run directory);
+# not with CHECKED (valgrind brings its own allocator; the debug allocator and the wrapper's place in mpirun clash)
+if [ -n "$VALGRIND_RANK" ]; then
+  [ "$CHECKED" = 1 ] && { echo "VALGRIND_RANK and CHECKED=1 together: not supported"; exit 1; }
+  command -v valgrind > /dev/null || { echo "no valgrind"; exit 1; }
+  echo "rank $VALGRIND_RANK will run under valgrind"
+fi
 # CHECKED=1: every ESS library with bounds checks and glibc's debug allocator (jobs/scaling_tests.cmd), and every rank
 # printing all messages from the remesh exit to the end (ESS_VERBOSE_FINISH): built here first, so a build error stops
 # before the submit
