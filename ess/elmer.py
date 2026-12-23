@@ -1633,6 +1633,10 @@ End
             rp = os.environ.get("ESS_FS_SSA_REBUILD_PREC")
             if rp:
                 sec += f'\n  FS SSA Rebuild Preconditioning = String "{rp}"'
+            # ESS_FS_SSA_REBUILD_ALL=0: only the ranks whose own elements switched rebuild their ILU factors at a switch of
+            # the full-Stokes region (FSSSALinsolve's default since job 32864: every rank; see "FS SSA Rebuild All On Switch")
+            if os.environ.get("ESS_FS_SSA_REBUILD_ALL") == "0":
+                sec += "\n  FS SSA Rebuild All On Switch = Logical False"
             rb = os.environ.get("ESS_FS_SSA_REBUILD")
             if rb:
                 el, _, gm = rb.partition(":")

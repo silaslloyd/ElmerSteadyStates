@@ -561,6 +561,8 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   LOGICAL, ALLOCATABLE, SAVE :: prevP(:)       ! passive state of each active element at the previous solve
   INTEGER, SAVE :: ncall = 0
   REAL(KIND=dp) :: npas, nchg, nchgLoc, ngm, nreb
+  REAL(KIND=dp) :: raAny                     ! elements switched on any rank (FS SSA Rebuild All On Switch)
+  LOGICAL :: raOn
   ! where the active/passive switches are (each solve with any): elements to passive / to active, their x range,
   ! footprint size, the GL distance at their nodes, their z range; the active region's x extent
   REAL(KIND=dp) :: swToP, swToA, swX0, swX1, swH0, swH1, swHs, swD0, swD1, swZ0, swZ1, acX0, acX1, swXc, swHh, swE
@@ -1005,6 +1007,21 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     WRITE( Message, '(A,I0,A,I0,A,ES9.2,A,ES9.2,A)' ) 'solve ', ncall + 1, ': ILU factors rebuilt on ', NINT(prN), &
         ' rank(s) whose factors no longer fit the matrix (largest pivot/diag ', prMax, ' > ', prThr, ')'
     CALL Info( 'FSSSALinsolve', Message, Level=3 )
+  END IF
+  ! "FS SSA Rebuild All On Switch" = True: at a switch of the full-Stokes region (elements changed on ANY rank)
+  ! every rank rebuilds its ILU factors, not only the ranks whose own elements changed. Job 32864 (run cc31b8): each
+  ! switch raised the Stokes GCR iterations for good (solves 33, 107, 149, 195: 55 -> 195 -> 245 -> 470 -> 500-640) and
+  ! only the scheduled recompute (Linear System Precondition Recompute = 200, solve 201) brought them down (249, 389),
+  ! while the matrix after the switch was no harder with fresh factors on every rank (plots/switch_analysis.py: per
+  ! rank and over the region): ranks not rebuilt kept factors of the matrix before the switch. One factorisation per
+  ! rank per switch (a switch every ~40 solves) instead of hundreds of extra iterations per solve until the recompute.
+  ! Default on (absent keyword); "= False" for the old behaviour (ESS_FS_SSA_REBUILD_ALL=0).
+  raOn = ListGetLogical( Solver % Values, 'FS SSA Rebuild All On Switch', Found )
+  IF ( .NOT. Found ) raOn = .TRUE.
+  IF ( raOn ) THEN
+    raAny = nchgLoc
+    IF ( ParEnv % PEs > 1 ) raAny = ParallelReduction( raAny )
+    IF ( raAny > 0.0_dp ) rebuild = .TRUE.
   END IF
   nreb = MERGE( 1.0_dp, 0.0_dp, rebuild )
   dgPrevReb = rebuild                         ! for the next solve's diagnostics (they see these factors)
