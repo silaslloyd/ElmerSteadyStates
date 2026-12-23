@@ -80,6 +80,7 @@ from ess.statefile import find_name, load_state  # noqa: E402
 PHASES = ("spinup", "retreat", "advance")
 X_WINDOW = None          # (xmin, xmax) km; None: from 60 km behind the most inland grounding line to the front
 TRUE_ASPECT = False      # --true-aspect: x and y on one scale (the horizontal shape as it is)
+NO_GL = False            # --no-gl: no grounding-line lines
 GREY = False             # --grey: the surface one plain grey, lit (relief only, no field colours)
 SHADE = False            # --shade: the surface lit (relief shading); default unlit (colour only)
 Z_EXAGGERATION = 1.0     # extra vertical stretch on top of the automatic aspect ratio
@@ -1099,6 +1100,10 @@ def main():
         k = args.index("--z-scale")
         Z_EXAGGERATION = float(args[k + 1])
         del args[k:k + 2]
+    if "--no-gl" in args:                         # no grounding-line lines (red)
+        global NO_GL
+        NO_GL = True
+        args.remove("--no-gl")
     if "--grey" in args:                          # the surface plain grey and lit: the relief alone
         global GREY, SHADE
         GREY = SHADE = True
@@ -1872,7 +1877,7 @@ def main():
                 at += [add(v, 5.0) for v in gzt] + [None]
                 ab += [add(v, -5.0) for v in gzb] + [None]
             unstr = not structured(base["x"], base["y"])
-            for z_, nm in ((at, "grounding line (surface)"), (ab, "grounding line (base)")):
+            for z_, nm in (() if NO_GL else ((at, "grounding line (surface)"), (ab, "grounding line (base)"))):
                 tr.append(go.Scatter3d(x=ax, y=ay, z=z_, mode="lines" if unstr else "lines+markers",
                                        line=dict(color="red", width=8), marker=dict(size=3, color="red"), name=nm,
                                        scene=sc, showlegend=first_panel, connectgaps=False,
