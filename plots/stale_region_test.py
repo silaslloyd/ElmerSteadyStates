@@ -67,8 +67,11 @@ def main(a):
     f2 = sorted(glob.glob(os.path.join(rd, f"switch{k2}_rank*.bin")))
     A1, b1, x1, ow1, p1 = gs.region_system(f1, rk, False, None)
     A2, b2, x2, ow2, p2 = gs.region_system(f2, rk, False, None)
-    if A1.shape != A2.shape or not np.array_equal(ow1, ow2) or not np.allclose(p1, p2):
-        raise SystemExit("the two regions do not have the same rows (another mesh?)")
+    # the same rows: same owners and the same (x, y) (z moves with the free surfaces between the two solves)
+    if A1.shape != A2.shape or not np.array_equal(ow1, ow2) or not np.allclose(p1[:, :2], p2[:, :2], atol=1.0):
+        raise SystemExit(f"the two regions do not have the same rows (another mesh?): shapes {A1.shape} {A2.shape}, "
+                         f"owners equal {np.array_equal(ow1, ow2)}, largest x/y difference "
+                         f"{np.abs(p1[:, :2] - p2[:, :2]).max() if A1.shape == A2.shape else float('nan'):.3g} m")
     S1, _ = scaled(A1, b1)
     S2, rhs2 = scaled(A2, b2)
     t0 = time.time()
