@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Water-sheet velocity (flux / thickness) along a flowline of a 3D state: the base nodes within --band km of y = --y
 (default mid-strip), binned in x (--dx km): mean of |q| / h over the nodes with h > --hmin (m), and h and |q|.
-q is the sheet solver's own "Water Flux" (as stored in the state); a state without it is refused (no stand-in).
+q: the sheet solver's own "Water Flux" when the state has it; otherwise computed as the solver defines it,
+q = -K grad(Phi0 - N) (K: Hydraulic Conductivity Output, Phi0: Phi0 Output, N: Effective Pressure Output, all
+nodal), with linear gradients on a triangulation of the base nodes (x, y), per triangle, and no flux on a triangle
+with a cold node (ColdTempMask <= 0: the solver switches the flux off on elements with a cold node).
 
     python3 plots/sheet_velocity_profile.py STATE.npz [STATE2.npz ..] [--y KM] [--band 1] [--dx 2] [--hmin 1e-3]
                                             [--out OUT.png] [--list 1]
@@ -36,28 +39,66 @@ def profile(path, o):
     o_ = np.argsort(gX); gs = gX[o_]
     pos = lambda g: o_[np.searchsorted(gs, np.asarray(g))]
     h = field(s, gX, pos, "water sheet thickness")
-    q = []
-    for c in (1, 2):
-        try:
-            q.append(field(s, gX, pos, f"water flux {c}"))
-        except SystemExit:
-            raise SystemExit(f"{path}: no 'Water Flux {c}' in the state: the sheet velocity needs the solver's flux "
-                             f"(--list 1 shows what the state has)")
-    qm = np.hypot(q[0], q[1])
     y0 = float(o.get("y", (np.nanmin(Y) + np.nanmax(Y)) / 2e3))
     band, dx, hmin = float(o.get("band", 1)), float(o.get("dx", 2)), float(o.get("hmin", 1e-3))
-    m = np.isfinite(h) & np.isfinite(qm) & (np.abs(Y / 1e3 - y0) <= band)
-    x = X[m] / 1e3
+    try:
+        qm = np.hypot(field(s, gX, pos, "water flux 1"), field(s, gX, pos, "water flux 2"))
+        src = "the solver's Water Flux"
+        m = np.isfinite(h) & np.isfinite(qm) & (np.abs(Y / 1e3 - y0) <= band)
+        xs, hs, qs = X[m] / 1e3, h[m], qm[m]
+    except SystemExit:
+        src = "q = -K grad(Phi0 - N), computed"
+        xs, hs, qs = computed_flux(s, gX, pos, X, Y, h, y0, band)
     rows = []
-    for e in np.arange(np.floor(x.min() / dx) * dx, x.max() + dx, dx):
-        k = (x >= e) & (x < e + dx)
+    for e in np.arange(np.floor(xs.min() / dx) * dx, xs.max() + dx, dx):
+        k = (xs >= e) & (xs < e + dx)
         if not k.any():
             continue
-        hk, qk = h[m][k], qm[m][k]
+        hk, qk = hs[k], qs[k]
         w = hk > hmin
         rows.append((e + dx / 2, int(k.sum()), int(w.sum()), np.mean(hk), np.mean(qk),
                      np.mean(qk[w] / hk[w]) if w.any() else np.nan))
-    return dict(t=float(s.meta.get("time", np.nan)), y=y0, rows=rows)
+    return dict(t=float(s.meta.get("time", np.nan)), y=y0, rows=rows, src=src)
+
+
+def computed_flux(s, gX, pos, X, Y, h, y0, band):
+    """per triangle of the base nodes: |q| = |K grad(Phi0 - N)| (K, h the triangle's node means); returns the triangles'
+    centroid x (km), mean h, |q| for the triangles within band of y0 with no cold node"""
+    from scipy.spatial import Delaunay
+    try:
+        K = field(s, gX, pos, "hydraulic conductivity output")
+        P0 = field(s, gX, pos, "phi0 output")
+        N = field(s, gX, pos, "effective pressure output")
+    except SystemExit as e:
+        raise SystemExit(f"no Water Flux, and not the fields to compute it ({e})")
+    try:
+        ct = field(s, gX, pos, "coldtempmask")
+    except SystemExit:
+        ct = np.ones(len(gX))
+    b = np.isfinite(h) & np.isfinite(K) & np.isfinite(P0) & np.isfinite(N) & (np.abs(Y / 1e3 - y0) <= band + 3.0)
+    # one node per column (the sheet lives on the base nodes): the lowest z of each (x, y)
+    idx = np.flatnonzero(b)
+    key = np.round(X[idx]).astype(np.int64) * 10 ** 8 + np.round(Y[idx]).astype(np.int64)
+    _, first = np.unique(key, return_index=True)
+    idx = idx[first]
+    x, y = X[idx], Y[idx]
+    tri = Delaunay(np.c_[x, y]).simplices
+    px, py = x[tri], y[tri]
+    edge = np.max(np.hypot(px - np.roll(px, 1, 1), py - np.roll(py, 1, 1)), axis=1)
+    phi = (P0 - N)[idx][tri]
+    # linear gradient on each triangle
+    x1, x2, x3 = px.T; y1, y2, y3 = py.T
+    det = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)
+    ok = (np.abs(det) > 0) & (edge < 3e3)
+    f1, f2, f3 = phi.T
+    gx = ((f2 - f1) * (y3 - y1) - (f3 - f1) * (y2 - y1)) / np.where(ok, det, 1)
+    gy = ((f3 - f1) * (x2 - x1) - (f2 - f1) * (x3 - x1)) / np.where(ok, det, 1)
+    Kt = K[idx][tri].mean(1)
+    ht = h[idx][tri].mean(1)
+    warm = (ct[idx][tri] > 0).all(1)
+    cx, cy = px.mean(1) / 1e3, py.mean(1) / 1e3
+    sel = ok & warm & (np.abs(cy - y0) <= band)
+    return cx[sel], ht[sel], (np.abs(Kt) * np.hypot(gx, gy))[sel]
 
 
 def main(a):
@@ -67,7 +108,7 @@ def main(a):
     if o.get("list"):
         return
     for p, r in res:
-        print(f"\n{os.path.basename(p)}: t = {r['t']:g} yr, y = {r['y']:.2f} km; x km, nodes, nodes with h > hmin, "
+        print(f"\n{os.path.basename(p)}: t = {r['t']:g} yr, y = {r['y']:.2f} km ({r['src']}); x km, points, with h > hmin, "
               f"mean h m, mean |q|, mean |q|/h (flux units / m)")
         for row in r["rows"]:
             print(f"  {row[0]:7.1f} {row[1]:5d} {row[2]:5d} {row[3]:10.4g} {row[4]:10.4g} {row[5]:10.4g}")
