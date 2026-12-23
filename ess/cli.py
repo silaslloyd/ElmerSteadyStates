@@ -512,6 +512,11 @@ def _cmd_run_once(args):
         m_ = re.search(r"\d+", os.environ.get("ESS_RUN_LABEL") or "")
         args.remesh_prefix = (m_.group(0) if m_ else "run") + "m"
     cfg, model, saved = _setup(args)
+    if getattr(args, "p", None) is not None and args.p != saved.p:
+        # --p (jobs TSURF): a step change of the parameter (Tsurf) from this run on. Carried into every state this run
+        # writes (also the remesh-first start state and the checkpoints), so a restart from any of them keeps it
+        log.info(f"run: {cfg['parameter']['name']} = {args.p:g} (the start state has {saved.p:g})")
+        saved.p = float(args.p)
     first = getattr(args, "remesh_first", False)
     if first:
         args.remesh_first = False                 # once: the run on the new mesh must not remesh again at its start
@@ -781,7 +786,8 @@ def _cmd_run_once(args):
             ck = None
             if e.run_dir:
                 ck = checkpoint_state(e.run_dir, args.state,
-                                      os.path.join(cfg["_work"], f"{os.path.basename(model.mesh_db)}_ckpt.npz"))
+                                      os.path.join(cfg["_work"], f"{os.path.basename(model.mesh_db)}_ckpt.npz"),
+                                      p=saved.p)
             if ck:
                 a2.state, a2.time_offset = ck[0], ck[1]
                 if getattr(args, "warm_start", None):

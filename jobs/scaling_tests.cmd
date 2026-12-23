@@ -259,6 +259,9 @@ if [ -n "$DT_ADAPT" ]; then export ESS_DT_ADAPT=$DT_ADAPT ESS_STEP_CHECK=1; STEP
 # TIME_OFFSET=T: the run starts at model time T (yr), e.g. a restart from a checkpoint of a longer run (SEA_LEVEL and
 # ACCUM keep the whole run's times)
 [ -n "$TIME_OFFSET" ] && opts="$opts --time-offset $TIME_OFFSET" && echo "  model time at the start: $TIME_OFFSET yr"
+# TSURF=T: the parameter (Tsurf, K: [parameter] of the config) from this job on, e.g. a step change of the surface
+# temperature at a restart (ess run --p; carried into every state the run writes, so later restarts keep it)
+[ -n "$TSURF" ] && opts="$opts --p $TSURF" && echo "  parameter (Tsurf) = $TSURF"
 # ACCUM="10@0,10@9000,1@10000": the accumulation times a factor @ time (yr since the run's start), piecewise linear
 # (ess run --accumulation; carried across remeshes with the true time, like SEA_LEVEL)
 [ -n "$ACCUM" ] && opts="$opts --accumulation=$ACCUM" && echo "  accumulation factor schedule $ACCUM"

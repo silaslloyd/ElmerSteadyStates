@@ -7,7 +7,7 @@ import re
 from .statefile import find_name, load_state, merge_partitions, partition_files, save_state
 
 
-def checkpoint_state(rundir, start, out):
+def checkpoint_state(rundir, start, out, p=None):
     """the run's last checkpoint as a state file `out` (layout and frozen fields not in the checkpoint from `start`,
     the state the run started from; the masks and the sheet as the run had them). Returns (out, model time, step of
     this run) or None when the run has no checkpoint (or none written yet)."""
@@ -51,7 +51,7 @@ def checkpoint_state(rundir, start, out):
         return None
     t0 = float(s0.meta.get("time", 0.0) or 0.0)            # the model time this run started at
     t = t0 + k * dt
-    save_state(out, s0.layout, x, s0.p, frozen, diag, time=t)
+    save_state(out, s0.layout, x, s0.p if p is None else p, frozen, diag, time=t)   # p: the run's (ess run --p)
     print(f"{rundir}: checkpoint after step {k} of this run (every {every} x {dt:g} yr), model time t = {t:g} yr "
           f"(the run started at {t0:g}; last step started {done}) -> {out}")
     return out, t, k
