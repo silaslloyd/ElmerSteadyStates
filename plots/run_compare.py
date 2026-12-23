@@ -5,6 +5,7 @@ chosen times.
 
     python3 plots/run_compare.py --a LABEL "GLOB" --b LABEL "GLOB" OUT.png [--tmax 14000] [--points 300,400,500,540]
                                  [--y KM] [--profiles 2000,8000,14000]
+                                 [--measures "grounded volume,zs,speed"]
 
 e.g. --a half "work/coarse_rect_gl549/half1000_seg*.npz" --b fine "work/coarse_rect_gl549/edge1000_seg*.npz"
 
@@ -109,6 +110,7 @@ def measures(d, points, ymid):
         # surface speed over grounded ice: the surface nodes over grounded base nodes
         if d["mb"] is not None:
             gt = gr[d["mb"]]
+            r["grounded volume"] = np.nansum(d["wt"][gt] * H[gt]) / 1e9   # the ice over grounded base nodes
             r["mean speed grounded"] = np.sum(d["wt"][gt] * sp[gt]) / np.sum(d["wt"][gt])
             r["max speed grounded"] = np.max(sp[gt])
         if d["ct"] is not None:
@@ -122,8 +124,10 @@ def measures(d, points, ymid):
         if d["T"] is not None:
             r["basal T"] = np.sum(d["wb"][gr] * d["T"][gr]) / np.sum(d["wb"][gr])
     f = LinearNDInterpolator(np.c_[d["tx"], d["ty"]], sp)
+    fz = LinearNDInterpolator(np.c_[d["tx"], d["ty"]], d["zs"])
     for p in points:
         r[f"speed {p:g} km"] = float(f(p * 1e3, ymid))
+        r[f"zs {p:g} km"] = float(fz(p * 1e3, ymid))
     return r
 
 
@@ -168,10 +172,17 @@ def main(argv):
         series.append((lab, ms))
     keys = ["volume", "grounded area", "GL x mean", "temperate share", "mean speed grounded", "max speed grounded",
             "melt", "sheet", "basal T"] + [f"speed {p:g} km" for p in points]
+    if "measures" in o:                           # --measures "grounded volume,zs,speed": only these (zs, speed: every point)
+        want = [w.strip() for w in o["measures"].split(",")]
+        keys = []
+        for w in want:
+            keys += [f"{w} {p:g} km" for p in points] if w in ("zs", "speed") else [w]
+    else:
+        keys = ["grounded volume"] + keys + [f"zs {p:g} km" for p in points]
     keys = [k for k in keys if any(k in m for _, ms in series for _, m in ms)]
     units = {"volume": "km$^3$", "grounded area": "km$^2$", "GL x mean": "km (mean; band: min-max)",
              "temperate share": "of the grounded bed", "mean speed grounded": "m/yr", "max speed grounded": "m/yr",
-             "melt": "km$^3$/yr", "sheet": "m", "basal T": "K (as written)"}
+             "melt": "km$^3$/yr", "sheet": "m", "basal T": "K (as written)", "grounded volume": "km$^3$"}
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -190,15 +201,16 @@ def main(argv):
                 lo = np.array([m["GL x min"] for tt, m in ms if k in m])
                 hi = np.array([m["GL x max"] for tt, m in ms if k in m])
                 ax.fill_between(t, lo, hi, color=st["color"], alpha=0.12)
-        title = k if not k.startswith("speed ") else f"surface speed at x = {k[6:]} (y = {ymid / 1e3:.1f} km)"
+        title = (f"surface speed at x = {k[6:]} (y = {ymid / 1e3:.1f} km)" if k.startswith("speed ") else
+                 f"surface elevation at x = {k[3:]} (y = {ymid / 1e3:.1f} km)" if k.startswith("zs ") else k)
         ax.set_title(title, fontsize=10)
-        ax.set_ylabel(units.get(k, "m/yr"), fontsize=8)
+        ax.set_ylabel(units.get(k, "m" if k.startswith("zs ") else "m/yr"), fontsize=8)
         ax.set_xlabel("model time (kyr)", fontsize=8)
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
     for ax in axs.ravel()[len(keys):]:
         ax.axis("off")
-    fig.suptitle(f"{series[0][0]} vs {series[1][0]}, up to {tmax:g} yr", fontsize=12)
+    fig.suptitle(f"{series[0][0]} vs {series[1][0]}" + (f", up to {tmax:g} yr" if tmax < 1e8 else ""), fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, 0.97])
     fig.savefig(out, dpi=120)
     print(f"wrote {out}")
