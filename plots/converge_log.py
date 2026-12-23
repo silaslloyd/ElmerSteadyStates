@@ -10,7 +10,8 @@
 A norm is an rms over the mesh's nodes, so it can jump at a remesh (a new mesh weights regions differently): read its
 trend within a mesh. Also printed per mesh: the change per 1000 yr of each norm over the mesh's second half.
 
-    python3 plots/converge_log.py WORKDIR JOBS [--bin 1000]     (JOBS e.g. 32848,32849,32864)
+    python3 plots/converge_log.py WORKDIR JOBS [--bin 1000] [--t0 YR]     (JOBS e.g. 32848,32849,32864; --t0: the
+    model time the first run starts at, e.g. 63000 for the -3 K branch)
 """
 import glob
 import os
@@ -69,9 +70,10 @@ def parse(log):
 def main(argv):
     wd, jobs = argv[0], argv[1].split(",")
     b = float(argv[argv.index("--bin") + 1]) if "--bin" in argv else 1000.0
+    t_start = float(argv[argv.index("--t0") + 1]) if "--t0" in argv else 0.0   # model time of the first run's start
     runs = sorted(r for r in glob.glob(os.path.join(wd, "runs", "*_job*_*"))
                   if any(f"_job{j}_" in os.path.basename(r) for j in jobs))
-    t0, allrows, permesh = 0.0, [], []
+    t0, allrows, permesh = t_start, [], []
     for r in runs:
         L = os.path.join(r, "elmer.log")
         if not os.path.exists(L):
@@ -96,7 +98,7 @@ def main(argv):
         t0 += dur
     print(f"# per {b:.0f} yr bin (mean of the steps); model time in kyr at the bin centre")
     print("  t_kyr " + " ".join(f"{k:>11s}" for k in KEYS))
-    edges = np.arange(0, t0 + b, b)
+    edges = np.arange(np.floor(t_start / b) * b, t0 + b, b)
     for a in edges[:-1]:
         sel = [d for t, d in allrows if a <= t < a + b]
         if not sel:
