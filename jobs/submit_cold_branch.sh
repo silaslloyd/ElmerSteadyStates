@@ -4,13 +4,14 @@
 # surface temperature 270.15 -> 267.15 K (TSURF) for 100000 yr: to 163000.
 #   bash jobs/submit_cold_branch.sh                     (the start: 63000 yr on 32864m008)
 #   DT=10 EVERY=100 bash jobs/submit_cold_branch.sh ...   (another time step: EVERY = 1000 / DT keeps outputs and checkpoints every 1000 yr; SPRING_DT stays 20)
+#   UNTIL=78000 bash jobs/submit_cold_branch.sh ...       (stop earlier than 163000, e.g. to switch the time step there)
 #   bash jobs/submit_cold_branch.sh STATE.npz T0 MESH   (a restart of the branch, e.g. from its checkpoint)
 cd /SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates || exit 1
 S=${1:-work/coarse_rect_gl549/branch_cold_start.npz}
 T0=${2:-63000}
 MESH=${3:-32864m008}
 [ -f $S ] || { echo "no $S"; exit 1; }
-echo "cold branch from $S at t = $T0 on $MESH, to 163000, DT ${DT:-20}, outputs every ${EVERY:-50} steps"
+echo "cold branch from $S at t = $T0 on $MESH, to ${UNTIL:-163000}, DT ${DT:-20}, outputs every ${EVERY:-50} steps"
 export ELMER_MODULE=elmerfem/2026-10-28 ELMER_PREFIX=/SCRATCH/slloyd/elmer/install6 \
   BED=none BIND=core CHECKPOINT_EVERY=${EVERY:-50} DIAGNOSTICS=3 DT=${DT:-20} \
   ESS_REMESH_CT_FRACTION=0.01 ESS_RESIDUAL_MAP=1 \
@@ -22,5 +23,5 @@ export ELMER_MODULE=elmerfem/2026-10-28 ELMER_PREFIX=/SCRATCH/slloyd/elmer/insta
   SHEET=cs SHEET_CONV=norm SHEET_GL_OPEN=1 SHEET_IMPLICIT=1 SHEET_MELT_K=5e-4 SHEET_RELAX=1 SHEET_TOL=1e-4 \
   SLIDING=subtemperate SPRING_DT=20 STEP_CHECK=1 STEPS=20 STRAIN_HEAT=1 THERMAL=elmerstreams TIMING=1 TOL=1e-5 \
   VTU_EVERY=${EVERY:-50} WARMUP_ILU=0 TL=3-00:00:00 \
-  MESH_DB=$MESH START_STATE=$S WARMUP_STATE=$S TIME_OFFSET=$T0 UNTIL=163000 TSURF=267.15
+  MESH_DB=$MESH START_STATE=$S WARMUP_STATE=$S TIME_OFFSET=$T0 UNTIL=${UNTIL:-163000} TSURF=267.15
 bash jobs/scaling_sweep.sh g1024
