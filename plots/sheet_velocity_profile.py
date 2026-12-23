@@ -7,7 +7,7 @@ nodal), with linear gradients on a triangulation of the base nodes (x, y), per t
 with a cold node (ColdTempMask <= 0: the solver switches the flux off on elements with a cold node).
 
     python3 plots/sheet_velocity_profile.py STATE_OR_FRAMES.npz [..] [--y KM] [--band 1] [--dx 2 | 0] [--hmin 1e-3]
-                                            [--t YR] [--signed 1] [--out OUT.png] [--list 1]
+                                            [--t YR] [--signed 1] [--to-gl 1] [--out OUT.png] [--list 1]
 A packed frames file (plots/job_frames.py, e.g. cold1000_seg002.npz: the base VTU fields incl. K, Phi0 Output, N) is
 read at its frame nearest --t (default the last); a full state usually lacks K, Phi0, N (checkpoints).\n--dx 0: no binning, every triangle of the run's base mesh within the band (the run's resolution).
 --list 1: only the state's field names with flux / sheet / conductivity / phi in them.
@@ -43,6 +43,15 @@ def profile_frames(path, o):
     x, y = z["base_x"].astype(float), z["base_y"].astype(float)
     g = lambda n: z[n][k].astype(float)
     ct = g("base_ct") if "base_ct" in z.files else np.ones(len(x))
+    if o.get("to-gl"):                            # --to-gl 1: grounded ice only (floating nodes dropped: the sheet
+        if "base_mask" not in z.files:            # there is the outlet's fixed thickness)
+            raise SystemExit("--to-gl: no grounded mask (base_mask) in the frames")
+        gm = g("base_mask")
+        keep = gm > -0.5
+        x, y = x[keep], y[keep]
+        ct = ct[keep]
+        g0 = g
+        g = lambda n: g0(n)[keep]
     y0 = float(o.get("y", (y.min() + y.max()) / 2e3))
     band, dx, hmin = float(o.get("band", 1)), float(o.get("dx", 2)), float(o.get("hmin", 1e-3))
     xs, hs, qs = flux_on_triangles(x, y, g("base_hw"), g("base_K"), g("base_phi0"), g("base_N"), ct, y0, band)
