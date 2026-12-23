@@ -71,7 +71,7 @@ def match(xa, ya, xb, yb):
     return ob[pos]
 
 
-def frames(pattern, tmax, only=None):
+def frames(pattern, tmax, only=None, light=False):
     """per frame: (t, dict of the frame's arrays and weights); segments in name order, later ones win for a time;
     only: the segment files to read (the others skipped)"""
     out = {}
@@ -82,9 +82,10 @@ def frames(pattern, tmax, only=None):
         ts = np.atleast_1d(z["frame_times"])
         tx, ty = z["top_x"], z["top_y"]
         bx, by = z["base_x"], z["base_y"]
-        wt, wb = weights(tx, ty), weights(bx, by)
+        wt = weights(tx, ty)
+        wb = None if light else weights(bx, by)  # light: only what the profiles need (the top weights)
         from scipy.spatial import Delaunay
-        tri = Delaunay(np.c_[tx, ty])          # once per segment: the point values of every frame interpolate on it
+        tri = None if light else Delaunay(np.c_[tx, ty])   # once per segment: the point values interpolate on it
         mb = match(tx, ty, bx, by)             # base value of each top node
         for k, t in enumerate(ts):
             if t > tmax + 1e-6:
@@ -257,6 +258,8 @@ def main(argv):
     fig.savefig(out, dpi=120)
     print(f"wrote {out}")
     # profiles
+    if o.get("profiles") == "none":               # --profiles none: no profile figure
+        return
     tp = [float(v) for v in o["profiles"].split(",")] if "profiles" in o else list(np.linspace(0, tmax, 4)[1:])
     fig, axs = plt.subplots(3, 1, figsize=(13, 10), sharex=True)
     shades = plt.cm.viridis(np.linspace(0, 0.85, len(tp)))
@@ -268,7 +271,7 @@ def main(argv):
         for c, want in zip(shades, tp):
             tk = alltimes[int(np.argmin(np.abs(alltimes - want)))]
             f = [g for g, ts in segs if np.any(np.isclose(ts, tk))][-1]
-            fr = dict(frames(f, 1e18))
+            fr = dict(frames(f, 1e18, light=True))
             pr = profile(fr[round(float(tk), 3)])
             times = np.array([tk])
             k = 0
