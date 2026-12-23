@@ -6,10 +6,10 @@ q = -K grad(Phi0 - N) (K: Hydraulic Conductivity Output, Phi0: Phi0 Output, N: E
 nodal), with linear gradients on a triangulation of the base nodes (x, y), per triangle, and no flux on a triangle
 with a cold node (ColdTempMask <= 0: the solver switches the flux off on elements with a cold node).
 
-    python3 plots/sheet_velocity_profile.py STATE_OR_FRAMES.npz [..] [--y KM] [--band 1] [--dx 2] [--hmin 1e-3]
+    python3 plots/sheet_velocity_profile.py STATE_OR_FRAMES.npz [..] [--y KM] [--band 1] [--dx 2 | 0] [--hmin 1e-3]
                                             [--t YR] [--out OUT.png] [--list 1]
 A packed frames file (plots/job_frames.py, e.g. cold1000_seg002.npz: the base VTU fields incl. K, Phi0 Output, N) is
-read at its frame nearest --t (default the last); a full state usually lacks K, Phi0, N (checkpoints).
+read at its frame nearest --t (default the last); a full state usually lacks K, Phi0, N (checkpoints).\n--dx 0: no binning, every triangle of the run's base mesh within the band (the run's resolution).
 --list 1: only the state's field names with flux / sheet / conductivity / phi in them.
 """
 import os
@@ -50,6 +50,9 @@ def profile_frames(path, o):
 
 
 def bins(xs, hs, qs, dx, hmin):
+    if dx <= 0:                                   # --dx 0: every triangle as it is (the run's resolution)
+        o = np.argsort(xs)
+        return [(xs[i], 1, int(hs[i] > hmin), hs[i], qs[i], qs[i] / hs[i] if hs[i] > hmin else np.nan) for i in o]
     rows = []
     for e in np.arange(np.floor(xs.min() / dx) * dx, xs.max() + dx, dx):
         k = (xs >= e) & (xs < e + dx)
@@ -85,16 +88,7 @@ def profile(path, o):
     except SystemExit:
         src = "q = -K grad(Phi0 - N), computed"
         xs, hs, qs = computed_flux(s, gX, pos, X, Y, h, y0, band)
-    rows = []
-    for e in np.arange(np.floor(xs.min() / dx) * dx, xs.max() + dx, dx):
-        k = (xs >= e) & (xs < e + dx)
-        if not k.any():
-            continue
-        hk, qk = hs[k], qs[k]
-        w = hk > hmin
-        rows.append((e + dx / 2, int(k.sum()), int(w.sum()), np.mean(hk), np.mean(qk),
-                     np.mean(qk[w] / hk[w]) if w.any() else np.nan))
-    return dict(t=float(s.meta.get("time", np.nan)), y=y0, rows=rows, src=src)
+    return dict(t=float(s.meta.get("time", np.nan)), y=y0, rows=bins(xs, hs, qs, dx, hmin), src=src)
 
 
 def computed_flux(s, gX, pos, X, Y, h, y0, band):
@@ -152,6 +146,9 @@ def main(a):
     if o.get("list"):
         return
     for p, r in res:
+        if float(o.get("dx", 2)) <= 0:
+            print(f"{os.path.basename(p)}: t = {r['t']:g} yr, {len(r['rows'])} triangles within the band ({r['src']})")
+            continue
         print(f"\n{os.path.basename(p)}: t = {r['t']:g} yr, y = {r['y']:.2f} km ({r['src']}); x km, points, with h > hmin, "
               f"mean h m, mean |q|, mean |q|/h (flux units / m)")
         for row in r["rows"]:
@@ -164,9 +161,11 @@ def main(a):
         for p, r in res:
             R = np.array([row for row in r["rows"]], float)
             lab = f"t = {r['t']:g} yr"
-            ax[0].plot(R[:, 0], R[:, 5], ".-", label=lab)
-            ax[1].plot(R[:, 0], R[:, 4], ".-", label=lab)
-            ax[2].plot(R[:, 0], R[:, 3], ".-", label=lab)
+            st = "." if float(o.get("dx", 2)) <= 0 else ".-"
+            ms = 2 if st == "." else 6
+            ax[0].plot(R[:, 0], R[:, 5], st, ms=ms, label=lab)
+            ax[1].plot(R[:, 0], R[:, 4], st, ms=ms, label=lab)
+            ax[2].plot(R[:, 0], R[:, 3], st, ms=ms, label=lab)
         ax[0].set_ylabel("sheet velocity |q|/h")
         ax[0].set_yscale("log")
         ax[1].set_ylabel("sheet flux |q|")
