@@ -630,6 +630,10 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   LOGICAL, SAVE :: ctFirst = .TRUE.
   TYPE(Variable_t), POINTER :: ctVar
   REAL(KIND=dp) :: nct, nctAll
+  ! drift rebuild: this rank's diagonal at its last factorisation, and how far the current one has moved from it
+  REAL(KIND=dp), ALLOCATABLE, SAVE :: drDiag(:)
+  REAL(KIND=dp) :: drThr, drMax, drRef, drN, drNall, drA
+  INTEGER :: drI, drL
   INTEGER :: thrCt
   ! the SSA shelf's stress on the interface (fs_ssa_shelf = "ssa"): its strain rate at the column's base node
   TYPE(Variable_t), POINTER :: eVar, zbVar
@@ -1033,7 +1037,39 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   thrCt = ListGetInteger( Solver % Values, 'FS SSA Rebuild Min Cold Temperate Changes', Found )
   IF ( .NOT. Found ) thrCt = 1
   IF ( thrCt > 0 .AND. nct >= REAL(thrCt, dp) ) rebuild = .TRUE.
+  ! "FS SSA Rebuild Drift" (default 0.05; 0: off): rebuild this rank's ILU factors when any of its coupled rows'
+  ! diagonals has moved by more than this fraction since the factors were computed (the change relative to the
+  ! larger of the old |a_ii| and 1e-3 x the rank's largest |a_ii|). Whatever changes the matrix (sliding as the bed
+  ! cools, viscosity, masks, switches), a rank whose matrix no longer matches its factors refactorises: job 32874
+  ! (the -3 K branch), the friction drifting under the grounding zone, the first Stokes solve of each step 60 -> 330
+  ! GCR iterations with factors up to 200 solves old (Linear System Precondition Recompute) on the ranks without a
+  ! mask change. Measured on this solve's assembled local matrix A (the inside matrix still holds the last solve's).
+  drThr = ListGetConstReal( Solver % Values, 'FS SSA Rebuild Drift', Found )
+  IF ( .NOT. Found ) drThr = 0.05_dp
+  drN = 0.0_dp; drMax = 0.0_dp
+  IF ( drThr > 0.0_dp .AND. .NOT. rebuild .AND. ALLOCATED( drDiag ) ) THEN
+    IF ( SIZE( drDiag ) /= A % NumberOfRows ) THEN
+      rebuild = .TRUE.; drN = 1.0_dp
+    ELSE
+      drRef = 0.0_dp
+      DO drI = 1, A % NumberOfRows
+        IF ( A % Diag(drI) > 0 ) drRef = MAX( drRef, ABS( A % Values( A % Diag(drI) ) ) )
+      END DO
+      drRef = 1.0e-3_dp * drRef
+      DO drI = 1, A % NumberOfRows
+        drL = A % Diag(drI)
+        IF ( drL <= 0 ) CYCLE
+        IF ( essDecoupled( A, drI ) ) CYCLE        ! a passive node's lone diagonal: no coupling to precondition
+        drA = A % Values(drL)
+        drMax = MAX( drMax, ABS( drA - drDiag(drI) ) / MAX( ABS( drDiag(drI) ), drRef, TINY(1.0_dp) ) )
+      END DO
+      IF ( drMax > drThr ) THEN
+        rebuild = .TRUE.; drN = 1.0_dp
+      END IF
+    END IF
+  END IF
   nctAll = nct
+  drNall = drN
   prThr = ListGetConstReal( Solver % Values, 'FS SSA Rebuild Pivot Ratio', Found )
   IF ( .NOT. Found ) prThr = 1.0e3_dp
   prN = 0.0_dp; prMax = 0.0_dp
@@ -1069,6 +1105,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     npas = ParallelReduction( npas ); nchg = ParallelReduction( nchg ); ngm = ParallelReduction( ngm )
     nreb = ParallelReduction( nreb )
     nctAll = ParallelReduction( nct )
+    drNall = ParallelReduction( drN )
   END IF
   ! the active set changed on this rank: its ILU factors (kept over "Linear System Precondition Recompute"
   ! solves) were built for the old one, with the then-passive rows fixed; rebuild them for this solve (the
@@ -1222,13 +1259,23 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   essFacForced = rebuild
   IF ( essFacNow ) THEN
     essFacAge = 0
+    ! the diagonal these factors are computed from (this solve's A): the drift rebuild's reference
+    IF ( ALLOCATED( drDiag ) ) THEN
+      IF ( SIZE( drDiag ) /= A % NumberOfRows ) DEALLOCATE( drDiag )
+    END IF
+    IF ( .NOT. ALLOCATED( drDiag ) ) ALLOCATE( drDiag( A % NumberOfRows ) )
+    drDiag = 0.0_dp
+    DO drI = 1, A % NumberOfRows
+      IF ( A % Diag(drI) > 0 ) drDiag(drI) = A % Values( A % Diag(drI) )
+    END DO
   ELSE
     essFacAge = essFacAge + 1
   END IF
   ncall = ncall + 1
-  WRITE( Message, '(A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)' ) 'solve ', ncall, ': passive elements ', NINT(npas), &
+  WRITE( Message, '(A,I0,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)' ) 'solve ', ncall, ': passive elements ', NINT(npas), &
       ', changed active/passive since the previous solve ', NINT(nchg), ', grounded/floating ', NINT(ngm), &
-      '; ILU factors rebuilt on ranks: ', NINT(nreb), '; cold/temperate changes ', NINT(nctAll)
+      '; ILU factors rebuilt on ranks: ', NINT(nreb), '; cold/temperate changes ', NINT(nctAll), &
+      '; drift rebuilds ', NINT(drNall)
   CALL Info( 'FSSSALinsolve', Message, Level=3 )
   IF ( ParEnv % PEs > 1 ) THEN
     parInfo => Mesh % ParallelInfo
