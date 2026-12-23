@@ -7,7 +7,7 @@ nodal), with linear gradients on a triangulation of the base nodes (x, y), per t
 with a cold node (ColdTempMask <= 0: the solver switches the flux off on elements with a cold node).
 
     python3 plots/sheet_velocity_profile.py STATE_OR_FRAMES.npz [..] [--y KM] [--band 1] [--dx 2 | 0] [--hmin 1e-3]
-                                            [--t YR] [--out OUT.png] [--list 1]
+                                            [--t YR] [--signed 1] [--out OUT.png] [--list 1]
 A packed frames file (plots/job_frames.py, e.g. cold1000_seg002.npz: the base VTU fields incl. K, Phi0 Output, N) is
 read at its frame nearest --t (default the last); a full state usually lacks K, Phi0, N (checkpoints).\n--dx 0: no binning, every triangle of the run's base mesh within the band (the run's resolution).
 --list 1: only the state's field names with flux / sheet / conductivity / phi in them.
@@ -46,7 +46,25 @@ def profile_frames(path, o):
     y0 = float(o.get("y", (y.min() + y.max()) / 2e3))
     band, dx, hmin = float(o.get("band", 1)), float(o.get("dx", 2)), float(o.get("hmin", 1e-3))
     xs, hs, qs = flux_on_triangles(x, y, g("base_hw"), g("base_K"), g("base_phi0"), g("base_N"), ct, y0, band)
+    if o.get("signed"):                           # --signed 1: q_x (signed) in place of |q|, velocity q_x / h
+        qs = LAST_QX
+        return dict(t=float(ts[k]), y=y0, rows=bins_signed(xs, hs, qs, dx, hmin), src="q_x = -K d(Phi0 - N)/dx, signed",
+                    signed=True)
     return dict(t=float(ts[k]), y=y0, rows=bins(xs, hs, qs, dx, hmin), src="q = -K grad(Phi0 - N), computed (frames)")
+
+
+def bins_signed(xs, hs, qs, dx, hmin):
+    if dx <= 0:
+        o = np.argsort(xs)
+        return [(xs[i], 1, int(hs[i] > hmin), hs[i], qs[i], qs[i] / hs[i] if hs[i] > hmin else np.nan) for i in o]
+    rows = []
+    for e in np.arange(np.floor(xs.min() / dx) * dx, xs.max() + dx, dx):
+        k = (xs >= e) & (xs < e + dx)
+        if k.any():
+            w = hs[k] > hmin
+            rows.append((e + dx / 2, int(k.sum()), int(w.sum()), np.mean(hs[k]), np.mean(qs[k]),
+                         np.mean(qs[k][w] / hs[k][w]) if w.any() else np.nan))
+    return rows
 
 
 def bins(xs, hs, qs, dx, hmin):
@@ -114,6 +132,9 @@ def computed_flux(s, gX, pos, X, Y, h, y0, band):
     return flux_on_triangles(X[idx], Y[idx], h[idx], K[idx], P0[idx], N[idx], ct[idx], y0, band)
 
 
+LAST_QX = None
+
+
 def flux_on_triangles(x, y, h, K, P0, N, ct, y0, band):
     """x, y in m (one point per base node); |q| = |K grad(Phi0 - N)| per triangle, centroid x (km), mean h"""
     from scipy.spatial import Delaunay
@@ -136,6 +157,8 @@ def flux_on_triangles(x, y, h, K, P0, N, ct, y0, band):
     warm = (ct[tri] > 0).all(1)
     cx, cy = px.mean(1) / 1e3, py.mean(1) / 1e3
     sel = ok & warm & (np.abs(cy - y0) <= band)
+    global LAST_QX
+    LAST_QX = (-Kt * gx)[sel]                     # the along-flow component q_x = -K d(Phi0 - N)/dx (signed)
     return cx[sel], ht[sel], (np.abs(Kt) * np.hypot(gx, gy))[sel]
 
 
@@ -166,10 +189,17 @@ def main(a):
             ax[0].plot(R[:, 0], R[:, 5], st, ms=ms, label=lab)
             ax[1].plot(R[:, 0], R[:, 4], st, ms=ms, label=lab)
             ax[2].plot(R[:, 0], R[:, 3], st, ms=ms, label=lab)
-        ax[0].set_ylabel("sheet velocity |q|/h")
-        ax[0].set_yscale("log")
-        ax[1].set_ylabel("sheet flux |q|")
-        ax[1].set_yscale("log")
+        if res[0][1].get("signed"):
+            ax[0].set_ylabel("along-flow sheet velocity q_x/h")
+            ax[1].set_ylabel("along-flow sheet flux q_x")
+            for a_ in ax[:2]:
+                a_.set_yscale("symlog", linthresh=1.0)
+                a_.axhline(0, color="k", lw=0.6)
+        else:
+            ax[0].set_ylabel("sheet velocity |q|/h")
+            ax[0].set_yscale("log")
+            ax[1].set_ylabel("sheet flux |q|")
+            ax[1].set_yscale("log")
         ax[2].set_ylabel("sheet thickness h (m)")
         ax[2].set_xlabel("x (km)")
         ax[0].set_title(f"water sheet along y = {res[0][1]['y']:.1f} km (+-{o.get('band', 1)} km)")
