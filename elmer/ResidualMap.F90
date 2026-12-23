@@ -20,7 +20,7 @@
 INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   USE DefUtils
   USE ParallelUtils, ONLY : ParallelReduction
-  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag, essFacAge, essFacNow, essFacForced
+  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag, essFacAge, essFacNow, essFacForced, essRebuildMe
   IMPLICIT NONE
   TYPE(Model_t) :: Model
   TYPE(Solver_t), TARGET :: Solver
@@ -52,6 +52,7 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER :: rmDumpK, dpI0, dpI1, dpR
   INTEGER, SAVE :: rmDumpCall = 0           ! this solver's own calls (ncall counts every solver's: Stokes and heat)
   LOGICAL :: rmDo, gotDp
+  REAL(KIND=dp) :: wrThr
   CHARACTER(:), ALLOCATABLE :: dpStr
   ResidualMap = 0
   ncall = ncall + 1
@@ -177,6 +178,9 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
         ' rank ', ParEnv % MyPE, ' holds the largest scaled share ', 100.0_dp * shareS, ' %, centre (km) ', &
         cx / nown / 1.0e3_dp, cy / nown / 1.0e3_dp, '; its ILU factors: age ', essFacAge, &
         ' solves, computed for this solve ', essFacNow, ', forced rebuild ', essFacForced
+    wrThr = ListGetConstReal( Solver % Values, 'FS SSA Rebuild Worst Share', Found )
+    IF ( .NOT. Found ) wrThr = 0.25_dp
+    IF ( wrThr > 0.0_dp .AND. shareS > wrThr .AND. .NOT. essFacNow ) essRebuildMe = .TRUE.
   END IF
 
   rmDumpK = ListGetInteger( Solver % Values, 'Residual Map Dump Solve', Found )

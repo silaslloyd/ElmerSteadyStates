@@ -20,6 +20,10 @@ MODULE FSSSAShared
   ! of the scaled residual (job 32864: after a harmful switch one seam rank holds 30-60 % of it)
   INTEGER :: essFacAge = -1
   LOGICAL :: essFacNow = .FALSE., essFacForced = .FALSE.
+  ! ResidualMap -> FSSSALinsolve: this rank held more than "FS SSA Rebuild Worst Share" (default 0.25; 0: off) of the
+  ! scaled Stokes residual with factors not computed for that solve: rebuild them at the next solve (at most once
+  ! every 10 solves per rank). The test and the cure in one: the log shows the iterations before and after.
+  LOGICAL :: essRebuildMe = .FALSE.
 END MODULE FSSSAShared
 
 
@@ -540,7 +544,7 @@ END SUBROUTINE GLDistance
 !------------------------------------------------------------------------------
 INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   USE DefUtils
-  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag, essFacAge, essFacNow, essFacForced
+  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag, essFacAge, essFacNow, essFacForced, essRebuildMe
   USE MeshBasics, ONLY : CommunicateParallelSystemTag
   USE ParallelUtils, ONLY : ParallelReduction
   IMPLICIT NONE
@@ -568,6 +572,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   INTEGER, SAVE :: ncall = 0
   REAL(KIND=dp) :: npas, nchg, nchgLoc, ngm, nreb
   INTEGER :: faNrec
+  INTEGER, SAVE :: wrLast = -100
   ! where the active/passive switches are (each solve with any): elements to passive / to active, their x range,
   ! footprint size, the GL distance at their nodes, their z range; the active region's x extent
   REAL(KIND=dp) :: swToP, swToA, swX0, swX1, swH0, swH1, swHs, swD0, swD1, swZ0, swZ1, acX0, acX1, swXc, swHh, swE
@@ -1012,6 +1017,15 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     WRITE( Message, '(A,I0,A,I0,A,ES9.2,A,ES9.2,A)' ) 'solve ', ncall + 1, ': ILU factors rebuilt on ', NINT(prN), &
         ' rank(s) whose factors no longer fit the matrix (largest pivot/diag ', prMax, ' > ', prThr, ')'
     CALL Info( 'FSSSALinsolve', Message, Level=3 )
+  END IF
+  IF ( essRebuildMe ) THEN
+    essRebuildMe = .FALSE.
+    IF ( .NOT. rebuild .AND. ncall - wrLast >= 10 ) THEN
+      rebuild = .TRUE.; wrLast = ncall
+      WRITE( *, '(A,I0,A,I0,A,I0,A)' ) 'FSSSALinsolve: rank ', ParEnv % MyPE, ' solve ', ncall + 1, &
+          ': ILU factors rebuilt: at the last solve it held the largest share of the scaled residual, with factors ', &
+          essFacAge, ' solves old'
+    END IF
   END IF
   nreb = MERGE( 1.0_dp, 0.0_dp, rebuild )
   dgPrevReb = rebuild                         ! for the next solve's diagnostics (they see these factors)
