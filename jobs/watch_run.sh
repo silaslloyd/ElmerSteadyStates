@@ -51,7 +51,9 @@ if grep -q 'Sheet solver iteration:' $L 2>/dev/null; then
 else
     echo "  heat per step (s), last 5:    $(grep 'Solver time.*homologous' $L 2>/dev/null | tail -5 | awk '{printf "%.1f ", $(NF-1)}')"
 fi
-echo "  GCR iterations, last 10 solves (the current one last, still counting): $(grep 'gcr:' $L 2>/dev/null | awk '$2 < prev {print prev} {prev=$2} END {print prev}' | tail -10 | tr '\n' ' ')"
+# the Stokes solves only (the heat and other GCR solves print gcr: lines too): from a flow nonlinear iteration to the
+# flow solution's linear system time, as plots/switch_analysis.py log_switches
+echo "  Stokes GCR iterations, last 10 solves (the current one last, still counting): $(awk '/IncompressibleNSSolver: Nonlinear iteration/ {ns=1; k=0; next} ns && $1 == "gcr:" {k=$2} ns && /Linear system time/ && /flow solution/ {print k; ns=0} END {if (ns) print k}' $L 2>/dev/null | tail -10 | tr '\n' ' ')"
 m=$(grep 'NoWaterSheet.*bed nodes' $L 2>/dev/null | tail -1 | sed 's/.*bed nodes: //')
 [ -n "$m" ] && echo "  mask (THERMAL=nowater): $m"
 grep 'step check t' $L 2>/dev/null | tail -2 | sed 's/.*step check /  step check /' | cut -c1-230
