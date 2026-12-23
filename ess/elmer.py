@@ -1211,7 +1211,8 @@ End
                           f"  Exec Intervals(10) = Integer {' '.join([str(every)] * 10)}   ! per Timestep Interval\n"
                           f"  Exec Intervals Offset(10) = Integer {' '.join([str(o0)] * 10)}   ! at steps N, 2N, ... "
                           "of the whole run")
-        blk = blk.replace('Equation = "StateWrite"', 'Equation = "StateWriteCheckpoint"')
+        # Elmer refuses two solvers with one Equation name: the kept-state writer is "StateWriteKeep"
+        blk = blk.replace('Equation = "StateWrite"', 'Equation = "StateWriteKeep"' if keep else 'Equation = "StateWriteCheckpoint"')
         # keep (ESS_CHECKPOINT_KEEP_EVERY=N, jobs CHECKPOINT_KEEP_EVERY): a second writer every N steps whose files are
         # never overwritten: keep.bin_t<step of this run>.<partition> (StateIO's Timestep Suffix), states to go back to
         fn = "keep.bin" if keep else "checkpoint.bin"
