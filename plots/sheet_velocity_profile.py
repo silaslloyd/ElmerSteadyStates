@@ -7,7 +7,7 @@ nodal), with linear gradients on a triangulation of the base nodes (x, y), per t
 with a cold node (ColdTempMask <= 0: the solver switches the flux off on elements with a cold node).
 
     python3 plots/sheet_velocity_profile.py STATE_OR_FRAMES.npz [..] [--y KM] [--band 1] [--dx 2 | 0] [--hmin 1e-3]
-                                            [--t YR] [--signed 1] [--to-gl 1] [--out OUT.png] [--list 1]
+                                            [--t YR] [--signed 1] [--to-gl 1 [--gl-margin 1]] [--out OUT.png] [--list 1]
 A packed frames file (plots/job_frames.py, e.g. cold1000_seg002.npz: the base VTU fields incl. K, Phi0 Output, N) is
 read at its frame nearest --t (default the last); a full state usually lacks K, Phi0, N (checkpoints).\n--dx 0: no binning, every triangle of the run's base mesh within the band (the run's resolution).
 --list 1: only the state's field names with flux / sheet / conductivity / phi in them.
@@ -48,6 +48,15 @@ def profile_frames(path, o):
             raise SystemExit("--to-gl: no grounded mask (base_mask) in the frames")
         gm = g("base_mask")
         keep = gm > -0.5
+        # --gl-margin KM (default 1): also drop the nodes within KM of the grounding line along the band (the
+        # elements across it mix grounded and floating sheet: a spread of values)
+        yc = float(o.get("y", (y.min() + y.max()) / 2e3))
+        inb = np.abs(y / 1e3 - yc) <= float(o.get("band", 1)) + 0.5
+        fl = (gm < -0.5) & inb
+        if fl.any():
+            xg = x[fl].min()
+            keep &= x < xg - 1e3 * float(o.get("gl-margin", 1))
+            print(f"  grounding line along the band at x = {xg / 1e3:.2f} km; plotted to {xg / 1e3 - float(o.get('gl-margin', 1)):.2f} km")
         x, y = x[keep], y[keep]
         ct = ct[keep]
         g0 = g
