@@ -632,6 +632,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   REAL(KIND=dp) :: nct, nctAll
   ! drift rebuild: this rank's diagonal at its last factorisation, and how far the current one has moved from it
   REAL(KIND=dp), ALLOCATABLE, SAVE :: drDiag(:)
+  LOGICAL, ALLOCATABLE, SAVE :: drDec(:)        ! each row decoupled (a passive node) at the last factorisation
   REAL(KIND=dp) :: drThr, drMax, drRef, drN, drNall, drA
   INTEGER :: drI, drL
   INTEGER :: thrCt
@@ -1059,6 +1060,15 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
       DO drI = 1, A % NumberOfRows
         drL = A % Diag(drI)
         IF ( drL <= 0 ) CYCLE
+        ! a row that became decoupled (its node went passive: a full-Stokes switch on a NEIGHBOUR rank's elements makes
+        ! this rank's shared nodes passive without any of its own elements changing) or coupled again: its factors
+        ! still hold the old row. Job 32875, solve 123: after a switch the rank holding the scaled residual (267, at the
+        ! switched strip's edge) had factors 60 solves old: GCR 61/18 -> 150/73 per step until a remesh
+        IF ( ALLOCATED( drDec ) ) THEN
+          IF ( essDecoupled( A, drI ) .NEQV. drDec(drI) ) THEN
+            drMax = HUGE(1.0_dp); EXIT
+          END IF
+        END IF
         IF ( essDecoupled( A, drI ) ) CYCLE        ! a passive node's lone diagonal: no coupling to precondition
         drA = A % Values(drL)
         drMax = MAX( drMax, ABS( drA - drDiag(drI) ) / MAX( ABS( drDiag(drI) ), drRef, TINY(1.0_dp) ) )
@@ -1264,9 +1274,16 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
       IF ( SIZE( drDiag ) /= A % NumberOfRows ) DEALLOCATE( drDiag )
     END IF
     IF ( .NOT. ALLOCATED( drDiag ) ) ALLOCATE( drDiag( A % NumberOfRows ) )
-    drDiag = 0.0_dp
+    IF ( ALLOCATED( drDec ) ) THEN
+      IF ( SIZE( drDec ) /= A % NumberOfRows ) DEALLOCATE( drDec )
+    END IF
+    IF ( .NOT. ALLOCATED( drDec ) ) ALLOCATE( drDec( A % NumberOfRows ) )
+    drDiag = 0.0_dp; drDec = .FALSE.
     DO drI = 1, A % NumberOfRows
-      IF ( A % Diag(drI) > 0 ) drDiag(drI) = A % Values( A % Diag(drI) )
+      IF ( A % Diag(drI) > 0 ) THEN
+        drDiag(drI) = A % Values( A % Diag(drI) )
+        drDec(drI) = essDecoupled( A, drI )
+      END IF
     END DO
   ELSE
     essFacAge = essFacAge + 1
