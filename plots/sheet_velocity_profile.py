@@ -6,8 +6,10 @@ q = -K grad(Phi0 - N) (K: Hydraulic Conductivity Output, Phi0: Phi0 Output, N: E
 nodal), with linear gradients on a triangulation of the base nodes (x, y), per triangle, and no flux on a triangle
 with a cold node (ColdTempMask <= 0: the solver switches the flux off on elements with a cold node).
 
-    python3 plots/sheet_velocity_profile.py STATE.npz [STATE2.npz ..] [--y KM] [--band 1] [--dx 2] [--hmin 1e-3]
-                                            [--out OUT.png] [--list 1]
+    python3 plots/sheet_velocity_profile.py STATE_OR_FRAMES.npz [..] [--y KM] [--band 1] [--dx 2] [--hmin 1e-3]
+                                            [--t YR] [--out OUT.png] [--list 1]
+A packed frames file (plots/job_frames.py, e.g. cold1000_seg002.npz: the base VTU fields incl. K, Phi0 Output, N) is
+read at its frame nearest --t (default the last); a full state usually lacks K, Phi0, N (checkpoints).
 --list 1: only the state's field names with flux / sheet / conductivity / phi in them.
 """
 import os
@@ -28,7 +30,41 @@ def field(s, gX, pos, name):
     return out
 
 
+def profile_frames(path, o):
+    """a packed frames file (plots/job_frames.py: base_x, base_y, base_hw, base_K, base_phi0, base_N, base_ct per frame):
+    the frame nearest --t (yr), default the last"""
+    z = np.load(path, allow_pickle=True)
+    ts = z["frame_times"]
+    k = int(np.argmin(np.abs(ts - float(o["t"])))) if "t" in o else len(ts) - 1
+    need = ["base_hw", "base_K", "base_phi0", "base_N"]
+    miss = [n for n in need if n not in z.files]
+    if miss:
+        raise SystemExit(f"{path}: no {miss} in the frames (fields: {sorted(z.files)})")
+    x, y = z["base_x"].astype(float), z["base_y"].astype(float)
+    g = lambda n: z[n][k].astype(float)
+    ct = g("base_ct") if "base_ct" in z.files else np.ones(len(x))
+    y0 = float(o.get("y", (y.min() + y.max()) / 2e3))
+    band, dx, hmin = float(o.get("band", 1)), float(o.get("dx", 2)), float(o.get("hmin", 1e-3))
+    xs, hs, qs = flux_on_triangles(x, y, g("base_hw"), g("base_K"), g("base_phi0"), g("base_N"), ct, y0, band)
+    return dict(t=float(ts[k]), y=y0, rows=bins(xs, hs, qs, dx, hmin), src="q = -K grad(Phi0 - N), computed (frames)")
+
+
+def bins(xs, hs, qs, dx, hmin):
+    rows = []
+    for e in np.arange(np.floor(xs.min() / dx) * dx, xs.max() + dx, dx):
+        k = (xs >= e) & (xs < e + dx)
+        if not k.any():
+            continue
+        hk, qk = hs[k], qs[k]
+        w = hk > hmin
+        rows.append((e + dx / 2, int(k.sum()), int(w.sum()), np.mean(hk), np.mean(qk),
+                     np.mean(qk[w] / hk[w]) if w.any() else np.nan))
+    return rows
+
+
 def profile(path, o):
+    if path.endswith(".npz") and "frame_times" in np.load(path, allow_pickle=True).files:
+        return profile_frames(path, o)
     s = load_state(path)
     if o.get("list"):
         names = [b.name for b in s.layout.blocks] + list(s.diag) + list(s.frozen)
@@ -76,16 +112,24 @@ def computed_flux(s, gX, pos, X, Y, h, y0, band):
     except SystemExit:
         ct = np.ones(len(gX))
     b = np.isfinite(h) & np.isfinite(K) & np.isfinite(P0) & np.isfinite(N) & (np.abs(Y / 1e3 - y0) <= band + 3.0)
-    # one node per column (the sheet lives on the base nodes): the lowest z of each (x, y)
+    # one node per column (the sheet lives on the base nodes)
     idx = np.flatnonzero(b)
     key = np.round(X[idx]).astype(np.int64) * 10 ** 8 + np.round(Y[idx]).astype(np.int64)
     _, first = np.unique(key, return_index=True)
     idx = idx[first]
-    x, y = X[idx], Y[idx]
+    return flux_on_triangles(X[idx], Y[idx], h[idx], K[idx], P0[idx], N[idx], ct[idx], y0, band)
+
+
+def flux_on_triangles(x, y, h, K, P0, N, ct, y0, band):
+    """x, y in m (one point per base node); |q| = |K grad(Phi0 - N)| per triangle, centroid x (km), mean h"""
+    from scipy.spatial import Delaunay
+    sel0 = np.isfinite(h) & np.isfinite(K) & np.isfinite(P0) & np.isfinite(N) & (np.abs(y / 1e3 - y0) <= band + 3.0)
+    x, y, h, K, P0, N, ct = (v[sel0] for v in (x, y, h, K, P0, N, ct))
+    idx = np.arange(len(x))
     tri = Delaunay(np.c_[x, y]).simplices
     px, py = x[tri], y[tri]
     edge = np.max(np.hypot(px - np.roll(px, 1, 1), py - np.roll(py, 1, 1)), axis=1)
-    phi = (P0 - N)[idx][tri]
+    phi = (P0 - N)[tri]
     # linear gradient on each triangle
     x1, x2, x3 = px.T; y1, y2, y3 = py.T
     det = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)
@@ -93,9 +137,9 @@ def computed_flux(s, gX, pos, X, Y, h, y0, band):
     f1, f2, f3 = phi.T
     gx = ((f2 - f1) * (y3 - y1) - (f3 - f1) * (y2 - y1)) / np.where(ok, det, 1)
     gy = ((f3 - f1) * (x2 - x1) - (f2 - f1) * (x3 - x1)) / np.where(ok, det, 1)
-    Kt = K[idx][tri].mean(1)
-    ht = h[idx][tri].mean(1)
-    warm = (ct[idx][tri] > 0).all(1)
+    Kt = K[tri].mean(1)
+    ht = h[tri].mean(1)
+    warm = (ct[tri] > 0).all(1)
     cx, cy = px.mean(1) / 1e3, py.mean(1) / 1e3
     sel = ok & warm & (np.abs(cy - y0) <= band)
     return cx[sel], ht[sel], (np.abs(Kt) * np.hypot(gx, gy))[sel]
