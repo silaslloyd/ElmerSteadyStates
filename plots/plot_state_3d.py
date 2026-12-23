@@ -80,6 +80,7 @@ from ess.statefile import find_name, load_state  # noqa: E402
 PHASES = ("spinup", "retreat", "advance")
 X_WINDOW = None          # (xmin, xmax) km; None: from 60 km behind the most inland grounding line to the front
 TRUE_ASPECT = False      # --true-aspect: x and y on one scale (the horizontal shape as it is)
+GREY = False             # --grey: the surface one plain grey, lit (relief only, no field colours)
 SHADE = False            # --shade: the surface lit (relief shading); default unlit (colour only)
 Z_EXAGGERATION = 1.0     # extra vertical stretch on top of the automatic aspect ratio
 VEXAG = None             # --vexag V: a true vertical exaggeration (z drawn V times its scale in x), replacing the above
@@ -1098,8 +1099,11 @@ def main():
         k = args.index("--z-scale")
         Z_EXAGGERATION = float(args[k + 1])
         del args[k:k + 2]
+    if "--grey" in args:                          # the surface plain grey and lit: the relief alone
+        global GREY, SHADE
+        GREY = SHADE = True
+        args.remove("--grey")
     if "--shade" in args:                         # the surface lit again (relief shading)
-        global SHADE
         SHADE = True
         args.remove("--shade")
     if "--flat" in args:                          # two flat maps (surface, base) seen from above
@@ -1696,8 +1700,12 @@ def main():
         if T_ is not None:
             i, j, k = triangles(T_["x"], T_["y"])
             tr.append(go.Mesh3d(x=T_["x"] / 1e3, y=T_["y"] / 1e3, z=T_["v"], i=i, j=j, k=k,
-                                intensity=T_[f], colorscale=cs, cmin=lo, cmax=hi, showscale=True,
-                                colorbar=dict(title=ctitle, x=cx, len=0.8), name="surface Zs",
+                                **(dict(color="#d9d9d9", flatshading=False,
+                                        lighting=dict(ambient=0.35, diffuse=0.9, specular=0.15, roughness=0.6,
+                                                      fresnel=0.1), lightposition=dict(x=-5e4, y=2.5e4, z=1e5))
+                                   if GREY else
+                                   dict(intensity=T_[f], colorscale=cs, cmin=lo, cmax=hi, showscale=True,
+                                        colorbar=dict(title=ctitle, x=cx, len=0.8))), name="surface Zs",
                                 showlegend=False, customdata=T_[f], scene=sc,
                                 # unlit (the colour is the field alone): lit, the facets of a 100 m mesh with jittered
                                 # sizes shade as speckle; --shade: the old lit surface (relief visible)
