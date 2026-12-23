@@ -20,6 +20,8 @@ Profiles (OUT with _profiles before the extension): across-strip means in 2 km b
 elevation and the surface speed, at the frames nearest --profiles (default: 3 times up to --tmax), both runs.
 Frames after --tmax are left out. The runs need not share meshes or output times."""
 import glob
+import json
+import os
 import sys
 
 import numpy as np
@@ -69,10 +71,13 @@ def match(xa, ya, xb, yb):
     return ob[pos]
 
 
-def frames(pattern, tmax):
-    """per frame: (t, dict of the frame's arrays and weights); segments in name order, later ones win for a time"""
+def frames(pattern, tmax, only=None):
+    """per frame: (t, dict of the frame's arrays and weights); segments in name order, later ones win for a time;
+    only: the segment files to read (the others skipped)"""
     out = {}
     for f in sorted(glob.glob(pattern)):
+        if only is not None and f not in only:
+            continue
         z = np.load(f, allow_pickle=True)
         ts = np.atleast_1d(z["frame_times"])
         tx, ty = z["top_x"], z["top_y"]
@@ -157,21 +162,43 @@ def main(argv):
     out = pos[0]
     tmax = float(o.get("tmax", 14000))
     points = [float(v) for v in o.get("points", "300,400,500,540").split(",")]
-    runs = []
+    # the measures of each segment file are cached (OUT.cache.json, by the file's path and modification time, the points
+    # and y): a later call reads only the segments that are new or changed (job_frames rewrites only those)
+    cpath = out + ".cache.json"
+    try:
+        cache = json.load(open(cpath))
+    except (OSError, ValueError):
+        cache = {}
+    yall = []
+    for key in ("a", "b"):
+        f0 = sorted(glob.glob(o[key][1]))
+        if f0:
+            yall.append(np.load(f0[0], allow_pickle=True)["top_y"])
+    yall = np.concatenate(yall)
+    ymid = float(o["y"]) * 1e3 if "y" in o else 0.5 * (yall.min() + yall.max())
+    pkey = ",".join(f"{p:g}" for p in points) + f"|{ymid:.1f}"
+    series, runs = [], []
     for key in ("a", "b"):
         lab, pat = o[key]
-        fr = frames(pat, tmax)
-        if not fr:
+        files = sorted(glob.glob(pat))
+        todo = [f for f in files if f"{os.path.abspath(f)}|{os.path.getmtime(f)}|{pkey}" not in cache]
+        if todo:
+            print(f"{lab}: measuring {len(todo)} of {len(files)} segments (the rest cached)")
+            for f in todo:
+                fr = frames(f, 1e18)
+                cache[f"{os.path.abspath(f)}|{os.path.getmtime(f)}|{pkey}"] = {repr(float(t)): {k_: float(v_) for k_, v_ in measures(d, points, ymid).items()} for t, d in fr}
+            json.dump(cache, open(cpath, "w"))
+        per_t = {}
+        for f in files:                           # later segments win for a time, as frames()
+            for t, m in cache[f"{os.path.abspath(f)}|{os.path.getmtime(f)}|{pkey}"].items():
+                if float(t) <= tmax + 1e-6:
+                    per_t[float(t)] = m
+        ms = sorted(per_t.items())
+        if not ms:
             raise SystemExit(f"{lab}: no frames in {pat} up to {tmax:g} yr")
-        y = fr[0][1]["ty"]
-        runs.append((lab, fr))
-        print(f"{lab}: {len(fr)} frames, t {fr[0][0]:g} .. {fr[-1][0]:g} yr")
-    yall = np.concatenate([fr[0][1]["ty"] for _, fr in runs])
-    ymid = float(o["y"]) * 1e3 if "y" in o else 0.5 * (yall.min() + yall.max())
-    series = []
-    for lab, fr in runs:
-        ms = [(t, measures(d, points, ymid)) for t, d in fr]
         series.append((lab, ms))
+        runs.append((lab, pat))
+        print(f"{lab}: {len(ms)} frames, t {ms[0][0]:g} .. {ms[-1][0]:g} yr")
     keys = ["volume", "grounded area", "GL x mean", "temperate share", "mean speed grounded", "max speed grounded",
             "melt", "sheet", "basal T"] + [f"speed {p:g} km" for p in points]
     if "measures" in o:                           # --measures "grounded volume,zs,speed": only these (zs, speed: every point)
@@ -220,14 +247,21 @@ def main(argv):
     tp = [float(v) for v in o["profiles"].split(",")] if "profiles" in o else list(np.linspace(0, tmax, 4)[1:])
     fig, axs = plt.subplots(3, 1, figsize=(13, 10), sharex=True)
     shades = plt.cm.viridis(np.linspace(0, 0.85, len(tp)))
-    for (lab, fr), st in zip(runs, styles):
-        times = np.array([t for t, _ in fr])
+    for (lab, pat), st in zip(runs, styles):
+        segs = []                                 # (segment file, its frame times): read only the frames needed
+        for f in sorted(glob.glob(pat)):
+            segs.append((f, np.atleast_1d(np.load(f, allow_pickle=True)["frame_times"])))
+        alltimes = np.array(sorted({float(t) for _, ts in segs for t in ts if t <= tmax + 1e-6}))
         for c, want in zip(shades, tp):
-            k = int(np.argmin(np.abs(times - want)))
-            pr = profile(fr[k][1])
+            tk = alltimes[int(np.argmin(np.abs(alltimes - want)))]
+            f = [g for g, ts in segs if np.any(np.isclose(ts, tk))][-1]
+            fr = dict(frames(f, 1e18))
+            pr = profile(fr[round(float(tk), 3)])
+            times = np.array([tk])
+            k = 0
             for ax, name in zip(axs, ("zs", "zb", "speed")):
                 if name in pr:
-                    ax.plot(*pr[name], color=c, ls=st["ls"], lw=1.4, label=f"{lab} {times[k] / 1e3:g} kyr")
+                    ax.plot(*pr[name], color=c, ls=st["ls"], lw=1.4, label=f"{lab} {tk / 1e3:g} kyr")
     for ax, name, yl in zip(axs, ("zs", "zb", "speed"), ("surface (m)", "base (m)", "surface speed (m/yr)")):
         ax.set_ylabel(yl)
         ax.grid(alpha=0.3)
