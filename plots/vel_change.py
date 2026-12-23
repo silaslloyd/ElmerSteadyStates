@@ -4,7 +4,9 @@ Per column: surface speed and basal speed in A and B, the change, floating or gr
 thickness, and the column-mean temperature change. Printed: totals for grounded and floating ice, along-flow bins
 (across-strip means), and the columns with the largest surface-speed change.
 
-    python3 plots/vel_change.py A.npz B.npz [--bin 5] [--top 20]
+    python3 plots/vel_change.py A.npz B.npz [--bin 5] [--top 20] [--map OUT.png [--zoom 460:530]]
+--map: x-y maps of the basal speed change (m/a, and % of the basal speed) with the grounding line: the whole strip,
+and the --zoom x range (km) at true aspect.
 """
 import os
 import sys
@@ -86,11 +88,52 @@ def main(a):
             continue
         print(f"  {e + b / 2:7.1f} {m.sum():6d} {100 * fl[m].mean():6.0f} {np.mean(A['H'][m]):7.0f} {np.mean(A['us'][m]):9.2f} "
               f"{np.mean(dus[m]):+9.3f} {np.mean(np.abs(dus[m])):8.3f} {np.mean(dub[m]):+9.3f} {np.mean(dT[m]):+8.3f}")
+    if "map" in o:
+        draw_map(A, B, dub, o["map"], o.get("zoom", "460:530"))
     k = int(o.get("top", 20))
     print(f"\n  the {k} columns with the largest |surface speed change|: x km, y km, floating, H m, speed m/a, change m/a, dT K")
     for i in np.argsort(-np.abs(dus))[:k]:
         print(f"  {A['x'][i]:8.2f} {A['y'][i]:7.2f} {'F' if fl[i] else 'G'} {A['H'][i]:7.0f} {A['us'][i]:9.2f} "
               f"{dus[i]:+9.3f} {dT[i]:+7.3f}")
+
+
+def draw_map(A, B, dub, out, zoom):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.tri as mtri
+    x, y = A["x"], A["y"]
+    tri = mtri.Triangulation(x, y)
+    # drop the long triangles across gaps (jagged sides): edges over 3 km
+    p = np.stack([x[tri.triangles], y[tri.triangles]], -1)
+    e = np.max(np.linalg.norm(p - np.roll(p, 1, axis=1), axis=-1), axis=1)
+    tri.set_mask(e > 3.0)
+    rel = 100.0 * dub / np.maximum(A["ub"], 1.0)
+    z0, z1 = (float(v) for v in zoom.split(":"))
+    lim = float(np.percentile(np.abs(dub), 99.5)) or 1.0
+    rlim = float(np.percentile(np.abs(rel[A["ub"] > 1.0]), 99.5)) or 1.0
+    fig = plt.figure(figsize=(18, 11))
+    gs = fig.add_gridspec(2, 2, height_ratios=[1, 2.2])
+    ax = [fig.add_subplot(gs[0, :]), fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1])]
+    panels = [(ax[0], dub, lim, "basal speed change (m/a), whole strip", None),
+              (ax[1], dub, lim, f"basal speed change (m/a), x {z0:g}-{z1:g} km", (z0, z1)),
+              (ax[2], rel, rlim, f"basal speed change (% of the basal speed, where > 1 m/a), x {z0:g}-{z1:g} km", (z0, z1))]
+    for a_, v, l, title, xr in panels:
+        tc = a_.tripcolor(tri, v, cmap="RdBu_r", vmin=-l, vmax=l, shading="gouraud", rasterized=True)
+        if np.isfinite(A["gm"]).any():
+            a_.tricontour(tri, np.nan_to_num(A["gm"]), levels=[0.0], colors="k", linewidths=0.8)
+        a_.set_title(title, fontsize=10)
+        a_.set_ylabel("y (km)")
+        if xr:
+            a_.set_xlim(*xr)
+            a_.set_aspect("equal")
+        fig.colorbar(tc, ax=a_, shrink=0.9)
+    for a_ in ax:
+        a_.set_xlabel("x (km)")
+    fig.suptitle(f"t = {A['t']:g} -> {B['t']:g} yr; black: grounding line")
+    fig.tight_layout()
+    fig.savefig(out, dpi=130)
+    print(f"\n  map -> {out}")
 
 
 if __name__ == "__main__":
