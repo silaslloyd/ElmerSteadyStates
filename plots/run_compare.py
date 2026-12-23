@@ -78,12 +78,14 @@ def frames(pattern, tmax):
         tx, ty = z["top_x"], z["top_y"]
         bx, by = z["base_x"], z["base_y"]
         wt, wb = weights(tx, ty), weights(bx, by)
+        from scipy.spatial import Delaunay
+        tri = Delaunay(np.c_[tx, ty])          # once per segment: the point values of every frame interpolate on it
         mb = match(tx, ty, bx, by)             # base value of each top node
         for k, t in enumerate(ts):
             if t > tmax + 1e-6:
                 continue
             g = lambda n: z[n][k] if n in z.files and z[n].ndim == 2 else None
-            d = dict(tx=tx, ty=ty, bx=bx, by=by, wt=wt, wb=wb, mb=mb, zs=g("top_z"), zb=g("base_z"),
+            d = dict(tx=tx, ty=ty, bx=bx, by=by, wt=wt, wb=wb, mb=mb, tri=tri, zs=g("top_z"), zb=g("base_z"),
                      vx=g("top_vx"), vy=g("top_vy"), mask=g("base_mask"), ct=g("base_ct"), melt=g("base_melt"),
                      hw=g("base_hw"), T=g("base_T"))
             out[round(float(t), 3)] = d
@@ -123,8 +125,8 @@ def measures(d, points, ymid):
                 r["sheet"] = np.sum(d["wb"][s] * d["hw"][s]) / np.sum(d["wb"][s])
         if d["T"] is not None:
             r["basal T"] = np.sum(d["wb"][gr] * d["T"][gr]) / np.sum(d["wb"][gr])
-    f = LinearNDInterpolator(np.c_[d["tx"], d["ty"]], sp)
-    fz = LinearNDInterpolator(np.c_[d["tx"], d["ty"]], d["zs"])
+    f = LinearNDInterpolator(d["tri"], sp)        # the segment's triangulation (not one per frame and field)
+    fz = LinearNDInterpolator(d["tri"], d["zs"])
     for p in points:
         r[f"speed {p:g} km"] = float(f(p * 1e3, ymid))
         r[f"zs {p:g} km"] = float(fz(p * 1e3, ymid))
