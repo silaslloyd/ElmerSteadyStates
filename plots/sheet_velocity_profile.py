@@ -201,12 +201,11 @@ def main(a):
         if res[0][1].get("signed"):
             ax[0].set_ylabel("along-flow sheet velocity q_x/h")
             ax[1].set_ylabel("along-flow sheet flux q_x")
+            ax[1].set_yscale("symlog", linthresh=1.0)
             for a_ in ax[:2]:
-                a_.set_yscale("symlog", linthresh=1.0)
                 a_.axhline(0, color="k", lw=0.6)
         else:
             ax[0].set_ylabel("sheet velocity |q|/h")
-            ax[0].set_yscale("log")
             ax[1].set_ylabel("sheet flux |q|")
             ax[1].set_yscale("log")
         ax[2].set_ylabel("sheet thickness h (m)")
