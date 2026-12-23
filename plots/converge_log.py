@@ -10,7 +10,7 @@
 A norm is an rms over the mesh's nodes, so it can jump at a remesh (a new mesh weights regions differently): read its
 trend within a mesh. Also printed per mesh: the change per 1000 yr of each norm over the mesh's second half.
 
-    python3 plots/converge_log.py WORKDIR JOBS [--bin 1000] [--t0 YR]     (JOBS e.g. 32848,32849,32864; --t0: the
+    python3 plots/converge_log.py WORKDIR JOBS [--bin 1000] [--t0 YR] [--plot OUT.png [--label L] [--jobs2 J2 --label2 L2]]     (JOBS e.g. 32848,32849,32864; --t0: the
     model time the first run starts at, e.g. 63000 for the -3 K branch)
 """
 import glob
@@ -67,10 +67,7 @@ def parse(log):
     return steps
 
 
-def main(argv):
-    wd, jobs = argv[0], argv[1].split(",")
-    b = float(argv[argv.index("--bin") + 1]) if "--bin" in argv else 1000.0
-    t_start = float(argv[argv.index("--t0") + 1]) if "--t0" in argv else 0.0   # model time of the first run's start
+def compute(wd, jobs, t_start=0.0):
     runs = sorted(r for r in glob.glob(os.path.join(wd, "runs", "*_job*_*"))
                   if any(f"_job{j}_" in os.path.basename(r) for j in jobs))
     t0, allrows, permesh = t_start, [], []
@@ -113,9 +110,44 @@ def main(argv):
                     slope[k] = p / max(abs(np.mean(vv)), 1e-30) * 100.0
             permesh.append((os.path.basename(r)[:15], t0 / 1000, dur, slope))
         t0 += dur
+    return allrows, permesh, t0
+
+
+def main(argv):
+    wd, jobs = argv[0], argv[1].split(",")
+    opt = lambda k, d=None: argv[argv.index(k) + 1] if k in argv else d
+    b = float(opt("--bin", 1000.0))
+    t_start = float(opt("--t0", 0.0))
+    allrows, permesh, t_end = compute(wd, jobs, t_start)
+    if opt("--plot"):
+        sets = [(opt("--label", "run 1"), permesh)]
+        if opt("--jobs2"):
+            sets.append((opt("--label2", "run 2"), compute(wd, opt("--jobs2").split(","))[1]))
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        names = {"u": "velocity norm", "T": "temperature norm", "zs": "surface (zs) norm", "zb": "base (zb) norm",
+                 "temp": "temperate nodes"}
+        fig, ax = plt.subplots(5, 1, figsize=(14, 15), sharex=True)
+        for (lab, pm), col in zip(sets, ("tab:red", "tab:blue")):
+            for a_, k in zip(ax, names):
+                pts = [(ts + 0.75 * dur / 1000, s_[k]) for _, ts, dur, s_ in pm if k in s_]
+                if pts:
+                    xx, yy = np.array(pts).T
+                    a_.plot(xx, yy, "o-", color=col, ms=4, lw=0.8, label=lab)
+        for a_, k in zip(ax, names):
+            a_.axhline(0, color="k", lw=0.6)
+            a_.set_ylabel(f"{names[k]}\n% per 1000 yr")
+            a_.legend(loc="upper right")
+        ax[-1].set_xlabel("model time (kyr): each point a mesh, its trend over its second half")
+        fig.suptitle("rate of change per mesh")
+        fig.tight_layout()
+        fig.savefig(opt("--plot"), dpi=120)
+        print(f"-> {opt('--plot')}")
+        return
     print(f"# per {b:.0f} yr bin (mean of the steps); model time in kyr at the bin centre")
     print("  t_kyr " + " ".join(f"{k:>11s}" for k in KEYS))
-    edges = np.arange(np.floor(t_start / b) * b, t0 + b, b)
+    edges = np.arange(np.floor(t_start / b) * b, t_end + b, b)
     for a in edges[:-1]:
         sel = [d for t, d in allrows if a <= t < a + b]
         if not sel:
