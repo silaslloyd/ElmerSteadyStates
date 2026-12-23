@@ -74,7 +74,24 @@ def main(argv):
     runs = sorted(r for r in glob.glob(os.path.join(wd, "runs", "*_job*_*"))
                   if any(f"_job{j}_" in os.path.basename(r) for j in jobs))
     t0, allrows, permesh = t_start, [], []
+    # each job's true start (TIME_OFFSET in its settings snapshot slurms/scaling_<job>.env): a restart resumes from the
+    # last checkpoint, so summing the runs' lengths across jobs overcounts (2.8 kyr up to 32864)
+    sl = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(wd))), "slurms")
+    offs = {}
+    for j in jobs:
+        try:
+            for line in open(os.path.join(sl, f"scaling_{j}.env"), errors="replace"):
+                if line.startswith("TIME_OFFSET="):
+                    offs[j] = float(line.split("=", 1)[1])
+        except OSError:
+            pass
+    seen = set()
     for r in runs:
+        j_ = next((j for j in jobs if f"_job{j}_" in os.path.basename(r)), None)
+        if j_ not in seen:
+            seen.add(j_)
+            if j_ in offs:
+                t0 = offs[j_]
         L = os.path.join(r, "elmer.log")
         if not os.path.exists(L):
             continue
