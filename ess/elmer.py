@@ -1634,7 +1634,7 @@ End
             if rp:
                 sec += f'\n  FS SSA Rebuild Preconditioning = String "{rp}"'
             # ESS_FS_SSA_REBUILD_WORST=0 (or a share, e.g. 0.4): FSSSALinsolve rebuilds the ILU factors of the rank holding
-            # more than this share of the scaled Stokes residual with old factors (default 0.25 in the library)
+            # more than this share of the scaled Stokes residual with old factors (default off in the library)
             rw = os.environ.get("ESS_FS_SSA_REBUILD_WORST")
             if rw:
                 sec += f"\n  FS SSA Rebuild Worst Share = Real {float(rw)!r}"

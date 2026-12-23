@@ -20,7 +20,7 @@ MODULE FSSSAShared
   ! of the scaled residual (job 32864: after a harmful switch one seam rank holds 30-60 % of it)
   INTEGER :: essFacAge = -1
   LOGICAL :: essFacNow = .FALSE., essFacForced = .FALSE.
-  ! ResidualMap -> FSSSALinsolve: this rank held more than "FS SSA Rebuild Worst Share" (default 0.25; 0: off) of the
+  ! ResidualMap -> FSSSALinsolve: this rank held more than "FS SSA Rebuild Worst Share" (default 0: off; e.g. 0.25) of the
   ! scaled Stokes residual with factors not computed for that solve: rebuild them at the next solve (at most once
   ! every 10 solves per rank). The test and the cure in one: the log shows the iterations before and after.
   LOGICAL :: essRebuildMe = .FALSE.

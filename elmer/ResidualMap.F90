@@ -179,7 +179,7 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
         cx / nown / 1.0e3_dp, cy / nown / 1.0e3_dp, '; its ILU factors: age ', essFacAge, &
         ' solves, computed for this solve ', essFacNow, ', forced rebuild ', essFacForced
     wrThr = ListGetConstReal( Solver % Values, 'FS SSA Rebuild Worst Share', Found )
-    IF ( .NOT. Found ) wrThr = 0.25_dp
+    IF ( .NOT. Found ) wrThr = 0.0_dp          ! off unless set (ESS_FS_SSA_REBUILD_WORST=0.25)
     IF ( wrThr > 0.0_dp .AND. shareS > wrThr .AND. .NOT. essFacNow ) essRebuildMe = .TRUE.
   END IF
 
