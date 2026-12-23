@@ -64,7 +64,17 @@ def main(a):
     g0, g1 = B0.diagonal(), B1.diagonal()
     ref = 1e-3 * np.abs(g0).max()
     rel = np.abs(g1 - g0) / np.maximum(np.abs(g0), ref)
-    print(f"  coupled rows' diagonal change: max {rel[both].max():.3e}, rows over 5 %: {np.sum(rel[both] > 0.05)}")
+    for lab, m_ in (("coupled", both), ("decoupled (in both)", c0 & c1)):
+        if m_.any():
+            print(f"  {lab} rows' diagonal change: max {rel[m_].max():.3e}, rows over 5 %: {np.sum(rel[m_] > 0.05)}; "
+                  f"|a_ii| old {np.abs(g0[m_]).min():.3e} .. {np.abs(g0[m_]).max():.3e}, new {np.abs(g1[m_]).min():.3e} .. "
+                  f"{np.abs(g1[m_]).max():.3e}; ratio new/old {np.min(g1[m_] / g0[m_]):.3e} .. {np.max(g1[m_] / g0[m_]):.3e}")
+    rel_ = np.where(c0 & c1, rel, 0.0)
+    if (c0 & c1).any() and rel_.max() > 0.05:
+        k_ = (c0 & c1) & (rel > 0.05)
+        X_, Y_ = d1["X"][m1] / 1e3, d1["Y"][m1] / 1e3
+        print(f"  the decoupled rows whose diagonal changed > 5 %: x {X_[k_].min():.2f} .. {X_[k_].max():.2f} km, "
+              f"y {Y_[k_].min():.2f} .. {Y_[k_].max():.2f}, unknowns {sorted(set((np.nonzero(k_)[0] % 4 + 1).tolist()))}")
     X, Y = d1["X"][m1] / 1e3, d1["Y"][m1] / 1e3
     ch = (c1 & ~c0) | (c0 & ~c1)
     if ch.any():
