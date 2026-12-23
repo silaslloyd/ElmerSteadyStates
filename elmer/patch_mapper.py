@@ -15,8 +15,10 @@ The two lines above it (the Mesh Velocity variable) already check Perm(i) > 0. T
 glibc abort later at an unrelated free ("free(): invalid pointer", "double free or corruption", "corrupted size vs.
 prev_size"): at the end of a run (FreeModel), in a later solver, or in step 1, on a rank that depended on the
 partitioning (828, 96, 107).
-The patch: such a node is skipped (left where it is: it belongs to no element the mapper maps), and dS is written
-only where it is defined. Nothing else changes.
+The patch: dS is written only where it is defined (the invalid write, the heap corruption). The OrigCoord(0) reads
+are left as Elmer has them: skipping those nodes (a first version of this patch) changed the mesh motion and tripled
+the Stokes iterations (job 32884: 430/206 per step against 140/94 with Elmer's mapper from the same state), so the
+stock mapper's results for them are kept exactly; only the out-of-bounds write is removed.
 """
 import sys
 
@@ -25,11 +27,6 @@ s = open(src).read()
 k = s.index("SUBROUTINE BinaryLayerMapper()")
 e = s.index("END SUBROUTINE BinaryLayerMapper")
 body = s[k:e]
-
-a = "      ibot = BotPointer(j)\n"
-if body.count(a) != 1:
-    raise SystemExit(f"patch 07: '{a.strip()}' found {body.count(a)} times in BinaryLayerMapper (expected 1)")
-body = body.replace(a, a + "      IF( itop == 0 .OR. ibot == 0 ) CYCLE   ! ESS patch 07: not in the extruded structure\n")
 
 a = "      IF( GotUpdateVar ) UpdateVar % Values ( UpdateVar % Perm(i) ) = Coord(j) - OrigCoord(j)\n"
 if body.count(a) != 1:
