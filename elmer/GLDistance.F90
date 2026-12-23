@@ -635,6 +635,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   LOGICAL, ALLOCATABLE, SAVE :: drDec(:)        ! each row decoupled (a passive node) at the last factorisation
   REAL(KIND=dp) :: drThr, drMax, drRef, drN, drNall, drA
   INTEGER :: drI, drL
+  LOGICAL :: raOn
   INTEGER :: thrCt
   ! the SSA shelf's stress on the interface (fs_ssa_shelf = "ssa"): its strain rate at the column's base node
   TYPE(Variable_t), POINTER :: eVar, zbVar
@@ -1077,6 +1078,16 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   thrCt = ListGetInteger( Solver % Values, 'FS SSA Rebuild Min Cold Temperate Changes', Found )
   IF ( .NOT. Found ) thrCt = 1
   IF ( thrCt > 0 .AND. nct >= REAL(thrCt, dp) ) rebuild = .TRUE.
+  ! "FS SSA Rebuild All On Switch" (default True): at a switch of the full-Stokes region every rank refactorises, not
+  ! only the ranks whose own elements switched. A rank owning nodes next to elements that switched on a NEIGHBOUR rank
+  ! keeps its local matrix (its own elements unchanged) while the rows its factors are built from change (the shared
+  ! rows summed over the ranks): no local test sees it. Job 32875, switch at solve 123 (GCR 61/18 -> 150/73 per step
+  ! until a remesh): the 46-rank region around the switch, from the switch dumps (plots/stale_region_test.py), needs
+  ! 166 iterations with fresh factors and does not converge in 600 (residual stuck at 8e-2) with the factors of the
+  ! solve before (switch 1); the residual spread over many ranks. One factorisation per rank per switch.
+  raOn = ListGetLogical( Solver % Values, 'FS SSA Rebuild All On Switch', Found )
+  IF ( .NOT. Found ) raOn = .TRUE.
+  IF ( raOn .AND. swToP + swToA > 0.0_dp ) rebuild = .TRUE.
   ! "FS SSA Rebuild Drift" (default 0.05; 0: off): rebuild this rank's ILU factors when any of its coupled rows'
   ! diagonals has moved by more than this fraction since the factors were computed (the change relative to the
   ! larger of the old |a_ii| and 1e-3 x the rank's largest |a_ii|). Whatever changes the matrix (sliding as the bed
