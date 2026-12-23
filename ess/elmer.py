@@ -865,6 +865,13 @@ End
         text = self._template_text
         for k, v in subs.items():
             text = text.replace(k, v)
+        # ESS patch 07 (elmer/patch_mapper.py, jobs/build_mapper.sh): Elmer's StructuredMeshMapper wrote dS(0) and read
+        # OrigCoord(0) for nodes outside its extruded structure (heap corruption: jobs 32875-32883). Its patched build
+        # replaces it whenever it exists (ESS_ELMER_LIBDIR: from there); ESS_STOCK_MAPPER=1: Elmer's own
+        mlib = os.path.join(self._libdir or os.path.dirname(self.ess_lib), "ESSStructuredMeshMapper")
+        if os.path.exists(mlib + ".so") and not os.environ.get("ESS_STOCK_MAPPER"):
+            text = text.replace('Procedure = "StructuredMeshMapper" "StructuredMeshMapper"',
+                                f'Procedure = "{mlib}" "StructuredMeshMapper"   ! ESS patch 07')
         if self.sea_spring_dt is not None:
             text, n = re.subn(r"^Constants *\n", "Constants\n  Sea Spring Timestep Size = Real "
                               f"{self.sea_spring_dt!r}   ! [elmer] sea_spring_dt\n", text, count=1, flags=re.M)
