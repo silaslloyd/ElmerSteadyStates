@@ -358,6 +358,10 @@ if [ -n "$DT_ADAPT" ]; then export ESS_DT_ADAPT=$DT_ADAPT ESS_STEP_CHECK=1; STEP
 [ "$CHECKPOINT_EVERY" = 0 ] && CHECKPOINT_EVERY=
 [ -n "$CHECKPOINT_EVERY" ] && export ESS_CHECKPOINT_EVERY=$CHECKPOINT_EVERY && opts="$opts --add-diag Pressure" \
     && echo "  checkpoint every $CHECKPOINT_EVERY steps"
+# CHECKPOINT_KEEP_EVERY=N: also every N steps a state that is never overwritten (keep.bin_t<step>.* in the run directory;
+# jobs/restart_cold.sh JOB DT T restarts from the one at model time T)
+[ -n "$CHECKPOINT_KEEP_EVERY" ] && [ "$CHECKPOINT_KEEP_EVERY" != 0 ] && export ESS_CHECKPOINT_KEEP_EVERY=$CHECKPOINT_KEEP_EVERY \
+    && echo "  states kept every $CHECKPOINT_KEEP_EVERY steps (keep.bin_t*)"
 # the Elmer run itself has no time limit of its own here (the config's timeout, 6 h, would stop a long single run):
 # the job's wall-time limit (TL) is the limit
 export ESS_ELMER_TIMEOUT=${ELMER_TIMEOUT:-604800}

@@ -1008,6 +1008,9 @@ End
         ck = os.environ.get("ESS_CHECKPOINT_EVERY")
         if ck and int(ck) > 0:
             text = self._checkpoint_every(text, int(ck))
+        kk = os.environ.get("ESS_CHECKPOINT_KEEP_EVERY")
+        if kk and int(kk) > 0:
+            text = self._checkpoint_every(text, int(kk), keep=True)
         if os.environ.get("ESS_DT_ADAPT_HEAT"):   # the heat solve's time for the time step control
             m = re.search(r'^Solver \d+[ \t]*\n(?:(?!^End).)*?Equation = String "Homologous Temperature Equation".*?^End[ \t]*$',
                           text, re.M | re.S)
@@ -1193,7 +1196,7 @@ End
                     + "End\n")
         return text.rstrip() + "\n" + out
 
-    def _checkpoint_every(self, text, every):
+    def _checkpoint_every(self, text, every, keep=False):
         """ESS_CHECKPOINT_EVERY=N (jobs CHECKPOINT_EVERY): every N steps the state written to checkpoint.bin.* in the
         run directory (overwritten each time), as the run's final state_out.bin: a long single run that dies can be
         continued from it (periodic_test/checkpoint_state.py RUNDIR START.npz OUT.npz)"""
@@ -1209,8 +1212,13 @@ End
                           f"  Exec Intervals Offset(10) = Integer {' '.join([str(o0)] * 10)}   ! at steps N, 2N, ... "
                           "of the whole run")
         blk = blk.replace('Equation = "StateWrite"', 'Equation = "StateWriteCheckpoint"')
-        blk = re.sub(r'State File = File "[^"]*"', 'State File = File "checkpoint.bin"', blk)
-        if "checkpoint.bin" not in blk or "After Timestep" not in blk:
+        # keep (ESS_CHECKPOINT_KEEP_EVERY=N, jobs CHECKPOINT_KEEP_EVERY): a second writer every N steps whose files are
+        # never overwritten: keep.bin_t<step of this run>.<partition> (StateIO's Timestep Suffix), states to go back to
+        fn = "keep.bin" if keep else "checkpoint.bin"
+        blk = re.sub(r'State File = File "[^"]*"', f'State File = File "{fn}"', blk)
+        if keep:
+            blk = blk.replace(f'State File = File "{fn}"', f'State File = File "{fn}"\n  Timestep Suffix = Logical True')
+        if fn not in blk or "After Timestep" not in blk:
             raise ValueError("checkpoint: the StateWrite solver of the template changed")
         return text.rstrip() + "\n\n" + blk + "\n"
 

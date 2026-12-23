@@ -12,8 +12,10 @@ T0=${2:-63000}
 MESH=${3:-32864m008}
 [ -f $S ] || { echo "no $S"; exit 1; }
 echo "cold branch from $S at t = $T0 on $MESH, to ${UNTIL:-163000}, DT ${DT:-20}, outputs every ${EVERY:-50} steps"
+KEEP=$(awk -v d=${DT:-20} 'BEGIN{e = 5000 / d; if (e != int(e)) exit 1; print e}') || { echo "5000 / DT is not whole"; exit 1; }
+echo "states kept every $KEEP steps (5000 yr)"
 export ELMER_MODULE=elmerfem/2026-10-28 ELMER_PREFIX=/SCRATCH/slloyd/elmer/install6 \
-  BED=none BIND=core CHECKPOINT_EVERY=${EVERY:-50} DIAGNOSTICS=3 DT=${DT:-20} \
+  BED=none BIND=core CHECKPOINT_EVERY=${EVERY:-50} CHECKPOINT_KEEP_EVERY=$KEEP DIAGNOSTICS=3 DT=${DT:-20} \
   ESS_REMESH_CT_FRACTION=0.01 ESS_RESIDUAL_MAP=1 \
   FRICTION_HEAT=loads FS_LINTOL=1e-9 FS_SSA=10 FS_SSA_SHELF=ssa FS_SSA_UPDATE=1 GLMODE=contact \
   HEAT=1 HEAT_FOLD=1 HEAT_SOLVER=GCR:ILUT:1e-3 HEAT_TOL=5e-9 ILU_ORDER_SELECT=1 \
