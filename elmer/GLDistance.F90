@@ -626,6 +626,11 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   TYPE(Variable_t), POINTER :: gmVar
   INTEGER, ALLOCATABLE, SAVE :: prevGM(:)      ! grounded (1) / floating (-1) at the previous solve
   LOGICAL, SAVE :: gmFirst = .TRUE.
+  INTEGER, ALLOCATABLE, SAVE :: prevCT(:)      ! ColdTempMask temperate (1) / cold (-1) at the previous solve
+  LOGICAL, SAVE :: ctFirst = .TRUE.
+  TYPE(Variable_t), POINTER :: ctVar
+  REAL(KIND=dp) :: nct, nctAll
+  INTEGER :: thrCt
   ! the SSA shelf's stress on the interface (fs_ssa_shelf = "ssa"): its strain rate at the column's base node
   TYPE(Variable_t), POINTER :: eVar, zbVar
   LOGICAL :: ssaStress
@@ -990,6 +995,32 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     END DO
     gmFirst = .FALSE.
   END IF
+  ! the cold/temperate mask's changes too: a bed node switching between temperate and cold changes its sliding (the
+  ! subtemperate friction) by orders of magnitude, so its rows; the factors were built for the old one (job 32873,
+  ! the -3 K branch: the bed near the grounding line turning cold, Stokes GCR 40 -> 450 iterations with only the
+  ! grounded/active-set ranks rebuilt). Counted per node like the grounded mask, rebuilt where any happened.
+  nct = 0.0_dp
+  ctVar => VariableGet( Mesh % Variables, 'ColdTempMask' )
+  IF ( ASSOCIATED( ctVar ) ) THEN
+    IF ( .NOT. ALLOCATED( prevCT ) ) THEN
+      ALLOCATE( prevCT(nn) )
+      prevCT = 0
+      ctFirst = .TRUE.
+    END IF
+    DO i = 1, MIN( nn, SIZE(prevCT) )
+      k = 0
+      IF ( ASSOCIATED( ctVar % Perm ) ) THEN
+        IF ( i <= SIZE( ctVar % Perm ) ) k = ctVar % Perm(i)
+      ELSE
+        k = i
+      END IF
+      IF ( k <= 0 .OR. k > SIZE( ctVar % Values ) ) CYCLE
+      j = MERGE( 1, -1, ctVar % Values(k) > 0.0_dp )
+      IF ( .NOT. ctFirst .AND. j /= prevCT(i) ) nct = nct + 1.0_dp
+      prevCT(i) = j
+    END DO
+    ctFirst = .FALSE.
+  END IF
   ! rebuild on this rank only above the thresholds ("FS SSA Rebuild Min Elements", "FS SSA Rebuild Min Grounding
   ! Changes", default 1 each: any change): every rank waits for the slowest, so one rank's rebuild costs all of
   ! them its time; a few changed columns cost fewer extra iterations than an ILU4 factorisation
@@ -998,6 +1029,11 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   thrGm = ListGetInteger( Solver % Values, 'FS SSA Rebuild Min Grounding Changes', Found )
   IF ( .NOT. Found ) thrGm = 1
   rebuild = ( nchgLoc > 0.0_dp .AND. nchgLoc >= REAL(thrEl, dp) ) .OR. ( ngm > 0.0_dp .AND. ngm >= REAL(thrGm, dp) )
+  ! "FS SSA Rebuild Min Cold Temperate Changes" (default 1: any; 0: off)
+  thrCt = ListGetInteger( Solver % Values, 'FS SSA Rebuild Min Cold Temperate Changes', Found )
+  IF ( .NOT. Found ) thrCt = 1
+  IF ( thrCt > 0 .AND. nct >= REAL(thrCt, dp) ) rebuild = .TRUE.
+  nctAll = nct
   prThr = ListGetConstReal( Solver % Values, 'FS SSA Rebuild Pivot Ratio', Found )
   IF ( .NOT. Found ) prThr = 1.0e3_dp
   prN = 0.0_dp; prMax = 0.0_dp
@@ -1032,6 +1068,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   IF ( ParEnv % PEs > 1 ) THEN
     npas = ParallelReduction( npas ); nchg = ParallelReduction( nchg ); ngm = ParallelReduction( ngm )
     nreb = ParallelReduction( nreb )
+    nctAll = ParallelReduction( nct )
   END IF
   ! the active set changed on this rank: its ILU factors (kept over "Linear System Precondition Recompute"
   ! solves) were built for the old one, with the then-passive rows fixed; rebuild them for this solve (the
@@ -1189,9 +1226,9 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     essFacAge = essFacAge + 1
   END IF
   ncall = ncall + 1
-  WRITE( Message, '(A,I0,A,I0,A,I0,A,I0,A,I0)' ) 'solve ', ncall, ': passive elements ', NINT(npas), &
+  WRITE( Message, '(A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)' ) 'solve ', ncall, ': passive elements ', NINT(npas), &
       ', changed active/passive since the previous solve ', NINT(nchg), ', grounded/floating ', NINT(ngm), &
-      '; ILU factors rebuilt on ranks: ', NINT(nreb)
+      '; ILU factors rebuilt on ranks: ', NINT(nreb), '; cold/temperate changes ', NINT(nctAll)
   CALL Info( 'FSSSALinsolve', Message, Level=3 )
   IF ( ParEnv % PEs > 1 ) THEN
     parInfo => Mesh % ParallelInfo
