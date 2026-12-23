@@ -4,7 +4,7 @@ each switch dumped (FSSSALinsolve -> ResidualMap: switch<K>_rank<R>_*.bin in the
 after the switch), put back together over the ranks dumped, and compared between the switches of the run:
 
     python3 plots/switch_analysis.py RUNDIR [--switch K] [--band KM] [--log-only 1] [--per-rank 1 [--fast 1]] [--tol 1e-6]
-                                    [--its 600] [--k 2] [--top 25]
+                                    [--its 600] [--k 2] [--top 25] [--restart 250]
 --per-rank 1: each dumped rank's own block alone (small: one rank at a time), its ILU pivots and how many GMRES
 iterations it needs: the weak blocks of block Jacobi.
 --log-only 1: only the switches and Elmer's iterations around each (harmful or not), no dumps read. --band KM: only
@@ -102,7 +102,7 @@ def region(files):
     return A, A @ x, x, P, owner, dof, ranks
 
 
-def solve(A, b, owner, k, tol, its):
+def solve(A, b, owner, k, tol, its, restart=250):
     import iluk
     blocks = []
     t0 = time.time()
@@ -118,7 +118,7 @@ def solve(A, b, owner, k, tol, its):
         return out
     res = []
     AM = sla.LinearOperator(A.shape, matvec=lambda v: A @ M(v), dtype=float)
-    rst = min(its, 250)
+    rst = min(its, restart)
     try:
         y, _ = sla.gmres(AM, b, rtol=tol, restart=rst, maxiter=int(np.ceil(its / rst)), callback=res.append,
                          callback_type="pr_norm")
@@ -271,8 +271,8 @@ def main(argv):
                 print(f"   within 2 km of the switched x range, unknown {d}: {sel.sum()} rows, lone-diagonal "
                       f"{np.sum(sel & (offd == 0))}, weak |a_ii| < 1e-3 |off| {np.sum(sel & (np.abs(dg) < 1e-3 * offd))}, "
                       f"zero diagonal {np.sum(sel & (dg == 0))}")
-        n_its, res, M, tf = solve(A, b, owner, k, tol, its)
-        print(f"   block Jacobi ILU({k}) per owner rank ({tf:.0f} s to factor), GMRES: {n_its} iterations to {tol:g}"
+        n_its, res, M, tf = solve(A, b, owner, k, tol, its, int(o.get("restart", 250)))
+        print(f"   block Jacobi ILU({k}) per owner rank ({tf:.0f} s to factor), GMRES({int(o.get('restart', 250))}): {n_its} iterations to {tol:g}"
               f"{' (cap)' if n_its >= its else ''}; residual at 25/50/100/200: "
               + " ".join(f"{res[q - 1]:.1e}" for q in (25, 50, 100, 200) if q <= len(res)))
         where(A, b, M, max(1, n_its // 4), P, owner, dof, top, lone)
