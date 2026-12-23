@@ -14,6 +14,12 @@ MODULE FSSSAShared
   ! named switch<essDumpTag>; essDumpAny: on every rank, that this solve is one
   LOGICAL :: essDumpNow = .FALSE., essDumpAny = .FALSE.
   INTEGER :: essDumpTag = 0
+  ! FSSSALinsolve -> ResidualMap: this rank's Stokes ILU factors at this solve: how many solves since they were last
+  ! computed (0: computed for this solve), and whether that was a forced rebuild (active set / grounded mask /
+  ! pivot ratio) rather than the scheduled recompute; ResidualMap prints them for the rank holding the largest share
+  ! of the scaled residual (job 32864: after a harmful switch one seam rank holds 30-60 % of it)
+  INTEGER :: essFacAge = -1
+  LOGICAL :: essFacNow = .FALSE., essFacForced = .FALSE.
 END MODULE FSSSAShared
 
 
@@ -534,7 +540,7 @@ END SUBROUTINE GLDistance
 !------------------------------------------------------------------------------
 INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   USE DefUtils
-  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag
+  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag, essFacAge, essFacNow, essFacForced
   USE MeshBasics, ONLY : CommunicateParallelSystemTag
   USE ParallelUtils, ONLY : ParallelReduction
   IMPLICIT NONE
@@ -561,6 +567,7 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   LOGICAL, ALLOCATABLE, SAVE :: prevP(:)       ! passive state of each active element at the previous solve
   INTEGER, SAVE :: ncall = 0
   REAL(KIND=dp) :: npas, nchg, nchgLoc, ngm, nreb
+  INTEGER :: faNrec
   ! where the active/passive switches are (each solve with any): elements to passive / to active, their x range,
   ! footprint size, the GL distance at their nodes, their z range; the active region's x extent
   REAL(KIND=dp) :: swToP, swToA, swX0, swX1, swH0, swH1, swHs, swD0, swD1, swZ0, swZ1, acX0, acX1, swXc, swHh, swE
@@ -1154,6 +1161,18 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
     ELSE
       A % SolveCount = 0
     END IF
+  END IF
+  ! the age of this rank's factors as Elmer will use them in this solve (IterSolve: it refactorises when the factors
+  ! are missing or the inside matrix's SolveCount, before its increment, is a multiple of the recompute interval)
+  faNrec = ListGetInteger( Solver % Values, 'Linear System Precondition Recompute', Found )
+  IF ( faNrec <= 0 ) faNrec = 1
+  essFacNow = .NOT. ASSOCIATED( Mloc % ILUValues )
+  IF ( .NOT. essFacNow ) essFacNow = ( MOD( Mloc % SolveCount, faNrec ) == 0 )
+  essFacForced = rebuild
+  IF ( essFacNow ) THEN
+    essFacAge = 0
+  ELSE
+    essFacAge = essFacAge + 1
   END IF
   ncall = ncall + 1
   WRITE( Message, '(A,I0,A,I0,A,I0,A,I0,A,I0)' ) 'solve ', ncall, ': passive elements ', NINT(npas), &

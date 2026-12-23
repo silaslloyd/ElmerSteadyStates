@@ -20,7 +20,7 @@
 INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
   USE DefUtils
   USE ParallelUtils, ONLY : ParallelReduction
-  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag
+  USE FSSSAShared, ONLY : essDumpNow, essDumpAny, essDumpTag, essFacAge, essFacNow, essFacForced
   IMPLICIT NONE
   TYPE(Model_t) :: Model
   TYPE(Solver_t), TARGET :: Solver
@@ -168,6 +168,15 @@ INTEGER FUNCTION ResidualMap( Model, Solver, A, b, x, n, DOFs, Norm )
           ', of the rank (mean min max) ', lgSum / MAX(lgN, 1.0_dp), lgMin, lgMax, &
           '; own rows |b - Ax - r| max, |r| max ', rmMis, rmAbs
     END IF
+  END IF
+
+  ! the rank with the largest share of the SCALED residual (what the solver converges on) and the age of its ILU
+  ! factors (FSSSALinsolve; flow solvers only): is the rank that holds the solve back working with old factors?
+  IF ( DOFs > 1 .AND. nown > 0 .AND. smaxS > 0.0_dp .AND. shareS >= smaxS * (1.0_dp - 1.0e-12_dp) ) THEN
+    WRITE( *, '(A,A,A,I0,A,I0,A,F6.2,A,2F10.2,A,I0,A,L1,A,L1)' ) 'ResidualMap: ', TRIM(vname), ' solve ', ncall, &
+        ' rank ', ParEnv % MyPE, ' holds the largest scaled share ', 100.0_dp * shareS, ' %, centre (km) ', &
+        cx / nown / 1.0e3_dp, cy / nown / 1.0e3_dp, '; its ILU factors: age ', essFacAge, &
+        ' solves, computed for this solve ', essFacNow, ', forced rebuild ', essFacForced
   END IF
 
   rmDumpK = ListGetInteger( Solver % Values, 'Residual Map Dump Solve', Found )

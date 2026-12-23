@@ -39,6 +39,12 @@ def main(argv):
                           r"\(km, km, m\)\s+([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)", line)
             if m and "rank" not in rows[n]:
                 rows[n].update(rank=m.group(1), share=m.group(2), at=f"{m.group(5)} {m.group(6)} {m.group(7)}")
+        elif n in rows and "holds the largest scaled share" in line:
+            m = re.search(r"rank (\d+) holds the largest scaled share\s+([0-9.]+) %, centre \(km\)\s+([-0-9.]+)\s+"
+                          r"([-0-9.]+); its ILU factors: age (-?\d+) solves, computed for this solve ([TF]), forced rebuild ([TF])", line)
+            if m and "srank" not in rows[n]:
+                rows[n].update(srank=m.group(1), sat=f"{m.group(3)} {m.group(4)}", age=m.group(5), now=m.group(6),
+                               forced=m.group(7))
         elif n in rows and "scaled (as the solver sees it)" in line and "flow solution" in line:
             m = re.search(r"\|r\|/\|b\|\s+([0-9.E+-]+), largest rank share\s+([0-9.]+)", line)
             if m and "rel" not in rows[n]:
@@ -53,7 +59,9 @@ def main(argv):
         r = rows[k]
         print(f"{k:6d} {its.get(k, -1):4d}  {'SW' if k in swd else '  ':6s} {r.get('chg', ''):>5s} {r.get('gm', ''):>6s} "
               f"{r.get('reb', ''):>6s}   {r.get('rel', ''):>10s}   {r.get('rank', ''):>5s} {r.get('share', ''):>6s} "
-              f"{r.get('sshare', ''):>8s}   {r.get('at', '')}")
+              f"{r.get('sshare', ''):>8s}   {r.get('at', ''):24s}"
+              + (f"   scaled-worst rank {r['srank']} at {r['sat']}: factors age {r['age']}{' NEW' if r['now'] == 'T' else ''}"
+                 f"{' forced' if r['forced'] == 'T' else ''}" if "srank" in r else ""))
     if win is not None:
         print(f"\n--- the log of solves {win - 1} .. {win} ({len(lines)} lines, noise removed) ---")
         print("\n".join(lines))
