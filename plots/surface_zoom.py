@@ -28,6 +28,15 @@ def opt(args, name, n=1, conv=float, default=None):
     return default, args
 
 
+def mesh_tri(xm, ym):
+    """the footprint's triangles as the 3D page makes them (plots/plot_state_3d.py: Delaunay, slivers dropped, and on
+    a strip with jagged periodic sides every triangle outside the strip dropped, by the sides' own nodes); x, y in m"""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from plot_state_3d import triangles
+    i, j, k = triangles(xm, ym)
+    return np.c_[i, j, k].astype(np.int32)
+
+
 def good_triangles(X, Y, fac=2.0):
     """Delaunay of the nodes without the triangles that are not mesh: Delaunay fills the convex hull, so concave
     outlines (the jagged periodic sides, the calving front) get long thin triangles across them. A triangle is kept
@@ -72,7 +81,7 @@ def main():
         if sel.sum() < 3:
             continue
         X, Y = x[sel], y[sel]
-        tri = good_triangles(X, Y)
+        tri = mesh_tri(x[sel] * 1e3, y[sel] * 1e3)
         bnd = boundary_walls(tri)                     # the outline: vertical sides from Zs down to the base
         bn = np.unique(bnd)
         # the base node under each outline node (the same column: nearest base node)
