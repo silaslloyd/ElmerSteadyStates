@@ -674,6 +674,17 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
   ! rebuilt every solve; the log shows the ratio before and, at the next diagnostics, after)
   INTEGER, SAVE :: prLast = -1000
   INTEGER, SAVE :: swDumps = 0                ! switches dumped in this run (at most 3)
+  ! the whole-system capture (every rank's Stokes system, plots/global_system.py) at a full-Stokes switch: armed by the
+  ! file ess_capture in the work directory (../../ from the run directory; rank 0 looks, all ranks agree), at the
+  ! solve two after a switch (the next step's first solve, the plateau's level): one capture of a switch whose own
+  ! solve took over 1.6x the solve two before it (harmful: tag 102) and one of a switch that did not (harmless: tag
+  ! 101), as switch101/102_rank<R>_<call>.bin in the run directory; the file is removed after the harmful capture
+  REAL(KIND=dp), SAVE :: cpT(0:3) = 0.0_dp     ! the last four Stokes solves' real times (max over the ranks)
+  INTEGER, SAVE :: cpSw = -100                 ! the solve of the last switch
+  LOGICAL, SAVE :: cpDone(2) = .FALSE.         ! harmless, harmful captured in this run
+  REAL(KIND=dp) :: cpTl, cpOn
+  LOGICAL :: cpHarm, cpEx
+  INTEGER :: cpK, cpU
   INTEGER :: dgImax                          ! the factor row with the largest pivot/diag
   REAL(KIND=dp) :: dgT1, dgDom, dgDomMin, dgOff, dgPiv, dgPivMin, dgA, dgDz, dgDzMin, dgH, dgAsp, dgAspMax
   REAL(KIND=dp) :: dgXd(3), dgXz(3), dgXa(3)
@@ -975,6 +986,34 @@ INTEGER FUNCTION FSSSALinsolve( Model, Solver, A, b, x, n, DOFs, Norm )
         '; GL distance at their nodes (km) ', swD0/1e3, swD1/1e3, ' (cut ', Dcut/1e3, '); z (m) ', swZ0, swZ1, &
         '; active region now x (km) ', acX0/1e3, acX1/1e3, ''
     CALL Info( 'FSSSALinsolve', Message, Level=3 )
+  END IF
+  ! the whole-system capture (see the declarations): the time of the last solve (solve ncall) into the ring
+  cpTl = ListGetConstReal( Model % Simulation, 'res: linsys real time '//TRIM( GetVarName( Solver % Variable ) ), Found )
+  IF ( .NOT. Found ) cpTl = 0.0_dp
+  IF ( ParEnv % PEs > 1 ) cpTl = ParallelReduction( cpTl, 2 )
+  IF ( ncall > 0 ) cpT( MOD( ncall, 4 ) ) = cpTl
+  IF ( swToP + swToA > 0.0_dp ) cpSw = ncall + 1
+  IF ( ncall + 1 == cpSw + 2 .AND. cpSw > 2 ) THEN
+    cpOn = 0.0_dp
+    IF ( ParEnv % MyPE == 0 ) THEN
+      INQUIRE( FILE='../../ess_capture', EXIST=cpEx )
+      IF ( cpEx ) cpOn = 1.0_dp
+    END IF
+    IF ( ParEnv % PEs > 1 ) cpOn = ParallelReduction( cpOn, 2 )
+    cpHarm = cpT( MOD( cpSw, 4 ) ) > 1.6_dp * cpT( MOD( cpSw - 2, 4 ) )
+    cpK = MERGE( 2, 1, cpHarm )
+    IF ( cpOn > 0.5_dp .AND. .NOT. cpDone(cpK) ) THEN
+      cpDone(cpK) = .TRUE.
+      essDumpAny = .TRUE.; essDumpNow = .TRUE.; essDumpTag = 100 + cpK
+      WRITE( Message, '(A,I0,A,I0,A,F8.2,A,F8.2,A,I0,A)' ) 'capture: solve ', ncall + 1, ' (switch at ', cpSw, &
+          ': its solve ', cpT( MOD( cpSw, 4 ) ), ' s, two before ', cpT( MOD( cpSw - 2, 4 ) ), ' s): every rank writes switch', &
+          100 + cpK, MERGE( '_rank*.bin (harmful) ', '_rank*.bin (harmless)', cpHarm )
+      CALL Info( 'FSSSALinsolve', Message, Level=3 )
+      IF ( cpHarm .AND. ParEnv % MyPE == 0 ) THEN   ! one harmful capture is enough: disarm
+        OPEN( NEWUNIT=cpU, FILE='../../ess_capture', STATUS='OLD', IOSTAT=cpK )
+        IF ( cpK == 0 ) CLOSE( cpU, STATUS='DELETE' )
+      END IF
+    END IF
   END IF
   ! the grounded mask's changes too (contact grounding line: a node that grounds or floats changes its rows a lot,
   ! sliding against free flotation): counted like the active-set changes, ILU rebuilt where any happened
