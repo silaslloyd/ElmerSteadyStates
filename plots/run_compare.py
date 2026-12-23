@@ -215,11 +215,26 @@ def main(argv):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    nc = 3
-    nr = int(np.ceil(len(keys) / nc))
-    fig, axs = plt.subplots(nr, nc, figsize=(15, 3.6 * nr), squeeze=False)
+    # rows: the whole-domain measures first (one row), then one row per point quantity (surface elevation, speed:
+    # one column per point, in the order of --measures)
+    glob_k = [k for k in keys if not k.startswith(("zs ", "speed "))]
+    rows_k = [glob_k] if glob_k else []
+    for pre in [w for w in (o.get("measures", "grounded volume,zs,speed").split(",")) if w.strip() in ("zs", "speed")] or ["zs", "speed"]:
+        r_ = [k for k in keys if k.startswith(pre.strip() + " ")]
+        if r_:
+            rows_k.append(r_)
+    nc = max(len(r_) for r_ in rows_k)
+    nr = len(rows_k)
+    fig, axs = plt.subplots(nr, nc, figsize=(4.2 * nc, 3.4 * nr), squeeze=False)
+    cells = []
+    for i, r_ in enumerate(rows_k):
+        for j in range(nc):
+            cells.append((axs[i, j], r_[j] if j < len(r_) else None))
     styles = [dict(color="#1f77b4", marker="o", ls="-"), dict(color="#d62728", marker="^", ls="--", mfc="none")]
-    for ax, k in zip(axs.ravel(), keys):
+    for ax, k in cells:
+        if k is None:
+            ax.axis("off")
+            continue
         for (lab, ms), st in zip(series, styles):
             t = np.array([tt for tt, m in ms if k in m]) / 1e3
             v = np.array([m[k] for tt, m in ms if k in m])
@@ -237,8 +252,6 @@ def main(argv):
         ax.set_xlabel("model time (kyr)", fontsize=8)
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
-    for ax in axs.ravel()[len(keys):]:
-        ax.axis("off")
     fig.suptitle(f"{series[0][0]} vs {series[1][0]}" + (f", up to {tmax:g} yr" if tmax < 1e8 else ""), fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, 0.97])
     fig.savefig(out, dpi=120)
