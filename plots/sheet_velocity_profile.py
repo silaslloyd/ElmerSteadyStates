@@ -160,16 +160,19 @@ def main(a):
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-        fig, ax = plt.subplots(2, 1, figsize=(14, 8), sharex=True)
+        fig, ax = plt.subplots(3, 1, figsize=(14, 11), sharex=True)
         for p, r in res:
             R = np.array([row for row in r["rows"]], float)
             lab = f"t = {r['t']:g} yr"
             ax[0].plot(R[:, 0], R[:, 5], ".-", label=lab)
-            ax[1].plot(R[:, 0], R[:, 3], ".-", label=lab)
+            ax[1].plot(R[:, 0], R[:, 4], ".-", label=lab)
+            ax[2].plot(R[:, 0], R[:, 3], ".-", label=lab)
         ax[0].set_ylabel("sheet velocity |q|/h")
         ax[0].set_yscale("log")
-        ax[1].set_ylabel("sheet thickness h (m)")
-        ax[1].set_xlabel("x (km)")
+        ax[1].set_ylabel("sheet flux |q|")
+        ax[1].set_yscale("log")
+        ax[2].set_ylabel("sheet thickness h (m)")
+        ax[2].set_xlabel("x (km)")
         ax[0].set_title(f"water sheet along y = {res[0][1]['y']:.1f} km (+-{o.get('band', 1)} km)")
         ax[0].legend()
         fig.tight_layout()
