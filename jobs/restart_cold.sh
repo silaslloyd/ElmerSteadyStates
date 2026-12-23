@@ -24,7 +24,9 @@ sys.path.insert(0, ".")
 from ess.checkpoint import checkpoint_state
 from ess.statefile import load_state
 r, s, w = sys.argv[1:]
-ck = checkpoint_state(r, s, f"{w}/cold_restart_tmp.npz")
+import contextlib
+with contextlib.redirect_stdout(sys.stderr):     # its messages to the terminal, only t to the capture
+    ck = checkpoint_state(r, s, f"{w}/cold_restart_tmp.npz")
 if ck is None:
     raise SystemExit("no checkpoint")
 st = load_state(ck[0])
@@ -32,7 +34,7 @@ print(f"{ck[1]:.6g} {st.p}", file=sys.stderr)
 print(f"{ck[1]:.6g}")
 EOF
 ) || exit 1
-T0=$OUT
+T0=$(echo "$OUT" | tail -1)
 mv $W/cold_restart_tmp.npz $W/cold_restart_${T0}.npz
 echo "checkpoint at model time $T0 yr -> $W/cold_restart_${T0}.npz"
 awk -v t=$T0 'BEGIN{exit !(t > 63000 && t < 163000)}' || { echo "t = $T0 is outside the branch (63000 .. 163000)"; exit 1; }
