@@ -4,7 +4,7 @@ each switch dumped (FSSSALinsolve -> ResidualMap: switch<K>_rank<R>_*.bin in the
 after the switch), put back together over the ranks dumped, and compared between the switches of the run:
 
     python3 plots/switch_analysis.py RUNDIR [--switch K] [--band KM] [--log-only 1] [--per-rank 1 [--fast 1]] [--tol 1e-6]
-                                    [--its 600] [--k 2] [--top 25] [--restart 250]
+                                    [--its 600] [--k 2] [--top 25] [--restart 250] [--xrange X0:X1]
 --per-rank 1: each dumped rank's own block alone (small: one rank at a time), its ILU pivots and how many GMRES
 iterations it needs: the weak blocks of block Jacobi.
 --log-only 1: only the switches and Elmer's iterations around each (harmful or not), no dumps read. --band KM: only
@@ -251,6 +251,16 @@ def main(argv):
                 if np.any(mine & (d["X"] >= bx0 * 1e3) & (d["X"] <= bx1 * 1e3)):
                     keep.append(f)
             print(f"   --band {o['band']}: {len(keep)} of {len(files)} ranks own rows within x {bx0:.1f} .. {bx1:.1f} km")
+            files = keep
+        if "xrange" in o:                         # --xrange X0:X1 (km): only the ranks owning rows in that x range
+            bx0, bx1 = (float(v) for v in o["xrange"].split(":"))
+            keep = []
+            for f in files:
+                d = read(f)
+                mine = d["ow"] == d["rank"]
+                if np.any(mine & (d["X"] >= bx0 * 1e3) & (d["X"] <= bx1 * 1e3)):
+                    keep.append(f)
+            print(f"   --xrange: {len(keep)} of {len(files)} ranks own rows within x {bx0:.1f} .. {bx1:.1f} km")
             files = keep
         if "per-rank" in o:
             per_rank(files, k, tol, min(its, 400), int(o.get("top", 25)), fast=int(o.get("fast", 0)))
