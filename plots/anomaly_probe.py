@@ -38,10 +38,12 @@ def main():
     r, args = opt(args, "--r", 6.0)
     ntop, args = opt(args, "--top", 12, int)
     png, args = opt(args, "--png", None, str)
+    side, args = opt(args, "--side", "base", str)     # top: the surface nodes (rank by the surface elevation)
     files = sorted(f for a in args for f in sorted(glob.glob(a)))
     if x0 is None or y0 is None or not files:
         raise SystemExit(__doc__)
-    sheet = ("hw", "N", "phi0", "K", "melt")
+    sheet = ("hw", "N", "phi0", "K", "melt") if side == "base" else ("z",)
+    other = "top" if side == "base" else "base"
     last = None
     for f in files:
         d = np.load(f, allow_pickle=True)
@@ -49,7 +51,7 @@ def main():
         for side in ("base", "top"):
             if f"{side}_x" not in d.files:
                 continue
-        bx, by = d["base_x"].astype(float), d["base_y"].astype(float)
+        bx, by = d[f"{side}_x"].astype(float), d[f"{side}_y"].astype(float)
         if np.nanmax(bx) > 5000:        # metres
             bx, by = bx / 1e3, by / 1e3
         sel = np.hypot(bx - x0, by - y0) <= r
@@ -72,10 +74,10 @@ def main():
             return np.nanmedian(w, axis=1)
         hx, hy = bx[idx], by[idx]
         hsize = np.nanmedian(np.where(pad, np.nan, np.hypot(hx[Pc] - hx[:, None], hy[Pc] - hy[:, None])), axis=1)
-        fields = [k for k in d.files if k.startswith("base_") and k not in ("base_x", "base_y")]
-        tfields = [k for k in d.files if k.startswith("top_") and k not in ("top_x", "top_y")]
+        fields = [k for k in d.files if k.startswith(side + "_") and k not in (side + "_x", side + "_y")]
+        tfields = [k for k in d.files if k.startswith(other + "_") and k not in (other + "_x", other + "_y")]
         for it, t in enumerate(ts):
-            print(f"\n=== {f}  t = {t:g} yr: {win.sum()} base nodes within {r:g} km of ({x0:g}, {y0:g}) km; "
+            print(f"\n=== {f}  t = {t:g} yr: {win.sum()} {side} nodes within {r:g} km of ({x0:g}, {y0:g}) km; "
                   f"local mesh size {np.median(hsize[win]) * 1e3:.0f} m (min {hsize[win].min() * 1e3:.0f})")
             print(f"{'field':>14} {'min':>11} {'median':>11} {'max':>11} {'worst z':>8}  worst node (x, y km)")
             dep = {}
@@ -88,17 +90,17 @@ def main():
                 dv = v - med
                 scale = np.nanmedian(np.abs(dv[win])) + 1e-30
                 z = dv / scale
-                dep[k[5:]] = (v, med, z)
+                dep[k[len(side) + 1:]] = (v, med, z)
                 w = np.where(win)[0]
                 j = w[np.nanargmax(np.abs(z[w]))] if np.isfinite(z[w]).any() else w[0]
-                print(f"{k[5:]:>14} {np.nanmin(v[w]):11.4g} {np.nanmedian(v[w]):11.4g} {np.nanmax(v[w]):11.4g} "
+                print(f"{k[len(side) + 1:]:>14} {np.nanmin(v[w]):11.4g} {np.nanmedian(v[w]):11.4g} {np.nanmax(v[w]):11.4g} "
                       f"{z[j]:8.1f}  ({bx[idx[j]]:.3f}, {by[idx[j]]:.3f})")
             for k in tfields:
                 a = np.asarray(d[k])
                 if a.ndim != 2:
                     continue
-                tx = d["top_x"].astype(float) / (1e3 if np.nanmax(d["top_x"]) > 5000 else 1)
-                ty = d["top_y"].astype(float) / (1e3 if np.nanmax(d["top_y"]) > 5000 else 1)
+                tx = d[f"{other}_x"].astype(float) / (1e3 if np.nanmax(d[f"{other}_x"]) > 5000 else 1)
+                ty = d[f"{other}_y"].astype(float) / (1e3 if np.nanmax(d[f"{other}_y"]) > 5000 else 1)
                 s = np.hypot(tx - x0, ty - y0) <= r
                 if s.any():
                     print(f"{k:>14} {np.nanmin(a[it, s]):11.4g} {np.nanmedian(a[it, s]):11.4g} "
@@ -110,7 +112,7 @@ def main():
             zall = np.nanmax(np.abs(np.vstack([dep[k][2] for k in sh])), axis=0)
             zall[~win] = -1
             order = np.argsort(-np.nan_to_num(zall, nan=-1))[:ntop]
-            print(f"\n  top {ntop} nodes by sheet-field departure from their neighbours "
+            print(f"\n  top {ntop} nodes by {'/'.join(sh)} departure from their neighbours "
                   f"(value / neighbour median, z):")
             hdr = "".join(f"{k:>24}" for k in dep)
             print(f"  {'x km':>9} {'y km':>8} {'h m':>5} {'nbrs':>4}{hdr}")
@@ -144,8 +146,8 @@ def main():
             fig.colorbar(sc, ax=ax, shrink=0.8)
         for ax in axs.ravel()[len(ks):]:
             ax.axis("off")
-        fig.suptitle(f"{f}, t = {t:g} yr: base fields within {r:g} km of ({x0:g}, {y0:g}) km; "
-                     f"red circles: the top {len(order)} sheet departures")
+        fig.suptitle(f"{f}, t = {t:g} yr: {side} fields within {r:g} km of ({x0:g}, {y0:g}) km; "
+                     f"red circles: the top {len(order)} departures")
         fig.tight_layout()
         fig.savefig(png, dpi=110)
         print(f"\nwrote {png}")
