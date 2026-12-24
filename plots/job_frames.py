@@ -5,6 +5,7 @@ OUTBASE_seg001.npz, OUTBASE_seg002.npz, .. in time order, each with its true mod
 them all at once (one page, the mesh changing where the run remeshed):
 
     python3 plots/job_frames.py WORKDIR JOB[,JOB2,..] OUTBASE [--every N | --every-yr Y | --last N] [--t0 T0]
+        [--from T1] [--to T2]   (with --every-yr: only the multiples of Y from T1 to T2, model time)
                                 [vtu_frames options]
     python3 plots/plot_state_3d.py OUTBASE_seg*.npz ...
 
@@ -95,6 +96,16 @@ def main():
         k = rest.index("--last")
         last = max(1, int(rest[k + 1]))
         del rest[k:k + 2]
+    tlo, thi = -np.inf, np.inf                     # --from T1 --to T2 (with --every-yr): only those model times
+    for nm in ("--from", "--to"):
+        if nm in rest:
+            k = rest.index(nm)
+            v = float(rest[k + 1])
+            del rest[k:k + 2]
+            if nm == "--from":
+                tlo = v
+            else:
+                thi = v
     every = 1
     if "--every" in rest:
         k = rest.index("--every")
@@ -156,6 +167,7 @@ def main():
                 i = int(np.argmin(np.abs(tc - m)))
                 if abs(tc[i] - m) <= every_yr / 2 and (cand[i][1], cand[i][2]) not in pick:
                     pick[(cand[i][1], cand[i][2])] = (m, tc[i])
+        pick = {kn: v for kn, v in pick.items() if tlo - 1e-6 <= v[0] <= thi + 1e-6}
         for (k, n), (m, tn) in sorted(pick.items()):
             print(f"  {m:g} yr: segment {k + 1} output {n + 1} (t {tn:g} yr)")
     g0, made = 0, []
