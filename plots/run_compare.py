@@ -191,13 +191,20 @@ def main(argv):
     # measure computed so far, the point values of every point ever asked for among them; new points are added to
     # it (only they are computed), the whole-domain measures kept. Entries of the older layout (keyed by the point
     # list too) are taken over.
-    def ckey(f):
-        return f"{os.path.abspath(f)}|{os.path.getmtime(f)}|y{ymid:.1f}"
+    def ckey(f):                                  # by the file's content (size, modification time), not its name:
+        # job_frames renumbers segments and links unchanged packs in under new names (same size and mtime)
+        return f"{os.path.getsize(f)}|{os.path.getmtime(f)}|y{ymid:.1f}"
 
+    for k_ in [k_ for k_ in cache if k_.count("|") == 2 and k_.split("|")[0].startswith("/")]:   # path|mtime|y
+        pth, mt, yk = k_.split("|")
+        if os.path.exists(pth) and repr(os.path.getmtime(pth)) == mt or (os.path.exists(pth) and f"{os.path.getmtime(pth)}" == mt):
+            cache.setdefault(f"{os.path.getsize(pth)}|{mt}|{yk}", {}).update(cache[k_])
     for k_ in [k_ for k_ in cache if not k_.split("|")[-1].startswith("y") and "|" in k_]:
         parts = k_.split("|")                     # old: path|mtime|points|ymid
         if len(parts) == 4 and abs(float(parts[3]) - ymid) < 0.05:
-            nk = f"{parts[0]}|{parts[1]}|y{ymid:.1f}"
+            if not os.path.exists(parts[0]):
+                continue
+            nk = f"{os.path.getsize(parts[0])}|{parts[1]}|y{ymid:.1f}"
             ent = cache.setdefault(nk, {})
             for t, m in cache[k_].items():
                 ent.setdefault(t, {}).update(m)

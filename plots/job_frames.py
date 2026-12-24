@@ -23,6 +23,8 @@ The new segments are written under temporary names and replace the old OUTBASE_s
 job's) only at the end, so a glob never mixes sets and a download during packing still gets the old, complete set.
 """
 import glob
+import shutil
+import json
 import os
 import re
 import subprocess
@@ -177,6 +179,12 @@ def main():
         for (k, n), (m, tn) in sorted(pick.items()):
             print(f"  {m:g} yr: segment {k + 1} output {n + 1} (t {tn:g} yr)")
     g0, made = 0, []
+    ipath = f"{outbase}_index.json"                # which run / command / outputs each pack of the last call came from
+    try:
+        prev_index = json.load(open(ipath))
+    except (OSError, ValueError):
+        prev_index = {}
+    new_index = {}
     for k, ((ji, d, ts, ln), nv) in enumerate(zip(segs, counts), 1):
         if every_yr:
             keep = [n for n in range(nv) if (k - 1, n) in pick]
@@ -198,16 +206,36 @@ def main():
             # up to and including the next job's start: that job continues from this output (its own first frame
             # is a step later), so the output at the restart time is this job's
             extra = ["--tmax", repr(tmax + 1e-6)] if tmax is not None else []
-            r = subprocess.run([sys.executable, os.path.join(here, "vtu_frames.py"), d, out, "--t0", repr(ts),
-                                "--keep", ",".join(map(str, keep))] + (["--no-start"] if every_yr else []) + extra + rest)
+            cmd = ([sys.executable, os.path.join(here, "vtu_frames.py"), d, out, "--t0", repr(ts),
+                    "--keep", ",".join(map(str, keep))] + (["--no-start"] if every_yr else []) + extra + rest)
+            # reuse: a pack of the previous call made with the same command from the same, unchanged outputs (the run
+            # directory's newest output file) is linked in, not packed again (a running job adds outputs only to
+            # its newest run: every other segment is unchanged)
+            vt = glob.glob(os.path.join(d, "base_t*.pvtu")) + glob.glob(os.path.join(d, "surface_t*.pvtu"))
+            rkey = json.dumps([os.path.abspath(d), cmd[4:], max((os.path.getmtime(v) for v in vt), default=0.0)])
+            hit = next((old for old, k_ in prev_index.items() if k_ == rkey and os.path.exists(old)), None)
+            if hit is not None:
+                if os.path.exists(out):
+                    os.remove(out)
+                try:
+                    os.link(hit, out)
+                except OSError:
+                    shutil.copyfile(hit, out)
+                print(f"  unchanged since the last pack: {os.path.basename(hit)} reused")
+                made.append(out)
+                new_index[out[:-len(".part.npz")]] = rkey
+                continue
+            r = subprocess.run(cmd)
             if r.returncode == 0:
                 made.append(out)
+                new_index[out[:-len(".part.npz")]] = rkey
     final = [m[:-len(".part.npz")] for m in made]
     for old in glob.glob(f"{outbase}_seg*.npz"):     # the old set (also another job's), then the new one in place
         if old not in made:
             os.remove(old)
     for m, f in zip(made, final):
         os.replace(m, f)
+    json.dump(new_index, open(ipath, "w"))
     print("packed: " + " ".join(final))
 
 
