@@ -4,10 +4,11 @@ drawn on the model's own triangles (no regridding, so 10 m elements show as they
 across the frames, the grounding line (red) and the cold/temperate transition of the grounded bed (magenta) on every
 panel.
 
-    python3 plots/zoom_panels.py FRAMES.npz [FRAMES2.npz ..] OUT.png --x XMIN XMAX [--y YMIN YMAX] [--mesh]
+    python3 plots/zoom_panels.py FRAMES.npz [FRAMES2.npz ..] OUT.png|OUT.html --x XMIN XMAX [--y YMIN YMAX] [--mesh]
                                  [--fields zsa,speed,ub,Tb,hw,melt,ct] [--width-px 1900] [--height-px 1000]
 
-Every frame of the files, in time order. --y default: the cold/temperate transition inside the x window +- 1 km (the
+OUT.html: a page with a slider (and the arrow keys) over the frames, one row of fields per frame, the same colour
+limits in every frame. Every frame of the files, in time order. --y default: the cold/temperate transition inside the x window +- 1 km (the
 fine region), else the whole width. Fields: zsa surface elevation minus its mean across the strip at each x (m),
 speed surface speed (m/yr), ub basal speed, Tb basal temperature (deg C), hw water sheet (m), melt (m/yr; red
 freeze-on, white 0, blue melt), ct cold (blue) / temperate (red) bed. --mesh: the triangle edges drawn thinly on top.
@@ -42,9 +43,11 @@ def main():
     args, hpx = opt(args, "--height-px", default=1000.0)
     mesh = "--mesh" in args
     args = [a for a in args if a != "--mesh"]
+    html = out_is_html = None
     if len(args) < 2 or xwin is None:
         sys.exit(__doc__)
     paths, out = args[:-1], args[-1]
+    html = out.endswith(".html")        # a page with a slider over the frames (one row of fields per frame)
     fields = fields.split(",")
     frames = []
     for p in paths:
@@ -104,7 +107,7 @@ def main():
     import matplotlib.pyplot as plt
     from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm, Normalize, ListedColormap
     from matplotlib.tri import Triangulation
-    nr, nc = len(data), len(fields)
+    nr, nc = (1 if html else len(data)), len(fields)
     # panel size: the window's aspect, as large as the screen allows (labels and colour bars around)
     asp = (y1 - y0) / (x1 - x0)
     pw = (wpx - 80) / nc - 70
@@ -114,7 +117,6 @@ def main():
         pw = ph / asp
     W, H = nc * (pw + 70) + 80, nr * (ph + 60) + 60
     dpi = 100
-    fig = plt.figure(figsize=(W / dpi, H / dpi), dpi=dpi)
     # shared colour limits per field, from the window
     lims = {}
     for f in fields:
@@ -129,7 +131,12 @@ def main():
         if not len(v):
             v = np.array([0.0])
         lims[f] = (float(np.percentile(v, 2)), float(np.percentile(v, 98)))
-    for r, (t, xb, yb, gm, d, lab) in enumerate(data):
+    imgs = []
+    fig = None
+    for r0, (t, xb, yb, gm, d, lab) in enumerate(data):
+        if fig is None:
+            fig = plt.figure(figsize=(W / dpi, H / dpi), dpi=dpi)
+        r = 0 if html else r0
         i, j, k = P3.triangles(xb * 1e3, yb * 1e3)
         tri = np.c_[i, j, k]
         cx, cy = xb[tri].mean(1), yb[tri].mean(1)
@@ -171,20 +178,49 @@ def main():
             ax.set_ylim(y0, y1)
             ax.set_aspect("equal")
             ax.tick_params(labelsize=7)
-            if r == nr - 1:
+            if r == nr - 1 or html:
                 ax.set_xlabel("x (km)", fontsize=8)
             if c == 0:
                 ax.set_ylabel(f"t {t:.0f} yr\ny (km)", fontsize=8)
             if r == 0:
                 ax.set_title(NAMES.get(f, f), fontsize=9)
+            if html and c == 0:
+                fig.suptitle(f"t {t:.0f} yr", fontsize=11, x=0.02, ha="left")
             if f != "ct":
                 cax = fig.add_axes([(left + pw + 4) / W, bottom / H, 8 / W, ph / H])
                 cb = fig.colorbar(pc, cax=cax)
                 cb.ax.tick_params(labelsize=6)
                 cb.formatter.set_useOffset(False)
                 cb.update_ticks()
-    fig.savefig(out, dpi=dpi)
-    print(f"wrote {out}: {int(W)} x {int(H)} px")
+        if html:
+            import base64
+            import io
+            buf = io.BytesIO()
+            fig.savefig(buf, dpi=dpi, format="png")
+            plt.close(fig)
+            fig = None
+            imgs.append((t, base64.b64encode(buf.getvalue()).decode()))
+            print(f"  frame t {t:.0f} drawn")
+    if not html:
+        fig.savefig(out, dpi=dpi)
+        print(f"wrote {out}: {int(W)} x {int(H)} px")
+        return
+    opts = "".join(f'<img id="f{n}" src="data:image/png;base64,{b}" style="display:{"block" if n == 0 else "none"};'
+                   f'max-width:100%;height:auto">' for n, (t, b) in enumerate(imgs))
+    times = ",".join(f"{t:.0f}" for t, _ in imgs)
+    page = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{os.path.basename(out)}</title></head>
+<body style="margin:8px;font-family:sans-serif">
+<div><input type="range" id="s" min="0" max="{len(imgs) - 1}" value="0" step="1" style="width:60%">
+<span id="lab"></span></div>{opts}
+<script>
+const T=[{times}];const s=document.getElementById('s');const lab=document.getElementById('lab');let cur=0;
+function show(n){{document.getElementById('f'+cur).style.display='none';document.getElementById('f'+n).style.display='block';
+cur=n;lab.textContent='t '+T[n]+' yr ('+(n+1)+' of '+T.length+')';}}
+s.oninput=()=>show(+s.value);document.addEventListener('keydown',e=>{{if(e.key==='ArrowRight'&&cur<T.length-1){{s.value=cur+1;show(cur+1);}}
+if(e.key==='ArrowLeft'&&cur>0){{s.value=cur-1;show(cur-1);}}}});show(0);
+</script></body></html>"""
+    open(out, "w").write(page)
+    print(f"wrote {out}: {len(imgs)} frames, {os.path.getsize(out) / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":
