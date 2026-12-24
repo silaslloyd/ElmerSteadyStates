@@ -214,7 +214,8 @@ CONTAINS
   SUBROUTINE ApplyOverrides( Model )
     TYPE(Model_t) :: Model
     CHARACTER(LEN=1024) :: line, sec, kw, rhs, typ, val, nm
-    INTEGER :: u, ios, ic, ie, is, k, ival, nok, nbad
+    INTEGER :: u, ios, ic, ie, is, k, ival, nok, nbad, na
+    INTEGER :: iarr(100)
     REAL(KIND=dp) :: rval
     LOGICAL :: ex, lval, done
     TYPE(ValueList_t), POINTER :: L
@@ -270,6 +271,16 @@ CONTAINS
         READ( val, *, IOSTAT=ios ) rval
         IF ( ios /= 0 ) THEN; CALL Report( 'bad real: '//TRIM(line), .FALSE., nok, nbad ); CYCLE; END IF
         CALL ListAddConstReal( L, TRIM(kw), rval )
+      CASE ( 'integerarray' )                            ! e.g. Exec Intervals (one per Timestep Interval)
+        na = 0
+        DO
+          READ( val, *, IOSTAT=ios ) iarr(1:na+1)
+          IF ( ios /= 0 .OR. na >= 99 ) EXIT
+          na = na + 1
+        END DO
+        IF ( na == 0 ) THEN; CALL Report( 'bad integer array: '//TRIM(line), .FALSE., nok, nbad ); CYCLE; END IF
+        READ( val, * ) iarr(1:na)
+        CALL ListAddIntegerArray( L, TRIM(kw), na, iarr(1:na) )
       CASE ( 'logical' )
         val = ess_lower( val )
         lval = ( val(1:1) == 't' .OR. val(1:2) == '.t' )
@@ -277,7 +288,7 @@ CONTAINS
       CASE ( 'string' )
         CALL ListAddString( L, TRIM(kw), TRIM(val) )
       CASE DEFAULT
-        CALL Report( 'type must be Integer, Real, Logical or String: '//TRIM(line), .FALSE., nok, nbad ); CYCLE
+        CALL Report( 'type must be Integer, IntegerArray, Real, Logical or String: '//TRIM(line), .FALSE., nok, nbad ); CYCLE
       END SELECT
       CALL Report( 'applied: '//TRIM(line), .TRUE., nok, nbad )
     END DO

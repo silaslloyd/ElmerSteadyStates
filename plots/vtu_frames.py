@@ -103,13 +103,40 @@ def output_steps(rundir):
         return None
     ex = [int(v) for v in m.group(1).split()]
     off = [int(v) for v in m.group(2).split()]
+    ex2, off2 = _override_vtu(rundir)          # elmer_overrides.txt: applied at the end of step 1, so from step 2
     out, t = [], 0
     for i, c in enumerate(counts):
         for _ in range(c):
             t += 1
-            if ex[i] > 0 and (t - 1 - off[i]) % ex[i] == 0:
+            e_ = ex2[min(i, len(ex2) - 1)] if (ex2 and t >= 2) else ex[i]
+            o_ = off2[min(i, len(off2) - 1)] if (off2 and t >= 2) else off[i]
+            if e_ > 0 and (t - 1 - o_) % e_ == 0:
                 out.append(t)
     return out
+
+
+def _override_vtu(rundir):
+    """the vtu base solver's Exec Intervals / Offset as elmer_overrides.txt set them in this run (RemeshTrigger logs
+    each line it applied, at the end of step 1), or (None, None)"""
+    import subprocess
+    log = os.path.join(rundir, "elmer.log")
+    if not os.path.exists(log):
+        return None, None
+    try:
+        r = subprocess.run(["grep", "-m", "50", "ESS overrides", log], capture_output=True, text=True, timeout=60)
+    except Exception:
+        return None, None
+    ex2 = off2 = None
+    for ln in r.stdout.splitlines():
+        mm = re.search(r'applied: vtu base\s*:\s*Exec Intervals( Offset)?\s*=\s*Integer(?:Array)?\s+([\d\s]+)', ln,
+                       re.I)
+        if mm:
+            v = [int(a) for a in mm.group(2).split()]
+            if mm.group(1):
+                off2 = v
+            else:
+                ex2 = v
+    return ex2, off2
 
 
 def surface(path):
