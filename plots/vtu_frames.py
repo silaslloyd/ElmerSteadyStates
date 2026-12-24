@@ -94,9 +94,15 @@ def output_steps(rundir):
     intervals (ESS_VTU_FIRST: every F for the first N0 steps, then every N)"""
     sif = open(os.path.join(rundir, "run.sif")).read()
     m = re.search(r"Timestep Intervals\((\d+)\)\s*=\s*Integer\s+([\d\s]+?)\n", sif)
-    if not m:
-        return None
-    counts = [int(v) for v in m.group(2).split()]
+    if m:
+        counts = [int(v) for v in m.group(2).split()]
+    else:
+        # one timestep interval ("Timestep Intervals = N"): the uniform rule, unless elmer_overrides.txt changed the
+        # vtu interval in this run (then the schedule from the overrides)
+        m1 = re.search(r"Timestep Intervals\s*=\s*(?:Integer\s+)?(\d+)", sif)
+        if not m1 or _override_vtu(rundir) == (None, None):
+            return None
+        counts = [int(m1.group(1))]
     m = re.search(r'Exec Intervals\(\d+\)\s*=\s*Integer\s+([\d\s]+?)\s*(?:!.*)?\n\s*Exec Intervals Offset\(\d+\)\s*='
                   r'\s*Integer\s+([\d\s]+?)\s*(?:!.*)?\n\s*Equation = "vtu base"', sif)
     if not m:
