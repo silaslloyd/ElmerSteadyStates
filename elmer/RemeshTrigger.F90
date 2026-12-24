@@ -52,6 +52,9 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
   Mesh => GetMesh()
   nn = Mesh % NumberOfNodes
   nCalls = nCalls + 1
+  ! ESS overrides: at the first call of each Elmer run (i.e. after every remesh), the file elmer_overrides.txt in the
+  ! work directory (../../ from the run directory) is read and its keywords set (see ApplyOverrides)
+  IF ( nCalls == 1 ) CALL ApplyOverrides( Model )
   dVar => VariableGet( Mesh % Variables, 'Remesh Distance', ThisOnly = .TRUE. )
   gmVar => VariableGet( Mesh % Variables, 'GroundedMask' )
   ctVar => VariableGet( Mesh % Variables, 'ColdTempMask' )
@@ -197,6 +200,107 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
   DEALLOCATE( isTr, seen )
 
 CONTAINS
+
+  !> ESS overrides of a running job's sif, applied at the first step of every Elmer run (after every remesh). The file
+  !> ../../elmer_overrides.txt (the work directory, e.g. work/coarse_rect_gl549/elmer_overrides.txt), one per line:
+  !>     SECTION : Keyword Name = Type value
+  !> SECTION: "simulation", or a solver, matched (any case) against its Equation name or its variable's name, e.g.
+  !> "sheet solver water sheet thickness"; Type: Integer, Real, Logical, String. Lines starting with ! or # and empty
+  !> lines are skipped. Every rank reads the file (once per run); rank 0 logs each line applied or refused. The
+  !> keyword then is as if in the sif from this point on (a solver reads most keywords every call; a few it keeps
+  !> from its first call). Not the driver's own settings (dt, output / checkpoint cadence, end time).
+  SUBROUTINE ApplyOverrides( Model )
+    TYPE(Model_t) :: Model
+    CHARACTER(LEN=1024) :: line, sec, kw, rhs, typ, val, nm
+    INTEGER :: u, ios, ic, ie, is, k, ival, nok, nbad
+    REAL(KIND=dp) :: rval
+    LOGICAL :: ex, lval, done
+    TYPE(ValueList_t), POINTER :: L
+    CHARACTER(LEN=*), PARAMETER :: fn = '../../elmer_overrides.txt'
+    INQUIRE( FILE=fn, EXIST=ex )
+    IF ( .NOT. ex ) RETURN
+    nok = 0; nbad = 0
+    OPEN( NEWUNIT=u, FILE=fn, STATUS='OLD', ACTION='READ', IOSTAT=ios )
+    IF ( ios /= 0 ) RETURN
+    DO
+      READ( u, '(A)', IOSTAT=ios ) line
+      IF ( ios /= 0 ) EXIT
+      line = ADJUSTL( line )
+      IF ( LEN_TRIM( line ) == 0 ) CYCLE
+      IF ( line(1:1) == '!' .OR. line(1:1) == '#' ) CYCLE
+      ic = INDEX( line, ':' ); ie = INDEX( line, '=' )
+      IF ( ic < 2 .OR. ie < ic + 2 ) THEN
+        CALL Report( 'not SECTION : Keyword = Type value: '//TRIM(line), .FALSE., nok, nbad ); CYCLE
+      END IF
+      sec = ADJUSTL( ess_lower( line(1:ic-1) ) )
+      kw = ADJUSTL( line(ic+1:ie-1) )
+      rhs = ADJUSTL( line(ie+1:) )
+      is = INDEX( TRIM(rhs), ' ' )
+      IF ( is < 2 ) THEN
+        CALL Report( 'no type and value: '//TRIM(line), .FALSE., nok, nbad ); CYCLE
+      END IF
+      typ = ess_lower( rhs(1:is-1) ); val = ADJUSTL( rhs(is+1:) )
+      NULLIFY( L )
+      IF ( TRIM(sec) == 'simulation' ) THEN
+        L => Model % Simulation
+      ELSE
+        DO k = 1, Model % NumberOfSolvers
+          nm = ess_lower( ListGetString( Model % Solvers(k) % Values, 'Equation', done ) )
+          IF ( done .AND. TRIM(nm) == TRIM(sec) ) THEN
+            L => Model % Solvers(k) % Values; EXIT
+          END IF
+          IF ( ASSOCIATED( Model % Solvers(k) % Variable ) ) THEN
+            IF ( TRIM( ess_lower( Model % Solvers(k) % Variable % Name ) ) == TRIM(sec) ) THEN
+              L => Model % Solvers(k) % Values; EXIT
+            END IF
+          END IF
+        END DO
+      END IF
+      IF ( .NOT. ASSOCIATED( L ) ) THEN
+        CALL Report( 'no such section (Equation or variable name): '//TRIM(line), .FALSE., nok, nbad ); CYCLE
+      END IF
+      SELECT CASE ( TRIM(typ) )
+      CASE ( 'integer' )
+        READ( val, *, IOSTAT=ios ) ival
+        IF ( ios /= 0 ) THEN; CALL Report( 'bad integer: '//TRIM(line), .FALSE., nok, nbad ); CYCLE; END IF
+        CALL ListAddInteger( L, TRIM(kw), ival )
+      CASE ( 'real' )
+        READ( val, *, IOSTAT=ios ) rval
+        IF ( ios /= 0 ) THEN; CALL Report( 'bad real: '//TRIM(line), .FALSE., nok, nbad ); CYCLE; END IF
+        CALL ListAddConstReal( L, TRIM(kw), rval )
+      CASE ( 'logical' )
+        val = ess_lower( val )
+        lval = ( val(1:1) == 't' .OR. val(1:2) == '.t' )
+        CALL ListAddLogical( L, TRIM(kw), lval )
+      CASE ( 'string' )
+        CALL ListAddString( L, TRIM(kw), TRIM(val) )
+      CASE DEFAULT
+        CALL Report( 'type must be Integer, Real, Logical or String: '//TRIM(line), .FALSE., nok, nbad ); CYCLE
+      END SELECT
+      CALL Report( 'applied: '//TRIM(line), .TRUE., nok, nbad )
+    END DO
+    CLOSE( u )
+    WRITE( Message, '(A,I0,A,I0,A)' ) 'elmer_overrides.txt: ', nok, ' applied, ', nbad, ' refused'
+    CALL Info( 'ESS overrides', Message, Level=1 )
+  END SUBROUTINE ApplyOverrides
+
+  SUBROUTINE Report( txt, ok, nok, nbad )
+    CHARACTER(*) :: txt
+    LOGICAL :: ok
+    INTEGER :: nok, nbad
+    IF ( ok ) THEN; nok = nok + 1; ELSE; nbad = nbad + 1; END IF
+    CALL Info( 'ESS overrides', txt(1:MIN(LEN(txt), 500)), Level=1 )
+  END SUBROUTINE Report
+
+  FUNCTION ess_lower( a ) RESULT( b )
+    CHARACTER(*) :: a
+    CHARACTER(LEN=LEN(a)) :: b
+    INTEGER :: q
+    b = a
+    DO q = 1, LEN(a)
+      IF ( b(q:q) >= 'A' .AND. b(q:q) <= 'Z' ) b(q:q) = ACHAR( IACHAR( b(q:q) ) + 32 )
+    END DO
+  END FUNCTION ess_lower
 
   FUNCTION own( m ) RESULT( o )
     INTEGER :: m

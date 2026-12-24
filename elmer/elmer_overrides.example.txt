@@ -1,0 +1,7 @@
+# ESS overrides for a running job: copy to work/<case>/elmer_overrides.txt. Read by RemeshTrigger at the first step
+# of every Elmer run (i.e. after every remesh; touch remesh_now in the work directory to apply now).
+#   SECTION : Keyword Name = Type value
+# SECTION: simulation, or a solver's Equation name or its variable's name (any case). Type: Integer Real Logical String.
+# Lines starting with # or ! are skipped. Not for dt, output/checkpoint cadence or end time (the driver owns those).
+# sheet solver water sheet thickness : Nonlinear System Max Iterations = Integer 500
+# sheet solver water sheet thickness : Maximum Water Sheet Thickness = Real 1.0
