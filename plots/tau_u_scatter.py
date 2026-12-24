@@ -169,7 +169,7 @@ def main():
         if thi_ - tlo_ < 1e-6:
             tlo_ = thi_ - 1e-3
         print(f"colour: T_b - T_m {tlo_:.3f} .. {thi_:.3f} K (data min {float(Ts.min()):.3f})")
-        cdict = dict(color=Ts, colorscale="RdBu", reversescale=False, cmin=tlo_, cmax=thi_, colorbar=dict(title="T_b - T_m (K)"))
+        cdict = dict(color=Ts, colorscale="RdBu_r", reversescale=False, cmin=tlo_, cmax=thi_, colorbar=dict(title="T_b - T_m (K)"))
     else:
         raise SystemExit("--color T | x | y")
     q = ts_ * 1e3 * us / YR * 1e3                                                     # frictional heat, mW/m^2

@@ -338,7 +338,7 @@ def main():
         TLO = THI - 1e-3
     rngs["T"] = (TLO, THI)
     print(f"colour: T_b - T_m {TLO:.3f} .. {THI:.3f} K (data min {float(_allT.min()):.3f})")
-    cols = {"x": ("Viridis", "x (km)"), "y": ("Twilight", "y (km)"), "T": ("RdBu", "T_b - T_m (K)")}
+    cols = {"x": ("Viridis", "x (km)"), "y": ("Twilight", "y (km)"), "T": ("RdBu_r", "T_b - T_m (K)")}
 
     def cval(d):
         return np.maximum(d["T"], TLO) if csel == "T" else d[csel]
@@ -402,7 +402,7 @@ def main():
         def mesh(d, first=False):
             kw = dict(x=r4(L(d["u"])), y=r4(L(d["tau"])), z=r4(zof(d)), intensity=r4(np.maximum(np.asarray(d["T"])[keep], TLO)))
             if first:
-                kw.update(i=tr_[:, 0], j=tr_[:, 1], k=tr_[:, 2], colorscale="RdBu", cmin=TLO, cmax=THI,
+                kw.update(i=tr_[:, 0], j=tr_[:, 1], k=tr_[:, 2], colorscale="RdBu_r", cmin=TLO, cmax=THI,
                           colorbar=dict(title="T_b - T_m (K)"), name="bed surface", showscale=True, flatshading=False,
                           lighting=dict(ambient=0.7, diffuse=0.5, specular=0.1), hoverinfo="skip")
             return go.Mesh3d(**kw)
@@ -465,7 +465,7 @@ def main():
             def trail(t_):
                 X_, Y_, Z_, C_ = paths(t_, True)
                 return go.Scatter3d(x=X_, y=Y_, z=Z_, mode="lines", name="trajectories up to t", hoverinfo="skip",
-                                    line=dict(color=C_, colorscale="RdBu", cmin=TLO, cmax=THI, width=3))
+                                    line=dict(color=C_, colorscale="RdBu_r", cmin=TLO, cmax=THI, width=3))
             traces.append(trail(d0["t"]))
             upd.append(len(traces) - 1)
         n3d = len(traces)                         # traces 0 .. n3d-1: the 3D view; the last: its 2D twin (tau against u)
