@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""A zoomed window of a run's frames as an interactive plotly page: one large map you can zoom and pan, a drop-down
-for the field and a slider (time) over the frames. Drawn on the model's own triangles (flat Mesh3d seen from above,
-orthographic; the values interpolated across each triangle), so 10 m elements show as they are; the grounding line
+"""A zoomed window of a run's frames as an interactive 2D plotly page: one large map you can zoom into, a drop-down
+for the field and a slider (time) over the frames. Each map drawn on the model's own triangles into an image
+of --res km pixels (default 0.005: 5 m, so the 10 m elements show), shown on zoomable 2D axes; the grounding line
 (red) and the cold/temperate transition of the grounded bed (magenta) on top; the same colour limits in every frame.
 
     python3 plots/zoom_plotly.py FRAMES.npz [FRAMES2.npz ..] OUT.html --x XMIN XMAX [--y YMIN YMAX]
-                                 [--fields zsa,speed,ub,Tb,hw,melt,ct]
+                                 [--fields zsa,speed,ub,Tb,hw,melt,ct] [--res KM]
 
 Every frame of the files, in time order; frames on another mesh than the first are left out (named). --y default: the
 cold/temperate transition inside the x window +- 1 km. Fields as plots/zoom_panels.py: zsa surface elevation minus
 its mean across the strip at each x (m), speed surface speed, ub basal speed (m/yr), Tb basal temperature (deg C), hw
 water sheet (m), melt (m/yr; red freeze-on, white 0, blue melt), ct cold (blue) / temperate (red).
-Drag: pan; scroll: zoom; double-click: reset.
+Drag a box: zoom; double-click: reset.
 """
 import os
 import sys
@@ -58,6 +58,7 @@ def main():
     args, xwin = opt(args, "--x", n=2)
     args, ywin = opt(args, "--y", n=2)
     args, fields = opt(args, "--fields", conv=str, default="zsa,speed,ub,Tb,hw,melt,ct")
+    args, res = opt(args, "--res", default=0.005)
     if len(args) < 2 or xwin is None:
         sys.exit(__doc__)
     paths, out = args[:-1], args[-1]
@@ -95,79 +96,103 @@ def main():
           f"{len(data)} frames: " + ", ".join(f"{f[0]:.0f}" for f in data))
 
     import plotly.graph_objects as go
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap, ListedColormap, Normalize, TwoSlopeNorm
+    from matplotlib.tri import Triangulation
+    import base64
+    import io
+    from PIL import Image
+    # each field of each frame drawn on the model's triangles (gouraud) into an image of --res km pixels, shown as a
+    # plotly image on 2D axes (PNG: a fraction of the size of the raw maps)
+    nx, ny = int(round((x1 - x0) / res)), int(round((y1 - y0) / res))
+    Tr = Triangulation(xs.astype(float), ys_.astype(float), T)
     lims = {}
     for f in fields:
         v = np.concatenate([d[f][used] for *_, d in data])
         v = v[np.isfinite(v)]
         lims[f] = (float(np.percentile(v, 2)), float(np.percentile(v, 98))) if len(v) else (0.0, 1.0)
 
-    def val(d, f):
-        v = d[f][used]
-        if f == "ct":
-            v = np.where(v > 0, 1.0, 0.0)
-        return np.nan_to_num(v, nan=lims[f][0]).astype(np.float32)
-
-    def style(f):
+    def cmap_norm(f):
         lo, hi = lims[f]
         if f == "melt":
             m_ = max(abs(lo), abs(hi), 1e-9)
-            return dict(colorscale="RdBu", cmin=-m_, cmax=m_)
+            return (LinearSegmentedColormap.from_list("melt", ["#b2182b", "#ffffff", "#08306b"]), Normalize(-m_, m_),
+                    [[0, "#b2182b"], [0.5, "#ffffff"], [1, "#08306b"]])
         if f == "zsa":
             m_ = max(abs(lo), abs(hi), 1e-9)
-            return dict(colorscale="RdBu", reversescale=True, cmin=-m_, cmax=m_)
+            return plt.get_cmap("RdBu_r"), Normalize(-m_, m_), "RdBu_r"
         if f == "ct":
-            return dict(colorscale=[[0, "#4a7bd0"], [0.5, "#4a7bd0"], [0.5, "#d04a4a"], [1, "#d04a4a"]], cmin=0, cmax=1,
-                        showscale=False)
-        return dict(colorscale="Viridis", cmin=lo, cmax=hi if hi > lo else lo + 1e-9)
+            return ListedColormap(["#4a7bd0", "#d04a4a"]), Normalize(0, 1), None
+        return plt.get_cmap("viridis"), Normalize(lo, hi if hi > lo else lo + 1e-9), "Viridis"
+
+    def image(d, f):
+        v = d[f][used].astype(float)
+        cm, nm, _ = cmap_norm(f)
+        fig_ = plt.figure(figsize=(nx / 100, ny / 100), dpi=100)
+        ax = fig_.add_axes([0, 0, 1, 1])
+        ax.set_axis_off()
+        ax.set_xlim(x0, x1)
+        ax.set_ylim(y0, y1)
+        if f == "ct":
+            ax.tripcolor(Tr, np.where(v > 0, 1.0, 0.0), shading="flat", cmap=cm, norm=nm, antialiased=False)
+        else:
+            ax.tripcolor(Tr, np.nan_to_num(v, nan=nm.vmin), shading="gouraud", cmap=cm, norm=nm)
+        fig_.canvas.draw()
+        a_ = np.asarray(fig_.canvas.buffer_rgba())[:, :, :3]
+        plt.close(fig_)
+        buf = io.BytesIO()
+        Image.fromarray(a_[::-1].copy()).save(buf, format="PNG")      # bottom row first: y up
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
     def lines(gm, d):
         zs0 = [np.zeros(len(used))]
         out = []
-        for fld, lev, col in ((gm, 0.0, "red"), (None, 0.0, "magenta")):
-            if gm is None:
-                out.append(([], []))
-                continue
-            f_ = gm[used] if fld is not None else np.where(gm[used] > -0.5, np.nan_to_num(d["ct"][used], nan=-1.0),
-                                                            np.nan)
-            seg = P3.contour(X[used], Y[used], f_, lev, zs0)
+        if gm is None:
+            return [([], []), ([], [])]
+        for f_ in (gm[used], np.where(gm[used] > -0.5, np.nan_to_num(d["ct"][used], nan=-1.0), np.nan)):
+            seg = P3.contour(X[used], Y[used], f_, 0.0, zs0)
             out.append((seg[0], seg[1]))
         return out
     t, _, _, gm, d = data[-1]
     traces = []
     for n, f in enumerate(fields):
-        traces.append(go.Mesh3d(x=xs, y=ys_, z=np.zeros(len(xs), np.float32), i=T[:, 0], j=T[:, 1], k=T[:, 2],
-                                intensity=val(d, f), intensitymode="vertex", flatshading=True, visible=(n == 0),
-                                lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0), hoverinfo="skip",
-                                colorbar=dict(title=NAMES.get(f, f), len=0.8), name=f, **style(f)))
+        traces.append(go.Image(source=image(d, f), x0=x0 + res / 2, dx=res, y0=y0 + res / 2, dy=res,
+                               visible=(n == 0), hoverinfo="skip", name=f))
+    for n, f in enumerate(fields):                         # the colour bars (one per field, shown with it)
+        cm, nm, cs = cmap_norm(f)
+        traces.append(go.Scatter(x=[None], y=[None], mode="markers", visible=(n == 0), showlegend=False,
+                                 hoverinfo="skip",
+                                 marker=dict(colorscale=cs or "Viridis", cmin=nm.vmin, cmax=nm.vmax, color=[nm.vmin],
+                                             showscale=cs is not None, colorbar=dict(title=NAMES.get(f, f), len=0.8))))
     for (lx, ly), col in zip(lines(gm, d), ("red", "magenta")):
-        traces.append(go.Scatter3d(x=lx, y=ly, z=[0.0 if v is not None else None for v in lx], mode="lines",
-                                   line=dict(color=col, width=3), hoverinfo="skip", showlegend=False))
+        traces.append(go.Scattergl(x=lx, y=ly, mode="lines", line=dict(color=col, width=1.5), hoverinfo="skip",
+                                   showlegend=False))
     nt = len(traces)
+    nf = len(fields)
     frames = []
     for t, _, _, gm, d in data:
-        fd = [go.Mesh3d(intensity=val(d, f)) for f in fields]
+        fd = [go.Image(source=image(d, f)) for f in fields] + [go.Scatter() for f in fields]
         for lx, ly in lines(gm, d):
-            fd.append(go.Scatter3d(x=lx, y=ly, z=[0.0 if v is not None else None for v in lx]))
+            fd.append(go.Scattergl(x=lx, y=ly))
         frames.append(go.Frame(data=fd, traces=list(range(nt)), name=f"{t:.0f}"))
+        print(f"  frame t {t:.0f}")
     fig = go.Figure(data=traces, frames=frames)
-    nf = len(fields)
     buttons = [dict(label=NAMES.get(f, f), method="restyle",
-                    args=[{"visible": [m == n for m in range(nf)] + [True, True]}]) for n, f in enumerate(fields)]
+                    args=[{"visible": [m == n for m in range(nf)] * 2 + [True, True]}]) for n, f in enumerate(fields)]
     steps = [dict(label=fr.name, method="animate",
                   args=[[fr.name], dict(mode="immediate", frame=dict(duration=0, redraw=True), transition=dict(duration=0))])
              for fr in frames]
-    asp = (y1 - y0) / (x1 - x0)
     fig.update_layout(
-        template="plotly_white", height=900, margin=dict(l=0, r=0, t=60, b=0),
-        title=f"x {x0:g}..{x1:g} km, y {y0:.1f}..{y1:.1f} km: drag to pan, scroll to zoom; red grounding line, "
-              f"magenta cold/temperate",
-        scene=dict(xaxis=dict(title="x (km)", range=[x0, x1]), yaxis=dict(title="y (km)", range=[y0, y1]),
-                   zaxis=dict(visible=False, range=[-1, 1]), aspectmode="manual",
-                   aspectratio=dict(x=1, y=asp, z=0.01) if asp <= 1 else dict(x=1 / asp, y=1, z=0.01),
-                   camera=dict(eye=dict(x=0, y=0, z=1.6), up=dict(x=0, y=1, z=0),
-                               projection=dict(type="orthographic")), dragmode="pan"),
-        updatemenus=[dict(buttons=buttons, direction="down", x=0.0, y=1.06, xanchor="left", yanchor="top")],
-        sliders=[dict(steps=steps, active=len(frames) - 1, currentvalue=dict(prefix="t (yr): "), y=0.02)])
+        template="plotly_white", height=900, margin=dict(l=60, r=20, t=70, b=40),
+        title=f"x {x0:g}..{x1:g} km, y {y0:.1f}..{y1:.1f} km, {res * 1e3:g} m pixels: drag a box to zoom, double-click "
+              f"to reset; red grounding line, magenta cold/temperate",
+        xaxis=dict(title="x (km)", range=[x0, x1], constrain="domain", showgrid=False),
+        yaxis=dict(title="y (km)", range=[y0, y1], autorange=False, scaleanchor="x", scaleratio=1, constrain="domain",
+                   showgrid=False),
+        updatemenus=[dict(buttons=buttons, direction="down", x=0.0, y=1.08, xanchor="left", yanchor="top")],
+        sliders=[dict(steps=steps, active=len(frames) - 1, currentvalue=dict(prefix="t (yr): "), y=-0.02)])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}: {os.path.getsize(out) / 1e6:.1f} MB")
 
