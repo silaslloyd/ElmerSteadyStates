@@ -156,7 +156,7 @@ def main():
     # are new or whose pack changed; with --fixed the positions are kept. The cache is valid for the same sampling options.
     out = out or os.path.join(os.path.dirname(files[0]), f"tau_u_anim{'_3d_' + zsel if three else ''}_c{csel}{'_fixed' if fixed else ''}.html")
     cachef = cachef_opt or (os.path.splitext(out)[0] + "_cache.npz")
-    ckey = repr((n, seed, fixed, tuple(xwin) if xwin else None, round(fco, 12), dT, cap, by_node))
+    ckey = repr((n, seed, fixed, tuple(xwin) if xwin else None, round(fco, 12), dT, cap, by_node, "area-interp"))
     cache = {}
     fx = fy = None                                # --fixed: the sampled positions (km), chosen on the first frame
     if use_cache and os.path.exists(cachef):
@@ -240,20 +240,35 @@ def main():
             if len(idx) > n:
                 if by_node:
                     idx = rng.choice(idx, n, replace=False)
-                else:                             # uniform in area: random positions, each taking its nearest selected node
-                    from scipy.spatial import cKDTree      # (a node is picked with probability ~ its Voronoi area)
-                    kd = cKDTree(np.c_[x[idx], y[idx]])
+                else:                             # uniform in area: n random positions over this frame's grounded bed
+                    # (in the x window), u and T linearly interpolated there from the mesh; tau from them. Not the
+                    # nearest nodes: with n near the node count that collapses into every node once (the mesh density)
+                    if f not in tricache:
+                        from matplotlib.tri import Triangulation
+                        tricache.clear()
+                        tri_ = Triangulation(x, y)
+                        tricache[f] = (tri_, tri_.get_trifinder())
+                    from matplotlib.tri import LinearTriInterpolator
+                    tri_, tf_ = tricache[f]
                     x0_, x1_ = x[idx].min(), x[idx].max()
-                    y0_, y1_ = y[idx].min(), y[idx].max()
-                    chosen, tries = set(), 0
-                    while len(chosen) < n and tries < 50:
-                        _, j_ = kd.query(np.c_[rng.uniform(x0_, x1_, 2 * n), rng.uniform(y0_, y1_, 2 * n)])
-                        for jj in j_:
-                            if len(chosen) >= n:
-                                break
-                            chosen.add(int(jj))
-                        tries += 1
-                    idx = idx[np.array(sorted(chosen))]
+                    y0_, y1_ = y.min(), y.max()
+                    gm = LinearTriInterpolator(tri_, mask, trifinder=tf_)
+                    got_x, got_y, tries = [], [], 0
+                    while sum(len(v) for v in got_x) < n and tries < 50:
+                        cx = rng.uniform(x0_, x1_, 4 * n); cy = rng.uniform(y0_, y1_, 4 * n)
+                        mv = np.asarray(gm(cx, cy).filled(np.nan))
+                        keep = np.isfinite(mv) & (mv >= -1e-6)
+                        got_x.append(cx[keep]); got_y.append(cy[keep]); tries += 1
+                    px, py = np.concatenate(got_x)[:n], np.concatenate(got_y)[:n]
+                    ip = lambda v: np.asarray(LinearTriInterpolator(tri_, v, trifinder=tf_)(px, py).filled(np.nan), float)
+                    u, T = ip(u), ip(T)
+                    Tr = np.minimum(T - 273.15, 0.0)
+                    fac = np.exp(-Tr / dT)
+                    if cap > 0:
+                        fac = np.minimum(fac, cap)
+                    tau = fco * fac * u * 1e3
+                    x, y = px, py
+                    idx = np.flatnonzero(np.isfinite(tau) & (u > 0))
         d = dict(t=m, tt=t, u=u[idx], tau=tau[idx], T=Tr[idx], x=x[idx], y=y[idx])
         okm = np.isfinite(d["u"]) & np.isfinite(d["tau"])
         lu = np.log10(np.maximum(d["u"][okm], 1e-6))

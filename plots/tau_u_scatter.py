@@ -127,19 +127,33 @@ def main():
     if len(idx) > n:
         if by_node:
             idx = rng.choice(idx, n, replace=False)
-        else:                                    # uniform in area: the node nearest each of uniformly random positions
-            from scipy.spatial import cKDTree     # (a node is picked with probability ~ its Voronoi area), as tau_u_anim.py
-            kd = cKDTree(np.c_[x[idx], y[idx]])
-            x0_, x1_, y0_, y1_ = x[idx].min(), x[idx].max(), y[idx].min(), y[idx].max()
-            chosen, tries = set(), 0
-            while len(chosen) < n and tries < 50:
-                _, j_ = kd.query(np.c_[rng.uniform(x0_, x1_, 2 * n), rng.uniform(y0_, y1_, 2 * n)])
-                for jj in j_:
-                    if len(chosen) >= n:
-                        break
-                    chosen.add(int(jj))
-                tries += 1
-            idx = idx[np.array(sorted(chosen))]
+        else:                                    # uniform in area: n random positions over the grounded bed, every
+            # quantity linearly interpolated there from the mesh (not the nearest nodes: with n near the node count that
+            # collapses into every node once, i.e. the mesh density)
+            from matplotlib.tri import LinearTriInterpolator, Triangulation
+            tri_ = Triangulation(x, y)
+            tf_ = tri_.get_trifinder()
+            x0_, x1_ = x[idx].min(), x[idx].max()
+            y0_, y1_ = y.min(), y.max()
+            gm = LinearTriInterpolator(tri_, mask, trifinder=tf_)
+            got_x, got_y, tries = [], [], 0
+            while sum(len(v) for v in got_x) < n and tries < 50:
+                cx = rng.uniform(x0_, x1_, 4 * n); cy = rng.uniform(y0_, y1_, 4 * n)
+                mv = np.asarray(gm(cx, cy).filled(np.nan))
+                keep = np.isfinite(mv) & (mv >= -1e-6)
+                got_x.append(cx[keep]); got_y.append(cy[keep]); tries += 1
+            px, py = np.concatenate(got_x)[:n], np.concatenate(got_y)[:n]
+            ip = lambda v: np.asarray(LinearTriInterpolator(tri_, v, trifinder=tf_)(px, py).filled(np.nan), float)
+            u, T = ip(u), ip(T)
+            Tr = np.minimum(T - 273.15, 0.0)
+            fac = np.exp(-Tr / dT)
+            if cap > 0:
+                fac = np.minimum(fac, cap)
+            tau = fco * fac * u * 1e3
+            taud = ip(taud) if taud is not None else None
+            H = ip(H) if H is not None else None
+            x, y = px, py
+            idx = np.flatnonzero(np.isfinite(tau) & (u > 0))
     print(f"{sel.sum()} grounded bed nodes{' in the x window' if xwin else ''}; {len(idx)} sampled")
     us, ts_, Ts, xs, ys = u[idx], tau[idx], Tr[idx], x[idx], y[idx]
     tds = taud[idx] if taud is not None else None
