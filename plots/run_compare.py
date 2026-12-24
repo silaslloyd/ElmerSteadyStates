@@ -175,11 +175,24 @@ def main(argv):
     points = [float(v) for v in o.get("points", "300,400,500,540").split(",")]
     # the measures of each segment file are cached (OUT.cache.json, by the file's path and modification time, the points
     # and y): a later call reads only the segments that are new or changed (job_frames rewrites only those)
-    cpath = out + ".cache.json"
+    # one cache per directory, shared by every plot written there (it was one per output file: a new output name
+    # measured everything again); the older per-output caches in it are merged in
+    od = os.path.dirname(os.path.abspath(out))
+    cpath = os.path.join(od, "run_compare.cache.json")
     try:
         cache = json.load(open(cpath))
     except (OSError, ValueError):
         cache = {}
+    for oc in glob.glob(os.path.join(od, "*.cache.json")):
+        if os.path.abspath(oc) == cpath or not oc.endswith(".png.cache.json"):
+            continue
+        try:
+            for k_, ent in json.load(open(oc)).items():
+                c_ = cache.setdefault(k_, {})
+                for t_, m_ in ent.items():
+                    c_.setdefault(t_, {}).update(m_)
+        except (OSError, ValueError):
+            pass
     yall = []
     for key in ("a", "b"):
         f0 = sorted(glob.glob(o[key][1]))
