@@ -171,6 +171,7 @@ def main(argv):
         raise SystemExit(__doc__)
     out = pos[0]
     tmax = float(o.get("tmax", 14000))
+    tmin = float(o.get("tmin", -1e18))           # --tmin T: plot from T on (the measures are cached all the same)
     points = [float(v) for v in o.get("points", "300,400,500,540").split(",")]
     # the measures of each segment file are cached (OUT.cache.json, by the file's path and modification time, the points
     # and y): a later call reads only the segments that are new or changed (job_frames rewrites only those)
@@ -284,14 +285,14 @@ def main(argv):
             ax.axis("off")
             continue
         for (lab, ms), st in zip(series, styles):
-            t = np.array([tt for tt, m in ms if k in m]) / 1e3
-            v = np.array([m[k] for tt, m in ms if k in m])
+            t = np.array([tt for tt, m in ms if k in m and tt >= tmin - 1e-6]) / 1e3     # --tmin: a zoom (y fits it)
+            v = np.array([m[k] for tt, m in ms if k in m and tt >= tmin - 1e-6])
             if not len(t):
                 continue
             ax.plot(t, v, ms=4, label=lab, **st)
             if k == "GL x mean":
-                lo = np.array([m["GL x min"] for tt, m in ms if k in m])
-                hi = np.array([m["GL x max"] for tt, m in ms if k in m])
+                lo = np.array([m["GL x min"] for tt, m in ms if k in m and tt >= tmin - 1e-6])
+                hi = np.array([m["GL x max"] for tt, m in ms if k in m and tt >= tmin - 1e-6])
                 ax.fill_between(t, lo, hi, color=st["color"], alpha=0.12)
         title = (f"surface speed at x = {k[6:]} (y = {ymid / 1e3:.1f} km)" if k.startswith("speed ") else
                  f"surface elevation at x = {k[3:]} (y = {ymid / 1e3:.1f} km)" if k.startswith("zs ") else k)
@@ -300,7 +301,8 @@ def main(argv):
         ax.set_xlabel("model time (kyr)", fontsize=8)
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
-    fig.suptitle(f"{series[0][0]} vs {series[1][0]}" + (f", up to {tmax:g} yr" if tmax < 1e8 else ""), fontsize=12)
+    fig.suptitle(f"{series[0][0]} vs {series[1][0]}" + (f", from {tmin:g} yr" if tmin > -1e17 else "")
+                 + (f", up to {tmax:g} yr" if tmax < 1e8 else ""), fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, 0.97])
     fig.savefig(out, dpi=120)
     print(f"wrote {out}")
