@@ -41,7 +41,7 @@ def mesh_of(r):
     for ln in open(os.path.join(r, "run.sif")):
         if "mesh db" in ln.lower():
             return re.findall(r'"([^"]*)"', ln)[-1]
-runs = sorted(glob.glob(f"{w}/runs/*_job{j}_*/"), key=os.path.getmtime, reverse=True)
+runs = sorted(glob.glob(f"{w}/runs/*_job{j}_*/"), key=lambda r: os.path.basename(r.rstrip("/")), reverse=True)   # by name: creation time
 if not runs:
     raise SystemExit(f"no run directories of job {j}")
 pick = None

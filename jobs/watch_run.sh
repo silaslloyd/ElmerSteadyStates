@@ -27,8 +27,9 @@ f=slurms/scaling_$j.out
 w=$(grep -o "runs continue from [^:]*" $f 2>/dev/null | head -1 | sed 's|runs continue from ||; s|/[^/]*\.npz$||; s|/scaling_.*$||')
 [ -n "$w" ] || w=work
 # this job's newest run directory: by its label (_job<id>_), else by the job id in its sif, else the newest of all
-D=$(ls -td $w/runs/*_job${j}_*/ 2>/dev/null | head -1)
-[ -n "$D" ] || D=$(ls -td work/*/runs/*_job${j}_*/ 2>/dev/null | head -1)     # any work dir (e.g. a warm-up)
+# by NAME (its creation time), not by modification time: packing outputs for plots touches older run directories
+D=$(ls -d $w/runs/*_job${j}_*/ 2>/dev/null | sort | tail -1)
+[ -n "$D" ] || D=$(ls -d work/*/runs/*_job${j}_*/ 2>/dev/null | sort -t/ -k4 | tail -1)     # any work dir (e.g. a warm-up)
 [ -n "$D" ] || D=$(for r in $(ls -td $w/runs/*/ 2>/dev/null | head -30); do grep -q "ESS scaling .* $j\b" ${r}run.sif 2>/dev/null && { echo $r; break; }; done)
 [ -n "$D" ] || D=$(ls -td $w/runs/*/ 2>/dev/null | head -1)
 L=${D}elmer.log
