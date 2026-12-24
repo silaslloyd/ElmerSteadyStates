@@ -167,6 +167,7 @@ def main():
         n = len(x)
         tracked = {}                                    # node of the cluster's first maximum -> its node set
         prev = None
+        nbr = None
         for t, b in frames:
             if len(b["x"]) != n:
                 print(f"  t {t:g}: a different node count: skipped")
@@ -180,7 +181,8 @@ def main():
             k = int(np.nanargmax(hw))
             print(f"  t {t:9.1f}: max h {hw[k]:10.4g} m at ({x[k] / 1e3:.2f}, {y[k] / 1e3:.2f}) km | nodes h > 1 m "
                   f"{int((hw > 1).sum())}, > {H:g} m {int((hw > H).sum())} | melt max {np.nanmax(melt):.3g}, "
-                  f"min {np.nanmin(melt):.3g} m/yr | temperate {int(temp.sum())}, floating {int(flo.sum())}")
+                  f"min {np.nanmin(melt):.3g} m/yr | temperate {int(temp.sum())}, floating {int(flo.sum())} | h < 0 at "
+                  f"{int((hw < 0).sum())} nodes (min {np.nanmin(hw):.4g} m, {int(((hw < 0) & temp).sum())} temperate)")
             big = hw > H
             if big.any():
                 lab = _big_clusters(n, tri, big)     # big nodes joined by mesh edges between two big nodes
@@ -198,6 +200,11 @@ def main():
                     return 0.0, None
                 rn = np.where(reg == r)[0]
                 return float(np.sum(np.clip(melt[rn], 0, None) * area[rn] * temp[rn])), rn
+            if nbr is None:
+                nbr = [set() for _ in range(n)]
+                for a_, b_ in ((0, 1), (1, 2), (2, 0)):
+                    for u_, v_ in zip(tri[:, a_], tri[:, b_]):
+                        nbr[u_].add(v_); nbr[v_].add(u_)
             rows = []
             for k0, nodes in tracked.items():
                 V = float(np.sum(hw[nodes] * area[nodes]))
@@ -219,6 +226,10 @@ def main():
                                else "melt can account for it")
                     growth = (f" | since t {tp:g}: max h {hwp[nodes].max():.4g} -> {hw[kk]:.4g} m, dV/dt {rate:.4g} "
                               f"m3/yr vs S {Sm:.4g}: {verdict}")
+                ring = sorted(set().union(*[nbr[i] for i in nodes]) - set(nodes.tolist()))
+                ring = np.array(ring, int)
+                rinfo += (f" | ring {len(ring)} nodes: cold {int((~temp[ring]).sum())}, h {np.min(hw[ring]):.4g}.."
+                          f"{np.max(hw[ring]):.4g} m, h < 0 at {int((hw[ring] < 0).sum())}") if len(ring) else ""
                 rows.append((hw[kk], f"    cluster @({x[k0] / 1e3:.2f}, {y[k0] / 1e3:.2f}) km, {len(nodes)} nodes "
                              f"{area[nodes].sum() / 1e6:.3f} km2: max h {hw[kk]:.4g} m, V {V:.4g} m3, temperate "
                              f"{int(temp[nodes].sum())}/{len(nodes)}, floating {int(flo[nodes].sum())}, melt there "
