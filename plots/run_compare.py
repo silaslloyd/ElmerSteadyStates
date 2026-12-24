@@ -131,6 +131,15 @@ def measures(d, points, ymid):
                 r["sheet"] = np.sum(d["wb"][s] * d["hw"][s]) / np.sum(d["wb"][s])
         if d["T"] is not None:
             r["basal T"] = np.sum(d["wb"][gr] * d["T"][gr]) / np.sum(d["wb"][gr])
+    r.update(point_measures(d, points, ymid))
+    return r
+
+
+def point_measures(d, points, ymid):
+    """surface speed and elevation at (p km, ymid) for each p: on the segment's triangulation"""
+    from scipy.interpolate import LinearNDInterpolator
+    r = {}
+    sp = np.hypot(d["vx"], d["vy"])
     f = LinearNDInterpolator(d["tri"], sp)        # the segment's triangulation (not one per frame and field)
     fz = LinearNDInterpolator(d["tri"], d["zs"])
     for p in points:
@@ -178,20 +187,51 @@ def main(argv):
     yall = np.concatenate(yall)
     ymid = float(o["y"]) * 1e3 if "y" in o else 0.5 * (yall.min() + yall.max())
     pkey = ",".join(f"{p:g}" for p in points) + f"|{ymid:.1f}"
+    # the cache: per segment file (path, modification time, y of the points) one dict per frame time holding every
+    # measure computed so far, the point values of every point ever asked for among them; new points are added to
+    # it (only they are computed), the whole-domain measures kept. Entries of the older layout (keyed by the point
+    # list too) are taken over.
+    def ckey(f):
+        return f"{os.path.abspath(f)}|{os.path.getmtime(f)}|y{ymid:.1f}"
+
+    for k_ in [k_ for k_ in cache if not k_.split("|")[-1].startswith("y") and "|" in k_]:
+        parts = k_.split("|")                     # old: path|mtime|points|ymid
+        if len(parts) == 4 and abs(float(parts[3]) - ymid) < 0.05:
+            nk = f"{parts[0]}|{parts[1]}|y{ymid:.1f}"
+            ent = cache.setdefault(nk, {})
+            for t, m in cache[k_].items():
+                ent.setdefault(t, {}).update(m)
     series, runs = [], []
     for key in ("a", "b"):
         lab, pat = o[key]
         files = sorted(glob.glob(pat))
-        todo = [f for f in files if f"{os.path.abspath(f)}|{os.path.getmtime(f)}|{pkey}" not in cache]
-        if todo:
-            print(f"{lab}: measuring {len(todo)} of {len(files)} segments (the rest cached)")
-            for f in todo:
-                fr = frames(f, 1e18)
-                cache[f"{os.path.abspath(f)}|{os.path.getmtime(f)}|{pkey}"] = {repr(float(t)): {k_: float(v_) for k_, v_ in measures(d, points, ymid).items()} for t, d in fr}
+        need = {}
+        for f in files:
+            ent = cache.get(ckey(f))
+            if not ent:
+                need[f] = None                    # everything
+            else:
+                miss = [p for p in points if any(f"zs {p:g} km" not in m for m in ent.values())]
+                if miss:
+                    need[f] = miss                # only these points
+        if need:
+            full = sum(1 for v in need.values() if v is None)
+            print(f"{lab}: measuring {full} of {len(files)} segments in full, {len(need) - full} for new points only "
+                  f"(the rest cached)")
+            for f, miss in need.items():
+                fr = frames(f, 1e18, light=False)
+                if miss is None:
+                    cache[ckey(f)] = {repr(float(t)): {k_: float(v_) for k_, v_ in measures(d, points, ymid).items()}
+                                      for t, d in fr}
+                else:
+                    ent = cache[ckey(f)]
+                    for t, d in fr:
+                        ent.setdefault(repr(float(t)), {}).update(
+                            {k_: float(v_) for k_, v_ in point_measures(d, miss, ymid).items()})
             json.dump(cache, open(cpath, "w"))
         per_t = {}
         for f in files:                           # later segments win for a time, as frames()
-            for t, m in cache[f"{os.path.abspath(f)}|{os.path.getmtime(f)}|{pkey}"].items():
+            for t, m in cache[ckey(f)].items():
                 if float(t) <= tmax + 1e-6:
                     per_t[float(t)] = m
         ms = sorted(per_t.items())
