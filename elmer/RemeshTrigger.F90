@@ -12,6 +12,7 @@
 !>                    "Transition Safety Distance" (a few close ones: new temperate patches inland, not a margin
 !>                    leaving its band)
 !> Then (all ranks agree, by reductions) the Simulation keyword "Exit Condition" is set to 1, so ElmerSolver leaves
+!> (also forced by a file "remesh_now" in the work directory or the run directory: see below)
 !> the time loop after this step (the After All state write still runs), and rank 0 writes the file "remesh_needed"
 !> (time, step, the counts) in the run directory for the driver. Not before "Minimum Steps" steps of this run.
 !>
@@ -35,6 +36,8 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
   TYPE(Variable_t), POINTER :: dVar, gmVar, ctVar, tVar
   LOGICAL, ALLOCATABLE :: isTr(:), seen(:)
   REAL(KIND=dp) :: dGL, dTr, frac, nGL, nGLc, nTr, nTrc, dminGL, dminTr, tnow, gm, ct
+  REAL(KIND=dp) :: forced
+  LOGICAL :: fexW, fexR
   INTEGER :: t, i, k, n, nn, minSteps, nCold, nTemp
   INTEGER, SAVE :: nCalls = 0
   ! diagnostics: where the grounding-line nodes are (25 km bins of x) and how many lie within 2.5 km of a side
@@ -148,7 +151,31 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
   WRITE( Message, '(A,F10.3,A,I0,A,A)' ) 'remesh check GL nodes t', tnow, ': within 2.5 km of a side ', NINT(nSeam), &
       '; by x (km: count)', TRIM(hline)
   CALL Info( Caller, Message, Level=3 )
-  IF ( trigger .AND. nCalls >= minSteps ) THEN
+  ! ESS manual trigger: the file "remesh_now" in the work directory (two levels up from the run directory, e.g.
+  ! work/coarse_rect_gl549/remesh_now) or in the run directory: remesh after this step, whatever the checks and the
+  ! minimum steps say; rank 0 deletes the file (one remesh per file)
+  forced = 0.0_dp
+  IF ( ParEnv % MyPe == 0 ) THEN
+    INQUIRE( FILE='../../remesh_now', EXIST=fexW )
+    INQUIRE( FILE='remesh_now', EXIST=fexR )
+    IF ( fexW .OR. fexR ) THEN
+      forced = 1.0_dp
+      IF ( fexW ) THEN
+        OPEN( 32, FILE='../../remesh_now' )
+        CLOSE( 32, STATUS='DELETE' )
+      END IF
+      IF ( fexR ) THEN
+        OPEN( 32, FILE='remesh_now' )
+        CLOSE( 32, STATUS='DELETE' )
+      END IF
+    END IF
+  END IF
+  IF ( ParEnv % PEs > 1 ) forced = ParallelReduction( forced )
+  IF ( forced > 0.5_dp ) THEN
+    trigger = .TRUE.
+    CALL Info( Caller, 'remesh_now found: remesh forced (manual trigger)', Level=1 )
+  END IF
+  IF ( trigger .AND. ( nCalls >= minSteps .OR. forced > 0.5_dp ) ) THEN
     WRITE( Message, '(A,F10.3,A,I0)' ) 'REMESH NEEDED at t', tnow, ', step ', nCalls
     CALL Info( Caller, Message, Level=1 )
     CALL ListAddConstReal( Model % Simulation, 'Exit Condition', 1.0_dp )
