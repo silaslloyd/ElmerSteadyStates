@@ -48,9 +48,8 @@ def main():
     for f in files:
         d = np.load(f, allow_pickle=True)
         ts = np.atleast_1d(d["frame_times"])
-        for side in ("base", "top"):
-            if f"{side}_x" not in d.files:
-                continue
+        if f"{side}_x" not in d.files:
+            raise SystemExit(f"{f}: no {side}_x")
         bx, by = d[f"{side}_x"].astype(float), d[f"{side}_y"].astype(float)
         if np.nanmax(bx) > 5000:        # metres
             bx, by = bx / 1e3, by / 1e3
