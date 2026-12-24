@@ -6,6 +6,7 @@
 #   DT=10 EVERY=100 bash jobs/submit_cold_branch.sh ...   (another time step: EVERY = 1000 / DT keeps outputs and checkpoints every 1000 yr; SPRING_DT stays 20)
 #   UNTIL=78000 bash jobs/submit_cold_branch.sh ...       (stop earlier than 163000, e.g. to switch the time step there)
 #   REMESH_FIRST=0 bash jobs/submit_cold_branch.sh STATE T0 MESH   (start on MESH as it is, STATE already on it: no remesh first)
+#   VTU=10 ...   (boundary outputs every 10 steps instead of every EVERY: a close look; checkpoints stay every EVERY)
 #   bash jobs/submit_cold_branch.sh STATE.npz T0 MESH   (a restart of the branch, e.g. from its checkpoint)
 cd /SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates || exit 1
 S=${1:-work/coarse_rect_gl549/branch_cold_start.npz}
@@ -25,6 +26,6 @@ export ELMER_MODULE=elmerfem/2026-10-28 ELMER_PREFIX=/SCRATCH/slloyd/elmer/insta
   REMESH_ARGS="--max-triangles 500000 --grade 0.05 --directional --band-max-km 8 --fine 200 --fine-margin 200 --gl-band-km 10 --ct-band-km 5 --shelf-h 10000 --h-max 10000 --h-max-bg 2000 --far-h 5000" \
   SHEET=cs SHEET_CONV=norm SHEET_GL_OPEN=1 SHEET_IMPLICIT=1 SHEET_MELT_K=5e-4 SHEET_RELAX=1 SHEET_TOL=1e-4 \
   SLIDING=subtemperate SPRING_DT=20 STEP_CHECK=1 STEPS=20 STRAIN_HEAT=1 THERMAL=elmerstreams TIMING=1 TOL=1e-5 \
-  VTU_EVERY=${EVERY:-50} WARMUP_ILU=0 TL=3-00:00:00 \
+  VTU_EVERY=${VTU:-${EVERY:-50}} WARMUP_ILU=0 TL=3-00:00:00 \
   MESH_DB=$MESH START_STATE=$S WARMUP_STATE=$S TIME_OFFSET=$T0 UNTIL=${UNTIL:-163000} TSURF=267.15
 bash jobs/scaling_sweep.sh g1024
