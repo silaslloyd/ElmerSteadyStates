@@ -5,7 +5,7 @@ OUTBASE_seg001.npz, OUTBASE_seg002.npz, .. in time order, each with its true mod
 them all at once (one page, the mesh changing where the run remeshed):
 
     python3 plots/job_frames.py WORKDIR JOB[,JOB2,..] OUTBASE [--every N | --every-yr Y | --last N] [--t0 T0]
-        [--from T1] [--to T2]   (with --every-yr: only the multiples of Y from T1 to T2, model time)
+        [--from T1] [--to T2] [--phase P]   (with --every-yr: only the times P + k Y from T1 to T2, model time)
                                 [vtu_frames options]
     python3 plots/plot_state_3d.py OUTBASE_seg*.npz ...
 
@@ -96,6 +96,11 @@ def main():
         k = rest.index("--last")
         last = max(1, int(rest[k + 1]))
         del rest[k:k + 2]
+    phase = 0.0                                    # --phase P (with --every-yr Y): the times P + k Y instead of k Y
+    if "--phase" in rest:
+        k = rest.index("--phase")
+        phase = float(rest[k + 1])
+        del rest[k:k + 2]
     tlo, thi = -np.inf, np.inf                     # --from T1 --to T2 (with --every-yr): only those model times
     for nm in ("--from", "--to"):
         if nm in rest:
@@ -163,7 +168,8 @@ def main():
                     cand.append((tn, k, n))
         if cand:
             tc = np.array([c[0] for c in cand])
-            for m in np.arange(np.ceil(tc.min() / every_yr), np.floor(tc.max() / every_yr) + 1) * every_yr:
+            for m in phase + np.arange(np.ceil((tc.min() - phase) / every_yr),
+                                       np.floor((tc.max() - phase) / every_yr) + 1) * every_yr:
                 i = int(np.argmin(np.abs(tc - m)))
                 if abs(tc[i] - m) <= every_yr / 2 and (cand[i][1], cand[i][2]) not in pick:
                     pick[(cand[i][1], cand[i][2])] = (m, tc[i])
