@@ -82,16 +82,20 @@ def log_caps(rundir):
         cap = int(m.group(1))
     out, t, n = [], None, 0
     tpat = re.compile(r"MAIN: Time: \d+/\d+:\s+(\S+)")
-    with open(log, errors="replace") as f:
-        for ln in f:
-            if "Sheet solver iteration:" in ln:
-                n = int(ln.split()[-1])
-            elif "MAIN: Time:" in ln:
-                if t is not None and cap and n >= cap:
-                    out.append((t, n))
-                mm = tpat.search(ln)
-                t = float(mm.group(1)) if mm else None
-                n = 0
+    # grep picks the two kinds of line out of the (gigabyte) log far faster than a Python loop over every line
+    import subprocess
+    p = subprocess.Popen(["grep", "-E", "Sheet solver iteration:|MAIN: Time:", log], stdout=subprocess.PIPE,
+                         text=True, errors="replace")
+    for ln in p.stdout:
+        if "Sheet solver iteration:" in ln:
+            n = int(ln.split()[-1])
+        else:
+            if t is not None and cap and n >= cap:
+                out.append((t, n))
+            mm = tpat.search(ln)
+            t = float(mm.group(1)) if mm else None
+            n = 0
+    p.wait()
     if t is not None and cap and n >= cap:
         out.append((t, n))
     return out, cap
@@ -201,10 +205,11 @@ def main():
                 rn = np.where(reg == r)[0]
                 return float(np.sum(np.clip(melt[rn], 0, None) * area[rn] * temp[rn])), rn
             if nbr is None:
-                nbr = [set() for _ in range(n)]
-                for a_, b_ in ((0, 1), (1, 2), (2, 0)):
-                    for u_, v_ in zip(tri[:, a_], tri[:, b_]):
-                        nbr[u_].add(v_); nbr[v_].add(u_)
+                from scipy.sparse import csr_matrix
+                ii = np.r_[tri[:, 0], tri[:, 1], tri[:, 2], tri[:, 1], tri[:, 2], tri[:, 0]]
+                jj = np.r_[tri[:, 1], tri[:, 2], tri[:, 0], tri[:, 0], tri[:, 1], tri[:, 2]]
+                A = csr_matrix((np.ones(len(ii)), (ii, jj)), shape=(n, n))
+                nbr = A
             rows = []
             for k0, nodes in tracked.items():
                 V = float(np.sum(hw[nodes] * area[nodes]))
@@ -226,8 +231,8 @@ def main():
                                else "melt can account for it")
                     growth = (f" | since t {tp:g}: max h {hwp[nodes].max():.4g} -> {hw[kk]:.4g} m, dV/dt {rate:.4g} "
                               f"m3/yr vs S {Sm:.4g}: {verdict}")
-                ring = sorted(set().union(*[nbr[i] for i in nodes]) - set(nodes.tolist()))
-                ring = np.array(ring, int)
+                ring = np.setdiff1d(np.unique(np.concatenate([nbr.indices[nbr.indptr[i]:nbr.indptr[i + 1]]
+                                                               for i in nodes])), nodes)
                 rinfo += (f" | ring {len(ring)} nodes: cold {int((~temp[ring]).sum())}, h {np.min(hw[ring]):.4g}.."
                           f"{np.max(hw[ring]):.4g} m, h < 0 at {int((hw[ring] < 0).sum())}") if len(ring) else ""
                 rows.append((hw[kk], f"    cluster @({x[k0] / 1e3:.2f}, {y[k0] / 1e3:.2f}) km, {len(nodes)} nodes "
