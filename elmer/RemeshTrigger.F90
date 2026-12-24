@@ -60,6 +60,8 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
   ctVar => VariableGet( Mesh % Variables, 'ColdTempMask' )
   IF ( .NOT. ( ASSOCIATED(dVar) .AND. ASSOCIATED(gmVar) ) ) &
       CALL Fatal( Caller, 'needs Remesh Distance and GroundedMask' )
+  ! a mesh made with remesh overrides (jobs/gmsh_override.py): its Remesh Distance from the design it was made with
+  IF ( nCalls == 1 ) CALL RemeshDistanceOverride( Mesh, dVar )
   dGL = ListGetConstReal( Params, 'GL Safety Distance', Found )
   IF ( .NOT. Found ) dGL = 5000.0_dp
   dTr = ListGetConstReal( Params, 'Transition Safety Distance', Found )
@@ -301,6 +303,96 @@ CONTAINS
       IF ( b(q:q) >= 'A' .AND. b(q:q) <= 'Z' ) b(q:q) = ACHAR( IACHAR( b(q:q) ) + 32 )
     END DO
   END FUNCTION ess_lower
+
+  !> "Remesh Distance" of a mesh made with remesh overrides of a running job (jobs/gmsh_wrapper.sh,
+  !> jobs/gmsh_override.py): the driver computed it from its own (old) design; the file ../../remesh_distance_override.dat
+  !> (the work directory: header "N fine mesh", then "x y d" per footprint node of the new design) has it for the design
+  !> the mesh was made with. Used only when EVERY base node of every rank finds its (x, y) in the file (0.5 m): a file
+  !> from another mesh (jittered sizes: other nodes) is ignored.
+  SUBROUTINE RemeshDistanceOverride( Mesh, dVar )
+    TYPE(Mesh_t), POINTER :: Mesh
+    TYPE(Variable_t), POINTER :: dVar
+    CHARACTER(LEN=*), PARAMETER :: fn = '../../remesh_distance_override.dat'
+    CHARACTER(LEN=256) :: hdr
+    REAL(KIND=dp), ALLOCATABLE :: fx(:), fy(:), fd(:), sx(:), newv(:)
+    INTEGER, ALLOCATABLE :: idx(:)
+    INTEGER :: u, ios, nf, i, j, lo, hi, mid, jj, nmine, nhit
+    REAL(KIND=dp) :: x, y, tot(2)
+    LOGICAL :: ex, hit
+    INQUIRE( FILE=fn, EXIST=ex )
+    IF ( .NOT. ex ) THEN
+      nf = 0
+    ELSE
+      OPEN( NEWUNIT=u, FILE=fn, STATUS='OLD', ACTION='READ', IOSTAT=ios )
+      IF ( ios /= 0 ) THEN
+        nf = 0
+      ELSE
+        READ( u, '(A)', IOSTAT=ios ) hdr
+        READ( hdr, *, IOSTAT=ios ) nf
+        IF ( ios /= 0 ) nf = 0
+        ALLOCATE( fx(MAX(nf,1)), fy(MAX(nf,1)), fd(MAX(nf,1)), idx(MAX(nf,1)), sx(MAX(nf,1)) )
+        DO i = 1, nf
+          READ( u, *, IOSTAT=ios ) fx(i), fy(i), fd(i)
+          IF ( ios /= 0 ) THEN
+            nf = 0; EXIT
+          END IF
+        END DO
+        CLOSE( u )
+      END IF
+    END IF
+    ! every rank takes part in the reductions below, also one without the file or without base nodes
+    nmine = 0; nhit = 0
+    ALLOCATE( newv( MAX( SIZE(dVar % Values), 1 ) ) )
+    newv = 0.0_dp
+    IF ( nf > 0 ) THEN
+      DO i = 1, nf
+        idx(i) = i
+      END DO
+      sx(1:nf) = fx(1:nf)
+      CALL SortD( nf, sx, idx )                      ! sx ascending, idx: the file row of each
+    END IF
+    DO i = 1, Mesh % NumberOfNodes
+      IF ( dVar % Perm(i) <= 0 ) CYCLE
+      nmine = nmine + 1
+      IF ( nf == 0 ) CYCLE
+      x = Mesh % Nodes % x(i); y = Mesh % Nodes % y(i)
+      lo = 1; hi = nf                                ! the first sorted x >= x - 0.5
+      DO WHILE ( lo < hi )
+        mid = ( lo + hi ) / 2
+        IF ( sx(mid) < x - 0.5_dp ) THEN; lo = mid + 1; ELSE; hi = mid; END IF
+      END DO
+      hit = .FALSE.
+      DO j = lo, nf
+        IF ( sx(j) > x + 0.5_dp ) EXIT
+        jj = idx(j)
+        IF ( ABS( fy(jj) - y ) <= 0.5_dp ) THEN
+          newv( dVar % Perm(i) ) = fd(jj); hit = .TRUE.; EXIT
+        END IF
+      END DO
+      IF ( hit ) nhit = nhit + 1
+    END DO
+    tot(1) = nmine; tot(2) = nhit
+    IF ( ParEnv % PEs > 1 ) THEN
+      tot(1) = ParallelReduction( tot(1) ); tot(2) = ParallelReduction( tot(2) )
+    END IF
+    IF ( tot(2) < 0.5_dp ) THEN
+      IF ( ex ) CALL Info( 'RemeshTrigger', 'remesh_distance_override.dat: no node of this mesh in it (another '// &
+          'mesh): the driver''s Remesh Distance used', Level=1 )
+    ELSE IF ( tot(2) < tot(1) - 0.5_dp ) THEN
+      WRITE( Message, '(A,I0,A,I0,A)' ) 'remesh_distance_override.dat: only ', NINT(tot(2)), ' of ', NINT(tot(1)), &
+          ' base nodes found: NOT used (the driver''s Remesh Distance)'
+      CALL Info( 'RemeshTrigger', Message, Level=1 )
+    ELSE
+      DO i = 1, Mesh % NumberOfNodes
+        IF ( dVar % Perm(i) > 0 ) dVar % Values( dVar % Perm(i) ) = newv( dVar % Perm(i) )
+      END DO
+      WRITE( Message, '(A,I0,A)' ) 'remesh_distance_override.dat: Remesh Distance of the override design at all ', &
+          NINT(tot(1)), ' base nodes'
+      CALL Info( 'RemeshTrigger', Message, Level=1 )
+    END IF
+    IF ( ALLOCATED( fx ) ) DEALLOCATE( fx, fy, fd, idx, sx )
+    DEALLOCATE( newv )
+  END SUBROUTINE RemeshDistanceOverride
 
   FUNCTION own( m ) RESULT( o )
     INTEGER :: m
