@@ -54,7 +54,8 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
 ! Local variables (i.e. for a given element)
 !------------------------------------------------------------------------------
   TYPE(Element_t),POINTER :: Element
-  REAL(KIND=dp) :: Norm, hmin
+  REAL(KIND=dp) :: Norm, hmin, hmax
+  INTEGER :: ncap
   LOGICAL :: hasMin, capD, implAdv, upwAdv, glOpen
   LOGICAL :: useNewton, newtonOn                 ! ESS: Sheet Newton (requested / active in this call)
   REAL(KIND=dp) :: newtonTol, khFloor            ! ESS: Sheet Newton After Change, Sheet K Over H Floor
@@ -181,6 +182,12 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
   ! coefficients: the sheet's diffusion -K dN/dh turns negative (backward) for h < -eps^2/hr = -1e-5 m, and one
   ! undershooting node then blows the sheet up within a step (job 31672: +-1e10 m by year 50)
   hmin = ListGetConstReal( SolverParams, 'Minimum Water Sheet Thickness', hasMin )
+  ! ESS: "Maximum Water Sheet Thickness" (m, default 1 m, always on: no keyword needed, so a run already going takes it
+  ! at its next remesh): after every linear solve h = min(h, hmax), as the floor above. The sheet went unstable in the
+  ! cold branch (job 32887, ~133 kyr: Picard iterations to the 200 cap, the sheet 4x thicker after a remesh, patches of
+  ! thousands of nodes dipping to <= 0 for one step and flipping the cold/temperate mask)
+  hmax = ListGetConstReal( SolverParams, 'Maximum Water Sheet Thickness', Found )
+  IF ( .NOT. Found ) hmax = 1.0_dp
   ! ESS: "Nonnegative Sheet Diffusion" (logical): the diffusion coefficient -K dN/dh capped at 0 from below and K at 0
   ! in the potential-gradient flux: no backward diffusion where h < -eps^2/hr (dN/dh > 0) or K < 0 (N > N(0)), water
   ! conserved (the floor above is not); a negative h is then not amplified, only left as it is
@@ -392,6 +399,12 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
       DEALLOCATE( hwIt )
     END IF
     !IF ( ParEnv % PEs > 1) CALL ParallelSumVector( Solver % Matrix, hw, 2)
+    hw => Solver % Variable % Values
+    ncap = COUNT( hw > hmax )
+    IF ( ncap > 0 ) THEN
+      WHERE ( hw > hmax ) hw = hmax
+      CALL Info( SolverName, 'Maximum Water Sheet Thickness: '//I2S(ncap)//' values capped (this rank)', Level=5 )
+    END IF
     IF ( hasMin ) THEN
       hw => Solver % Variable % Values
       nfloor = COUNT( hw < hmin )
