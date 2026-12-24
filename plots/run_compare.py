@@ -237,8 +237,8 @@ def main(argv):
                     need[f] = miss                # only these points
         if need:
             full = sum(1 for v in need.values() if v is None)
-            print(f"{lab}: measuring {full} of {len(files)} segments in full, {len(need) - full} for new points only "
-                  f"(the rest cached)")
+            print(f"{lab}: measuring {full} of {len(files)} segments (new or changed: new outputs), "
+                  f"{len(need) - full} only at x positions not measured before; the rest from the cache")
             for f, miss in need.items():
                 fr = frames(f, 1e18, light=False)
                 if miss is None:
