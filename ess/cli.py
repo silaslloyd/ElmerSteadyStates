@@ -328,7 +328,8 @@ def _remesh_opt(args):
                 max_triangles=args.max_triangles, h_max=args.h_max, h_max_bg=getattr(args, "h_max_bg", None), ct_band=args.ct_band_km * 1e3, mode=args.mode,
                 jitter=args.jitter, far=args.far_km * 1e3, far_h=args.far_h, shelf_h=getattr(args, "shelf_h", None), fine_ct=args.fine_margin,
                 prev=getattr(args, "prev", None), look=args.look, band_max=args.band_max_km * 1e3,
-                band_min_ct=args.band_min_ct_km * 1e3, band_min_gl=args.band_min_gl_km * 1e3)
+                band_min_ct=args.band_min_ct_km * 1e3, band_min_gl=args.band_min_gl_km * 1e3,
+                ct_zoom=getattr(args, "ct_zoom", None), ct_zoom_grade=getattr(args, "ct_zoom_grade", 0.2))
 
 
 def _prev_for(args, cfg, mesh, keep_given=False):
@@ -346,6 +347,10 @@ def _prev_for(args, cfg, mesh, keep_given=False):
 
 def _add_remesh_args(s):
     s.add_argument("--fine", type=float, default=250.0, help="element size at the grounding line (m)")
+    s.add_argument("--ct-zoom", type=float, nargs=4, default=None, metavar=("XMIN_KM", "XMAX_KM", "H_M", "BAND_KM"),
+                   help="curves (budget): the cold/temperate transition between XMIN and XMAX (km) also at H (m) within "
+                        "+- BAND (km), graded at --ct-zoom-grade away from it; the rest as without it")
+    s.add_argument("--ct-zoom-grade", type=float, default=0.2, help="--ct-zoom's growth rate away from its band (m/m)")
     s.add_argument("--coarse", type=float, default=2000.0, help="at least this on a frozen bed (m)")
     s.add_argument("--gl-band-km", type=float, default=25.0, help="fine within this of the grounding line (km)")
     s.add_argument("--fine-margin", type=float, default=250.0,

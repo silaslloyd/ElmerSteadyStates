@@ -175,18 +175,20 @@ def base_values(rec, nb):
 
 def grade(h, x, y, tri, g, pairs=None):
     """h_i <= h_j + g |x_i - x_j| along the mesh edges (repeated until nothing changes); pairs (k x 2: a side-1 node and
-    its periodic image on side 2) are edges of length 0, so the grading crosses the periodic seam"""
+    its periodic image on side 2) are edges of length 0, so the grading crosses the periodic seam. g: one growth rate,
+    or one per node (an edge then takes the larger of its two nodes': --ct-zoom's steeper grading around its band)"""
     e = np.r_[tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]
     e = np.unique(np.sort(e, 1), axis=0)
     L = np.hypot(x[e[:, 0]] - x[e[:, 1]], y[e[:, 0]] - y[e[:, 1]])
     if pairs is not None and len(pairs):
         e = np.r_[e, pairs]
         L = np.r_[L, np.zeros(len(pairs))]
+    gL = (np.maximum(g[e[:, 0]], g[e[:, 1]]) if np.ndim(g) else g) * L
     h = h.copy()
     for it in range(10000):
         h0 = h.copy()
-        np.minimum.at(h, e[:, 0], h[e[:, 1]] + g * L)
-        np.minimum.at(h, e[:, 1], h[e[:, 0]] + g * L)
+        np.minimum.at(h, e[:, 0], h[e[:, 1]] + gL)
+        np.minimum.at(h, e[:, 1], h[e[:, 0]] + gL)
         if np.array_equal(h, h0):
             break
     return h
@@ -398,6 +400,20 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
             np.minimum(e_, D - np.float32(max(sc_ * v, min(floor, v))), out=e_)
         return e_.astype(float)
     eg = excess(cls_gl, 1.0)                                   # the grounding line's bands are never narrowed
+    # --ct-zoom XMIN XMAX H BAND: the transition pieces with x in [XMIN, XMAX] (km) also at H (m) within +- BAND (km),
+    # graded away from that band at --ct-zoom-grade (steeper than --grade: a fine zone costs ~1/(grade H) triangles per
+    # metre of curve and side in its graded halo); everything else as without it
+    zoom = opt.get("ct_zoom")
+    if zoom and len(ctp):
+        zx0, zx1, zh, zb = float(zoom[0]) * 1e3, float(zoom[1]) * 1e3, float(zoom[2]), float(zoom[3]) * 1e3
+        zg = float(opt.get("ct_zoom_grade") or 0.2)
+        inz = (ctp[:, 0] >= zx0) & (ctp[:, 0] <= zx1)
+        dz = dist(ctp[inz]) if inz.any() else np.full(nb, np.inf)
+        hz = zh + zg * np.maximum(dz - zb, 0.0)
+        log.info(f"remesh: ct zoom: {int(inz.sum())} transition pieces in x {zx0 / 1e3:g}..{zx1 / 1e3:g} km at {zh:g} m "
+                 f"within +- {zb / 1e3:g} km, graded {zg:g} m/m")
+    else:
+        hz = None
 
     def build(sc, bct, graded=False):
         ect = excess(cls_ct, bct / opt["ct_band"], opt.get("band_min_ct", 2e3) if prev is not None else 0.0)
@@ -417,6 +433,10 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
             fl = ~grounded & (eg > 0)
             hbg[fl] = np.maximum(hbg[fl], min(opt["shelf_h"], hmax))
         h_ = np.minimum(np.minimum(hgl, hct), hbg)
+        if hz is not None:                                    # --ct-zoom: its band and its own (steeper) grading
+            gn = np.where(hz < h_, zg, g)
+            h_ = np.minimum(h_, hz)
+            return grade(h_, x, y, tri, gn, pairs) if graded else h_
         return grade(h_, x, y, tri, g, pairs) if graded else h_
     bct = opt["ct_band"]
     target = opt.get("max_triangles")
