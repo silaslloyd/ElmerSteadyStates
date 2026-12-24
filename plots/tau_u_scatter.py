@@ -3,7 +3,7 @@
 coupled model trace out a multi-valued (N-shaped) sliding relation, as the triple-valued laws of Sayag & Tziperman (2009)
 or Kyrke-Smith et al. (2014) do?
 
-    python3 plots/tau_u_scatter.py FRAMES_seg*.npz --t YEARS [--n 5000] [--x XMIN XMAX] [--config CONFIG.toml]
+    python3 plots/tau_u_scatter.py FRAMES_seg*.npz --t YEARS [--n 20000] [--x XMIN XMAX] [--config CONFIG.toml]
                                     [--seed 0] [--by-node] [--3d] [--out FILE.html]
 
 Sampling: uniform in bed area (the node nearest each of uniformly random positions: Voronoi-area weights; accurate while
@@ -53,7 +53,7 @@ def opt(a, name, n=1, conv=float, default=None):
 def main():
     a = sys.argv[1:]
     a, t_want = opt(a, "--t")
-    a, n = opt(a, "--n", conv=int, default=5000)
+    a, n = opt(a, "--n", conv=int, default=20000)
     a, xwin = opt(a, "--x", n=2)
     a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
     a, seed = opt(a, "--seed", conv=int, default=0)

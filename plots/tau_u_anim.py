@@ -2,7 +2,7 @@
 """tau_b against |u_b| at sampled grounded bed nodes (plots/tau_u_scatter.py), one frame every --every-yr years, on one page
 with a time slider and play / pause buttons. 2D (tau, u; log-log) or --3d (u, tau and x, y or T_b - T_m).
 
-    python3 plots/tau_u_anim.py FRAMES_seg*.npz [--every-yr 1000] [--tmin T] [--tmax T] [--n 8000] [--x XMIN XMAX]
+    python3 plots/tau_u_anim.py FRAMES_seg*.npz [--every-yr 1000] [--tmin T] [--tmax T] [--n 20000] [--x XMIN XMAX]
                                 [--3d [--z x|y|T]] [--color T|x|y] [--fixed [--substeps K] [--traj M] [--surface [--surface-points]]] [--config CONFIG.toml] [--seed 0] [--ms 400]
                                 [--out FILE.html]
 
@@ -88,7 +88,7 @@ def main():
     a, every = opt(a, "--every-yr", default=1000.0)
     a, tmin = opt(a, "--tmin", default=-np.inf)
     a, tmax = opt(a, "--tmax", default=np.inf)
-    a, n = opt(a, "--n", conv=int, default=8000)
+    a, n = opt(a, "--n", conv=int, default=20000)
     a, xwin = opt(a, "--x", n=2)
     a, cfgf = opt(a, "--config", conv=str, default=os.path.join(ROOT, "configs", "coarse_rect_gl549.toml"))
     a, seed = opt(a, "--seed", conv=int, default=0)
