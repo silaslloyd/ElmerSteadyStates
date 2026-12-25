@@ -7,7 +7,7 @@ of --res km pixels (default 0.005: 5 m, so the 10 m elements show), shown on zoo
     python3 plots/zoom_plotly.py FRAMES.npz [FRAMES2.npz ..] OUT.html --x XMIN XMAX [--y YMIN YMAX]
                                  [--fields zsa,speed,ub,Tb,hw,melt,ct] [--res KM]
 
-Every frame of the files, in time order; frames on another mesh than the first are left out (named). --y default: the
+Every frame of the files, in time order; frames on different meshes are fine (each drawn on its own). --y default: the
 cold/temperate transition inside the x window +- 1 km. Fields as plots/zoom_panels.py: zsa surface elevation minus
 its mean across the strip at each x (m), speed surface speed, ub basal speed (m/yr), Tb basal temperature (deg C), hw
 water sheet (m), melt (m/yr; red freeze-on, white 0, blue melt), ct cold (blue) / temperate (red).
@@ -65,35 +65,48 @@ def main():
     fields = fields.split(",")
     data = load(paths)
     x0, x1 = xwin
-    t_, X, Y, GM, D = data[0]
-    keep = [f for f in data if len(f[1]) == len(X) and np.allclose(f[1], X) and np.allclose(f[2], Y)]
-    for f in data:
-        if not any(f is g for g in keep):
-            print(f"  t {f[0]:.0f}: another mesh, left out")
-    data = keep
-    xk, yk = X / 1e3, Y / 1e3
-    i, j, k = P3.triangles(X, Y)
-    tri = np.c_[i, j, k]
+    cache = {}
+
+    def tris(X, Y):
+        key = (len(X), float(X[0]), float(Y[0]), float(X[-1]), float(Y[-1]))
+        if key not in cache:
+            i, j, k = P3.triangles(X, Y)
+            cache[key] = {"tri": np.c_[i, j, k]}
+        return key, cache[key]
     if ywin is None:
         ys = []
-        for t, _, _, gm, d in data:
-            for a, c in ((i, j), (j, k), (k, i)):
-                g = (gm[a] > -0.5) & (gm[c] > -0.5) if gm is not None else np.ones(len(a), bool)
-                xm = 0.5 * (xk[a] + xk[c])
-                sel = g & ((d["ct"][a] > 0) != (d["ct"][c] > 0)) & (xm >= x0) & (xm <= x1)
-                ys.append(0.5 * (yk[a] + yk[c])[sel])
+        for t, X, Y, gm, d in data:
+            _, g_ = tris(X, Y)
+            xk, yk = X / 1e3, Y / 1e3
+            i, j, k = g_["tri"].T
+            for a_, c_ in ((i, j), (j, k), (k, i)):
+                g = (gm[a_] > -0.5) & (gm[c_] > -0.5) if gm is not None else np.ones(len(a_), bool)
+                xm = 0.5 * (xk[a_] + xk[c_])
+                sel = g & ((d["ct"][a_] > 0) != (d["ct"][c_] > 0)) & (xm >= x0) & (xm <= x1)
+                ys.append(0.5 * (yk[a_] + yk[c_])[sel])
         ys = np.concatenate(ys)
-        ywin = (max(ys.min() - 1, yk.min()), min(ys.max() + 1, yk.max())) if len(ys) else (yk.min(), yk.max())
+        ylo = min(f[2].min() for f in data) / 1e3
+        yhi = max(f[2].max() for f in data) / 1e3
+        ywin = (max(ys.min() - 1, ylo), min(ys.max() + 1, yhi)) if len(ys) else (ylo, yhi)
     y0, y1 = ywin
-    cx, cy = xk[tri].mean(1), yk[tri].mean(1)
-    tri = tri[(cx >= x0 - 0.3) & (cx <= x1 + 0.3) & (cy >= y0 - 0.3) & (cy <= y1 + 0.3)]
-    used = np.unique(tri)
-    re = -np.ones(len(X), int)
-    re[used] = np.arange(len(used))
-    T = re[tri]
-    xs, ys_ = xk[used].astype(np.float32), yk[used].astype(np.float32)
-    print(f"window x {x0:g}..{x1:g} km, y {y0:.2f}..{y1:.2f} km: {len(used)} nodes, {len(T)} triangles; "
-          f"{len(data)} frames: " + ", ".join(f"{f[0]:.0f}" for f in data))
+
+    def geom(X, Y):
+        """this frame's mesh cropped to the window (once per mesh: frames on the same mesh share it)"""
+        key, g_ = tris(X, Y)
+        if "used" not in g_:
+            from matplotlib.tri import Triangulation
+            xk, yk = X / 1e3, Y / 1e3
+            tri = g_["tri"]
+            cx, cy = xk[tri].mean(1), yk[tri].mean(1)
+            tri = tri[(cx >= x0 - 0.3) & (cx <= x1 + 0.3) & (cy >= y0 - 0.3) & (cy <= y1 + 0.3)]
+            used = np.unique(tri)
+            re = -np.ones(len(X), int)
+            re[used] = np.arange(len(used))
+            g_.update(used=used, Tr=Triangulation(xk[used], yk[used], re[tri]), X=X[used], Y=Y[used])
+            print(f"  mesh of {len(X)} nodes: {len(used)} nodes, {len(tri)} triangles in the window")
+        return g_
+    print(f"window x {x0:g}..{x1:g} km, y {y0:.2f}..{y1:.2f} km; {len(data)} frames: "
+          + ", ".join(f"{f[0]:.0f}" for f in data))
 
     import plotly.graph_objects as go
     import matplotlib
@@ -107,10 +120,9 @@ def main():
     # each field of each frame drawn on the model's triangles (gouraud) into an image of --res km pixels, shown as a
     # plotly image on 2D axes (PNG: a fraction of the size of the raw maps)
     nx, ny = int(round((x1 - x0) / res)), int(round((y1 - y0) / res))
-    Tr = Triangulation(xs.astype(float), ys_.astype(float), T)
     lims = {}
     for f in fields:
-        v = np.concatenate([d[f][used] for *_, d in data])
+        v = np.concatenate([d[f][geom(X, Y)["used"]] for _, X, Y, _, d in data])
         v = v[np.isfinite(v)]
         lims[f] = (float(np.percentile(v, 2)), float(np.percentile(v, 98))) if len(v) else (0.0, 1.0)
 
@@ -127,8 +139,9 @@ def main():
             return ListedColormap(["#4a7bd0", "#d04a4a"]), Normalize(0, 1), None
         return plt.get_cmap("viridis"), Normalize(lo, hi if hi > lo else lo + 1e-9), "Viridis"
 
-    def image(d, f):
-        v = d[f][used].astype(float)
+    def image(G, d, f):
+        v = d[f][G["used"]].astype(float)
+        Tr = G["Tr"]
         cm, nm, _ = cmap_norm(f)
         fig_ = plt.figure(figsize=(nx / 100, ny / 100), dpi=100)
         ax = fig_.add_axes([0, 0, 1, 1])
@@ -146,19 +159,21 @@ def main():
         Image.fromarray(a_[::-1].copy()).save(buf, format="PNG")      # bottom row first: y up
         return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
-    def lines(gm, d):
+    def lines(G, gm, d):
+        used = G["used"]
         zs0 = [np.zeros(len(used))]
         out = []
         if gm is None:
             return [([], []), ([], [])]
         for f_ in (gm[used], np.where(gm[used] > -0.5, np.nan_to_num(d["ct"][used], nan=-1.0), np.nan)):
-            seg = P3.contour(X[used], Y[used], f_, 0.0, zs0)
+            seg = P3.contour(G["X"], G["Y"], f_, 0.0, zs0)
             out.append((seg[0], seg[1]))
         return out
-    t, _, _, gm, d = data[-1]
+    t, X, Y, gm, d = data[-1]
+    G = geom(X, Y)
     traces = []
     for n, f in enumerate(fields):
-        traces.append(go.Image(source=image(d, f), x0=x0 + res / 2, dx=res, y0=y0 + res / 2, dy=res,
+        traces.append(go.Image(source=image(G, d, f), x0=x0 + res / 2, dx=res, y0=y0 + res / 2, dy=res,
                                visible=(n == 0), hoverinfo="skip", name=f))
     for n, f in enumerate(fields):                         # the colour bars (one per field, shown with it)
         cm, nm, cs = cmap_norm(f)
@@ -166,15 +181,16 @@ def main():
                                  hoverinfo="skip",
                                  marker=dict(colorscale=cs or "Viridis", cmin=nm.vmin, cmax=nm.vmax, color=[nm.vmin],
                                              showscale=cs is not None, colorbar=dict(title=NAMES.get(f, f), len=0.8))))
-    for (lx, ly), col in zip(lines(gm, d), ("red", "magenta")):
+    for (lx, ly), col in zip(lines(G, gm, d), ("red", "magenta")):
         traces.append(go.Scattergl(x=lx, y=ly, mode="lines", line=dict(color=col, width=1.5), hoverinfo="skip",
                                    showlegend=False))
     nt = len(traces)
     nf = len(fields)
     frames = []
-    for t, _, _, gm, d in data:
-        fd = [go.Image(source=image(d, f)) for f in fields] + [go.Scatter() for f in fields]
-        for lx, ly in lines(gm, d):
+    for t, X, Y, gm, d in data:
+        G = geom(X, Y)
+        fd = [go.Image(source=image(G, d, f)) for f in fields] + [go.Scatter() for f in fields]
+        for lx, ly in lines(G, gm, d):
             fd.append(go.Scattergl(x=lx, y=ly))
         frames.append(go.Frame(data=fd, traces=list(range(nt)), name=f"{t:.0f}"))
         print(f"  frame t {t:.0f}")
