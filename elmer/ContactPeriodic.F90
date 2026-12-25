@@ -90,6 +90,14 @@ FUNCTION SlidCoef_ContactPeriodic ( Model, nodenumber, y) RESULT(Bdrag)
   REAL (KIND=dp) ::  y, relChange, relChangeOld, Sliding_Budd, Sliding_Weertman, Friction_Coulomb
 
   REAL(KIND=dp) :: comp, cond, TestContact
+
+  ! ESS water-dependent sliding (base BC 'Water Sliding C' > 0): see the end of the function
+  REAL(KIND=dp) :: wsC, wsPhi, wsTol, wsTm, wsN, wsU, wsT, wsR
+  TYPE(Variable_t), POINTER :: wsTVar, wsNVar, wsVVar
+  CHARACTER(LEN=MAX_NAME_LEN) :: wsNName
+  INTEGER :: wsk, wsdofs
+  LOGICAL :: wsLogged = .FALSE.
+  SAVE wsLogged
   CHARACTER(LEN=MAX_NAME_LEN) :: USF_Name='SlidCoef_ContactPeriodic', Sl_Law, GLtype, FrictionVarName
   CHARACTER(LEN=MAX_NAME_LEN) :: FlowLoadsName, FlowSolutionName
 
@@ -506,6 +514,57 @@ FUNCTION SlidCoef_ContactPeriodic ( Model, nodenumber, y) RESULT(Bdrag)
            WRITE(Message, '(A,A)') 'Sliding law not recognised ',Sl_law
            CALL FATAL( USF_Name, Message)
         END SELECT
+        ! ESS water-dependent sliding: on a melting bed (T >= Tm - tol) the Weertman coefficient beta times
+        !   f = phi + (1 - phi) / (1 + r),  r = beta |u| / (C N)
+        ! N the sheet's effective pressure ('Water Sliding N Variable', default "Effective Pressure Output"), C ('Water
+        ! Sliding C', > 0 switches it on) where the water starts to matter, phi ('Water Sliding Floor', default 0.5) the
+        ! least f: at most 1/phi times faster at a given stress. f -> 1 for N -> infinity; below melting f = 1 (today's law).
+        ! The phi = 0 limit is the regularised Coulomb law (tau_b -> C N). Read at every call: elmer_overrides.txt can
+        ! change it in a running job (from the next run).
+        IF ( TRIM(Sl_law) == 'weertman' ) THEN
+           wsC = ListGetConstReal( BC, 'Water Sliding C', GotIt )
+           IF ( GotIt .AND. wsC > 0.0_dp ) THEN
+              wsPhi = ListGetConstReal( BC, 'Water Sliding Floor', GotIt )
+              IF ( .NOT. GotIt ) wsPhi = 0.5_dp
+              wsPhi = MIN( MAX( wsPhi, 0.0_dp ), 1.0_dp )
+              wsTol = ListGetConstReal( BC, 'Water Sliding Melting Tolerance', GotIt )
+              IF ( .NOT. GotIt ) wsTol = 1.0e-3_dp
+              wsTm = ListGetConstReal( BC, 'Water Sliding Melting Temperature', GotIt )
+              IF ( .NOT. GotIt ) wsTm = 273.15_dp
+              wsNName = ListGetString( BC, 'Water Sliding N Variable', GotIt )
+              IF ( .NOT. GotIt ) wsNName = 'Effective Pressure Output'
+              IF ( .NOT. wsLogged ) THEN
+                 WRITE( Message, '(A,ES10.3,A,F6.3,A,A,A,F8.3,A)' ) 'water sliding: C ', wsC, ', floor ', wsPhi, &
+                      ', N from "', TRIM(wsNName), '", on T >= ', wsTm - wsTol, ' K'
+                 CALL Info( USF_Name, Message, Level=1 )
+                 wsLogged = .TRUE.
+              END IF
+              wsTVar => VariableGet( Model % Mesh % Variables, 'Temperature' )
+              wsNVar => VariableGet( Model % Mesh % Variables, TRIM(wsNName) )
+              wsVVar => VariableGet( Model % Mesh % Variables, TRIM(FlowSolutionName) )
+              IF ( ASSOCIATED(wsTVar) .AND. ASSOCIATED(wsNVar) .AND. ASSOCIATED(wsVVar) ) THEN
+                 IF ( wsTVar % Perm(nodenumber) > 0 .AND. wsNVar % Perm(nodenumber) > 0 .AND. &
+                      wsVVar % Perm(nodenumber) > 0 ) THEN
+                    wsT = wsTVar % Values( wsTVar % Perm(nodenumber) )
+                    IF ( wsT >= wsTm - wsTol ) THEN
+                       wsN = wsNVar % Values( wsNVar % Perm(nodenumber) )
+                       wsdofs = wsVVar % DOFs
+                       wsU = 0.0_dp
+                       DO wsk = 1, MIN( DIM, wsdofs - 1 )
+                          wsU = wsU + wsVVar % Values( wsdofs * ( wsVVar % Perm(nodenumber) - 1 ) + wsk )**2
+                       END DO
+                       wsU = SQRT( wsU )
+                       IF ( wsN > 0.0_dp ) THEN
+                          wsR = Bdrag * wsU / ( wsC * wsN )
+                          Bdrag = Bdrag * ( wsPhi + ( 1.0_dp - wsPhi ) / ( 1.0_dp + wsR ) )
+                       ELSE
+                          Bdrag = Bdrag * wsPhi
+                       END IF
+                    END IF
+                 END IF
+              END IF
+           END IF
+        END IF
      ELSE
         ! floating node
         Bdrag = 0.0_dp

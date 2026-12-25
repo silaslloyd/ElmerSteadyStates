@@ -215,7 +215,9 @@ CONTAINS
     TYPE(Model_t) :: Model
     CHARACTER(LEN=1024) :: line, sec, kw, rhs, typ, val, nm
     INTEGER :: u, ios, ic, ie, is, k, ival, nok, nbad, na
-    INTEGER :: iarr(100)
+    INTEGER :: iarr(100), nmatch
+    LOGICAL :: setok
+    CHARACTER(LEN=100) :: why
     REAL(KIND=dp) :: rval
     LOGICAL :: ex, lval, done
     TYPE(ValueList_t), POINTER :: L
@@ -246,6 +248,31 @@ CONTAINS
       NULLIFY( L )
       IF ( TRIM(sec) == 'simulation' ) THEN
         L => Model % Simulation
+      ELSE IF ( TRIM(sec) == 'sliding' .OR. INDEX( TRIM(sec), 'boundary condition' ) == 1 ) THEN
+        ! "sliding": every boundary condition with a Sliding Law; "boundary condition N": that one
+        nmatch = 0; setok = .TRUE.; why = ''
+
+        DO k = 1, Model % NumberOfBCs
+          IF ( TRIM(sec) == 'sliding' ) THEN
+            IF ( .NOT. ListCheckPresent( Model % BCs(k) % Values, 'Sliding Law' ) ) CYCLE
+          ELSE
+            READ( sec(19:), *, IOSTAT=ios ) ival
+            IF ( ios /= 0 ) EXIT
+            IF ( Model % BCs(k) % Tag /= ival ) CYCLE
+          END IF
+          CALL SetTyped( Model % BCs(k) % Values, kw, typ, val, setok, why )
+          IF ( .NOT. setok ) EXIT
+          nmatch = nmatch + 1
+        END DO
+        IF ( .NOT. setok .AND. nmatch == 0 .AND. LEN_TRIM(why) > 0 ) THEN
+          CALL Report( TRIM(why)//': '//TRIM(line), .FALSE., nok, nbad )
+        ELSE IF ( nmatch == 0 ) THEN
+          CALL Report( 'no such boundary condition: '//TRIM(line), .FALSE., nok, nbad )
+        ELSE
+          WRITE( Message, '(I0)' ) nmatch
+          CALL Report( 'applied ('//TRIM(Message)//' boundary conditions): '//TRIM(line), .TRUE., nok, nbad )
+        END IF
+        CYCLE
       ELSE
         DO k = 1, Model % NumberOfSolvers
           nm = ess_lower( ListGetString( Model % Solvers(k) % Values, 'Equation', done ) )
@@ -262,40 +289,57 @@ CONTAINS
       IF ( .NOT. ASSOCIATED( L ) ) THEN
         CALL Report( 'no such section (Equation or variable name): '//TRIM(line), .FALSE., nok, nbad ); CYCLE
       END IF
-      SELECT CASE ( TRIM(typ) )
-      CASE ( 'integer' )
-        READ( val, *, IOSTAT=ios ) ival
-        IF ( ios /= 0 ) THEN; CALL Report( 'bad integer: '//TRIM(line), .FALSE., nok, nbad ); CYCLE; END IF
-        CALL ListAddInteger( L, TRIM(kw), ival )
-      CASE ( 'real' )
-        READ( val, *, IOSTAT=ios ) rval
-        IF ( ios /= 0 ) THEN; CALL Report( 'bad real: '//TRIM(line), .FALSE., nok, nbad ); CYCLE; END IF
-        CALL ListAddConstReal( L, TRIM(kw), rval )
-      CASE ( 'integerarray' )                            ! e.g. Exec Intervals (one per Timestep Interval)
-        na = 0
-        DO
-          READ( val, *, IOSTAT=ios ) iarr(1:na+1)
-          IF ( ios /= 0 .OR. na >= 99 ) EXIT
-          na = na + 1
-        END DO
-        IF ( na == 0 ) THEN; CALL Report( 'bad integer array: '//TRIM(line), .FALSE., nok, nbad ); CYCLE; END IF
-        READ( val, * ) iarr(1:na)
-        CALL ListAddIntegerArray( L, TRIM(kw), na, iarr(1:na) )
-      CASE ( 'logical' )
-        val = ess_lower( val )
-        lval = ( val(1:1) == 't' .OR. val(1:2) == '.t' )
-        CALL ListAddLogical( L, TRIM(kw), lval )
-      CASE ( 'string' )
-        CALL ListAddString( L, TRIM(kw), TRIM(val) )
-      CASE DEFAULT
-        CALL Report( 'type must be Integer, IntegerArray, Real, Logical or String: '//TRIM(line), .FALSE., nok, nbad ); CYCLE
-      END SELECT
-      CALL Report( 'applied: '//TRIM(line), .TRUE., nok, nbad )
+      CALL SetTyped( L, kw, typ, val, setok, why )
+      IF ( setok ) THEN
+        CALL Report( 'applied: '//TRIM(line), .TRUE., nok, nbad )
+      ELSE
+        CALL Report( TRIM(why)//': '//TRIM(line), .FALSE., nok, nbad )
+      END IF
     END DO
     CLOSE( u )
     WRITE( Message, '(A,I0,A,I0,A)' ) 'elmer_overrides.txt: ', nok, ' applied, ', nbad, ' refused'
     CALL Info( 'ESS overrides', Message, Level=1 )
   END SUBROUTINE ApplyOverrides
+
+  !> one override: keyword kw of type typ (Integer, IntegerArray, Real, Logical, String) and value val into the list L
+  SUBROUTINE SetTyped( L, kw, typ, val, ok, why )
+    TYPE(ValueList_t), POINTER :: L
+    CHARACTER(*) :: kw, typ, val
+    LOGICAL :: ok
+    CHARACTER(*) :: why
+    INTEGER :: ival, ios, na, iarr(100)
+    REAL(KIND=dp) :: rval
+    CHARACTER(LEN=LEN(val)) :: v
+    ok = .FALSE.; why = ''
+    SELECT CASE ( TRIM(typ) )
+    CASE ( 'integer' )
+      READ( val, *, IOSTAT=ios ) ival
+      IF ( ios /= 0 ) THEN; why = 'bad integer'; RETURN; END IF
+      CALL ListAddInteger( L, TRIM(kw), ival )
+    CASE ( 'real' )
+      READ( val, *, IOSTAT=ios ) rval
+      IF ( ios /= 0 ) THEN; why = 'bad real'; RETURN; END IF
+      CALL ListAddConstReal( L, TRIM(kw), rval )
+    CASE ( 'integerarray' )                            ! e.g. Exec Intervals (one per Timestep Interval)
+      na = 0
+      DO
+        READ( val, *, IOSTAT=ios ) iarr(1:na+1)
+        IF ( ios /= 0 .OR. na >= 99 ) EXIT
+        na = na + 1
+      END DO
+      IF ( na == 0 ) THEN; why = 'bad integer array'; RETURN; END IF
+      READ( val, * ) iarr(1:na)
+      CALL ListAddIntegerArray( L, TRIM(kw), na, iarr(1:na) )
+    CASE ( 'logical' )
+      v = ess_lower( val )
+      CALL ListAddLogical( L, TRIM(kw), ( v(1:1) == 't' .OR. v(1:2) == '.t' ) )
+    CASE ( 'string' )
+      CALL ListAddString( L, TRIM(kw), TRIM(val) )
+    CASE DEFAULT
+      why = 'type must be Integer, IntegerArray, Real, Logical or String'; RETURN
+    END SELECT
+    ok = .TRUE.
+  END SUBROUTINE SetTyped
 
   SUBROUTINE Report( txt, ok, nok, nbad )
     CHARACTER(*) :: txt
