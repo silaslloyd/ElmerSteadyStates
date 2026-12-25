@@ -71,6 +71,40 @@ def match(xa, ya, xb, yb):
     return ob[pos]
 
 
+class _NpzMap:
+    """an .npz read lazily: the members stored uncompressed (job_frames --uncompressed) memory-mapped (a frame's slice
+    reads only that frame, and nothing stays in memory), compressed ones loaded once each and kept"""
+    def __init__(self, path):
+        import zipfile
+        self.path, self.cache, self.off = path, {}, {}
+        self._z = np.load(path, allow_pickle=True)
+        self.files = [f for f in self._z.files]
+        with zipfile.ZipFile(path) as zf, open(path, "rb") as fh:
+            for info in zf.infolist():
+                if info.compress_type != zipfile.ZIP_STORED or not info.filename.endswith(".npy"):
+                    continue
+                fh.seek(info.header_offset)
+                h = fh.read(30)
+                n, m = int.from_bytes(h[26:28], "little"), int.from_bytes(h[28:30], "little")
+                fh.seek(info.header_offset + 30 + n + m)
+                ver = np.lib.format.read_magic(fh)
+                shape, fortran, dtype = (np.lib.format.read_array_header_1_0(fh) if ver == (1, 0)
+                                         else np.lib.format.read_array_header_2_0(fh))
+                if dtype.hasobject:
+                    continue
+                self.off[info.filename[:-4]] = (fh.tell(), shape, fortran, dtype)
+
+    def __getitem__(self, n):
+        if n not in self.cache:
+            if n in self.off:
+                o, shape, fortran, dtype = self.off[n]
+                self.cache[n] = np.memmap(self.path, dtype=dtype, mode="r", offset=o, shape=shape,
+                                          order="F" if fortran else "C")
+            else:
+                self.cache[n] = self._z[n]
+        return self.cache[n]
+
+
 def frames(pattern, tmax, only=None, light=False):
     """per frame: (t, dict of the frame's arrays and weights); segments in name order, later ones win for a time;
     only: the segment files to read (the others skipped)"""
@@ -78,7 +112,7 @@ def frames(pattern, tmax, only=None, light=False):
     for f in sorted(glob.glob(pattern)):
         if only is not None and f not in only:
             continue
-        z = np.load(f, allow_pickle=True)
+        z = _NpzMap(f)
         ts = np.atleast_1d(z["frame_times"])
         tx, ty = z["top_x"], z["top_y"]
         bx, by = z["base_x"], z["base_y"]
@@ -90,7 +124,7 @@ def frames(pattern, tmax, only=None, light=False):
         for k, t in enumerate(ts):
             if t > tmax + 1e-6:
                 continue
-            g = lambda n: z[n][k] if n in z.files and z[n].ndim == 2 else None
+            g = lambda n: z[n][k] if n in z.files and z[n].ndim == 2 else None   # memory-mapped: read when used
             d = dict(tx=tx, ty=ty, bx=bx, by=by, wt=wt, wb=wb, mb=mb, tri=tri, zs=g("top_z"), zb=g("base_z"),
                      vx=g("top_vx"), vy=g("top_vy"), mask=g("base_mask"), ct=g("base_ct"), melt=g("base_melt"),
                      hw=g("base_hw"), T=g("base_T"))
