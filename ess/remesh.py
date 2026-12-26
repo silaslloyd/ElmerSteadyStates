@@ -650,12 +650,15 @@ def refine_chain(X, Y, hfun):
 
 
 # ------------------------------------------------------------------ the state
-def interpolate_state(src: SavedState, nbs, sx, sy, stri, dx, dy, divide=None, along=None):
+def interpolate_state(src: SavedState, nbs, sx, sy, stri, dx, dy, divide=None, along=None, located=None):
     """src (on the old footprint sx, sy, stri; nbs columns) onto the new footprint dx, dy (same levels).
-    Returns (layout, x, frozen, diag)."""
+    located: (nodes, weights) of the new nodes already found (e.g. ess transfer --tile-mesh: in a tiled copy of the old
+    footprint). Returns (layout, x, frozen, diag)."""
     nbd = len(dx)
-    loc = Locator(sx, sy, stri)
-    nodes, W = loc(dx, dy)
+    if located is not None:
+        nodes, W = located
+    else:
+        nodes, W = Locator(sx, sy, stri)(dx, dy)
     near = nodes[np.arange(nbd), np.argmax(W, 1)]
     from scipy.spatial import cKDTree
     stree = cKDTree(np.c_[sx, sy])

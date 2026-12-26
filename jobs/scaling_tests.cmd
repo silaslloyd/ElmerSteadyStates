@@ -94,7 +94,7 @@ if [ ! -f "$START" ]; then
     { ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none}" python3 -u -m ess setup $GL_CONFIG && \
       ESS_NPROCS=$RANKS ESS_MPIRUN="mpirun -np {n} --bind-to ${BIND:-none}" python3 -u -m ess init $GL_CONFIG --out $WORK/state0.npz && \
       if [ "$FROM" = none ]; then cp $WORK/state0.npz $WORK/start.npz      # FROM=none: the config's own initial state
-      else python3 -u -m ess transfer $GL_CONFIG --state $WORK/state0.npz --from $FROM --out $WORK/start.npz; fi; } \
+      else python3 -u -m ess transfer $GL_CONFIG --state $WORK/state0.npz --from $FROM --out $WORK/start.npz $TRANSFER_ARGS; fi; } \
         > ${L}_setup.log 2>&1 || { echo "setup failed:"; tail -30 ${L}_setup.log; exit 1; }
     START=$WORK/start.npz
 fi

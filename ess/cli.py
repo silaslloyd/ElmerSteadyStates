@@ -1493,6 +1493,8 @@ def cmd_transfer(args):
     setup_logging(cfg, args.verbose)
     from .transfer import transfer
     src = load_state(args.source)
+    if getattr(args, "tile_mesh", None):
+        return _transfer_tiled(cfg, args, src)
     dst = _saved(cfg, args.state)
     c = cfg.get("case", {})
     x_end = float(c.get("x_end", 1.0))
@@ -1525,6 +1527,36 @@ def cmd_transfer(args):
     out = args.out or os.path.join(cfg["_work"], f"start_p{src.p:g}.npz")
     save_state(out, dst.layout, x, src.p, frozen, dst.diag, source=args.source)
     log.info(f"wrote {out} (p = {src.p:g}); next: ess newton {args.config} --state {out}")
+
+
+def _transfer_tiled(cfg, args, src):
+    """ess transfer --tile-mesh MESH --tile-width W: a periodic strip state (on MESH, period W m across the flow) onto
+    this config's mesh, wider by a whole number of periods (or any width): every new node takes the source at
+    (x, y mod W), interpolated in the triangles of the source footprint (three copies, y - W, y, y + W, so the jagged
+    periodic sides are covered), level by level as a remesh does (ess.remesh.interpolate_state). The 2D pattern is kept
+    exactly: the new strip holds whole copies of it."""
+    from .remesh import read_footprint, interpolate_state, Locator
+    _, sx, sy, stri = read_footprint(args.tile_mesh)
+    nbs = len(sx)
+    tmesh = os.path.join(cfg["paths"]["case_dir"], cfg["elmer"].get("mesh_db", "footprint"))
+    _, dx, dy, _ = read_footprint(tmesh)
+    nbd = len(dx)
+    Wd = float(args.tile_width)
+    sx3, sy3 = np.r_[sx, sx, sx], np.r_[sy - Wd, sy, sy + Wd]
+    st3 = np.r_[stri, stri + nbs, stri + 2 * nbs]
+    dyw = np.mod(dy, Wd)
+    nodes, Wt = Locator(sx3, sy3, st3)(dx, dyw)
+    layout, x, frozen, diag = interpolate_state(src, nbs, sx, sy, stri, dx, dyw, None, along=lambda a, b: a,
+                                                located=(nodes % nbs, Wt))
+    for k in [k for k in diag if k.lower() == "coordinate 2"]:          # the true y (not the wrapped one)
+        g, _ = diag[k]
+        diag[k] = (g, dy[(g - 1) % nbd])
+    meta = {k: v for k, v in src.meta.items() if k not in ("mesh_db", "source")}
+    out = args.out or os.path.join(cfg["_work"], "start.npz")
+    save_state(out, layout, x, src.p, frozen, diag, source=args.source, mesh_db=cfg["elmer"].get("mesh_db", "footprint"),
+               **meta)
+    log.info(f"wrote {out}: {args.source} (footprint {args.tile_mesh}, {nbs} columns, period {Wd:g} m) tiled onto "
+             f"{tmesh} ({nbd} columns, y {dy.min():.0f}..{dy.max():.0f} m)")
 
 
 def cmd_remesh(args):
@@ -2008,6 +2040,9 @@ def main(argv=None):
     s.add_argument("--out")
     s.add_argument("--pattern-copies", type=int, default=1,
                    help="with --keep-pattern: the strip's pattern this many times across the sector")
+    s.add_argument("--tile-mesh", help="a periodic strip state's footprint mesh dir: tile it (y mod --tile-width) onto "
+                   "this config's (wider) strip, keeping the 2D pattern")
+    s.add_argument("--tile-width", type=float, default=65000.0, help="the source strip's period across the flow (m)")
     s.add_argument("--keep-pattern", action="store_true",
                    help="sector target, strip source: keep the strip's 2D pattern (arc fraction -> y), level by level, "
                         "instead of averaging across the strip")
