@@ -1,7 +1,7 @@
 # The gl549 strip TWICE AS WIDE (130 km; 26 Dec 2026): configs/coarse_rect_gl549.toml with width 130 km and its own
-# work dir, started from the warm half-res run's 65 km state at 63000 yr (work/coarse_rect_gl549/branch_cold_start.npz,
-# mesh 32864m008) tiled twice across (ess transfer --tile-mesh, jobs/submit_wide_warm.sh). The start mesh is 250 m from
-# 280 to 600 km (the streams, the transition and the grounding line) so the tiling keeps the state's detail; the first
+# work dir. Started (jobs/submit_wide_warm.sh) from the laterally uniform gl549 flowline steady state, carried across y
+# as the 65 km strip was, so that streams form by themselves (TILE=1: the 65 km warm state at 63000 yr tiled twice
+# across instead). Start mesh 250 m from 280 to 600 km (the streams, the transition and the grounding line); the first
 # remesh (REMESH_FIRST) sets the run's sizes.
 #
 # "Coarse rectangle, the gl549 parameter set": a 65 km wide periodic strip (configs/coarse_rect_ext.toml's set-up:
