@@ -19,13 +19,13 @@ set -eo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 mkdir -p slurms
 export ELMER_MODULE=${ELMER_MODULE:-elmerfem/2026-10-28} ELMER_PREFIX=${ELMER_PREFIX:-/SCRATCH/$USER/elmer/install2}
-bash periodic_test/run_gl_ess.cmd build
-module load "$ELMER_MODULE"
+[ -n "$SKIP_BUILD" ] || bash periodic_test/run_gl_ess.cmd build    # SKIP_BUILD=1: already built (e.g. two runs started together)
+if command -v module >/dev/null 2>&1; then module load "$ELMER_MODULE"; fi   # (a machine without modules: Elmer from ELMER_PREFIX alone)
 export PATH=$ELMER_PREFIX/bin:$PATH ELMER_HOME=$ELMER_PREFIX
 export ELMER_LIB=$ELMER_PREFIX/share/elmersolver/lib ELMER_SOLVER_HOME=$ELMER_PREFIX/share/elmersolver
 export LD_LIBRARY_PATH=$ELMER_PREFIX/lib:$ELMER_PREFIX/lib/elmersolver:$ELMER_PREFIX/share/elmersolver/lib:$LD_LIBRARY_PATH
 export LIBRARY_PATH=$ELMER_PREFIX/lib/elmersolver:$ELMER_PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}
-export ESS_MPIRUN="mpirun -np {n} --bind-to none"
+export ESS_MPIRUN=${ESS_MPIRUN:-"mpirun -np {n} --bind-to none${MPI_HOSTFILE:+ --hostfile $MPI_HOSTFILE}"}
 unset ESS_SLIDING ESS_HEAT_LIMITER ESS_SEA_SPRING_DT ESS_STRAIN_HEAT_POSITIVE ESS_NO_CONVECTION
 export ESS_CONTACT_FUNCTION=elmerstreams
 export ESS_THERMAL=elmerstreams ESS_SHEET_SOLVER=${SHEET:-cs}
