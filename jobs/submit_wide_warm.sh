@@ -6,7 +6,8 @@
 # state_01489.npz) carried across y (ess transfer, column by column along x) onto the new config's start mesh (ess setup
 # in the job) at t = 0, then remeshed before the first step (REMESH_FIRST): streams form by themselves, as in the 65 km run.
 # TILE=1: instead the 65 km warm state at 63000 yr (branch_cold_start.npz, mesh 32864m008) tiled twice across.
-# Its own work dir (work/coarse_rect_gl549_w130): remesh_now, elmer_overrides.txt and remesh_overrides.txt go THERE.
+# Own work dirs: work/coarse_rect_gl549_w130u (uniform start), work/coarse_rect_gl549_w130 (TILE=1, job 32900):
+# remesh_now, elmer_overrides.txt and remesh_overrides.txt go THERE.
 #   bash jobs/submit_wide_warm.sh                      (1024 processes, as far as the 3-day limit gets)
 #   RANKS=2048 bash jobs/submit_wide_warm.sh           (another process count)
 cd /SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates || exit 1
@@ -18,7 +19,7 @@ else
     S=work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/state_01489.npz T0=0 TA=""
 fi
 [ -f $S ] || { echo "no $S"; exit 1; }
-W=work/coarse_rect_gl549_w130
+if [ -n "$TILE" ]; then W=work/coarse_rect_gl549_w130 PT=W; else W=work/coarse_rect_gl549_w130u PT=U; fi   # separate work dirs
 [ -f $W/start.npz ] && { echo "$W/start.npz exists: the job would start from it (not a new tiled start)"; exit 1; }
 for f in remesh_now elmer_overrides.txt remesh_overrides.txt; do [ -e $W/$f ] && echo "note: $W/$f exists and will be used"; done
 DT=${DT:-20}
@@ -36,4 +37,4 @@ export ELMER_MODULE=elmerfem/2026-10-28 ELMER_PREFIX=/SCRATCH/slloyd/elmer/insta
   SLIDING=subtemperate SPRING_DT=20 STEP_CHECK=1 STEPS=20 STRAIN_HEAT=1 THERMAL=elmerstreams TIMING=1 TOL=1e-5 \
   VTU_EVERY=${VTU:-${EVERY:-50}} WARMUP_ILU=0 TL=3-00:00:00 \
   FROM=$S TRANSFER_ARGS="$TA" TIME_OFFSET=$T0 UNTIL=${UNTIL:-200000}
-bash jobs/scaling_sweep.sh W${RANKS:-1024}
+bash jobs/scaling_sweep.sh $PT${RANKS:-1024}
