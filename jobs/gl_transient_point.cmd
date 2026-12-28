@@ -35,7 +35,10 @@ TAG=${TAG:-$(basename "$STATE" .npz)}
 OUTDIR=$(dirname "$CFG")/../transient_$TAG
 mkdir -p "$OUTDIR"
 START=$OUTDIR/start.npz
-if [ "${CHUNK_OFFSET:-0}" = 0 ]; then
+if [ -n "$START_READY" ]; then
+    START=$STATE      # START_READY=1: STATE already carries the sheet among its frozen fields (e.g. a transferred transient start)
+    echo "$(date +%T) start state $STATE as it is (START_READY)"
+elif [ "${CHUNK_OFFSET:-0}" = 0 ]; then
     echo "$(date +%T) start state from $STATE: the steady water sheet made a complete bed field"
     python3 -u jobs/transient_start.py "$STATE" "$START"
 else

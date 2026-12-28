@@ -34,7 +34,15 @@ echo "$(date +%T) remesh $STATE: ${BASE:-500} m base, ${FINE:-100} m over the he
 python3 -u jobs/gl_remesh_point.py "$CFG" "$STATE" --tag "$TAG" --base-res ${BASE:-500} --fine ${FINE:-100} --up-km ${BAND:-10} \
     --down-km ${BAND:-10} --gl-band-km ${GLBAND:-10} --grade-km ${GRADE:-5} $( [ "${SOLVE:-1}" = 0 ] && echo --no-solve )
 if [ "${SOLVE:-1}" = 0 ]; then
-    NST=$W/$TAG/start.npz
+    # the transferred start has no steady sheet (transfer keeps only the frozen fields): make the transient start on the source's
+    # mesh first (jobs/transient_start.py: its steady sheet into the frozen fields), carry that over (ess transfer takes the frozen
+    # sheet, nearest bed node in x), and the same shelf break as jobs/gl_remesh_point.py
+    D=$W/$TAG
+    python3 -u jobs/transient_start.py "$STATE" $D/src_tstart.npz
+    python3 -u -m ess transfer $W/refined/$TAG.toml --state $D/state0.npz --from $D/src_tstart.npz --out $D/tstart0.npz
+    python3 -u jobs/shelf_break.py $D/tstart0.npz $D/tstart.npz --strip-divide-r-km 1520.8 --r-break-km 450 --factor 30 --width-km 10 --force
+    NST=$D/tstart.npz
+    export START_READY=1
 else
     NST=$(ls -t $W/remesh_$TAG/seg_$TAG/points/state_*.npz | head -1)
 fi
