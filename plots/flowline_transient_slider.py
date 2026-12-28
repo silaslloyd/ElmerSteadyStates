@@ -171,8 +171,9 @@ def main():
     steps = [dict(method="animate", label=f"{d['t']:g}", args=[[str(i)], dict(mode="immediate", frame=dict(duration=0, redraw=True),
                                                                             transition=dict(duration=0))]) for i, d in enumerate(S)]
     fig.update_layout(height=1500, title=f"{os.path.basename(run)}: {len(S)} states (every {every} of {n_all} chunks)",
-                      sliders=[dict(active=0, steps=steps, currentvalue=dict(prefix="t = ", suffix=" yr"), pad=dict(t=40))],
-                      updatemenus=[dict(type="buttons", showactive=False, x=0, y=1.04, xanchor="left",
+                      sliders=[dict(active=0, steps=steps, currentvalue=dict(prefix="t = ", suffix=" yr"), x=0.06, len=0.94, y=1.035, yanchor="bottom", pad=dict(t=0, b=0))],
+                      margin=dict(t=190),
+                      updatemenus=[dict(type="buttons", showactive=False, x=0, y=1.035, xanchor="left", yanchor="bottom", direction="down",
                                         buttons=[dict(label="play", method="animate",
                                                       args=[None, dict(frame=dict(duration=150, redraw=True), fromcurrent=True)]),
                                                  dict(label="pause", method="animate",
