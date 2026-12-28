@@ -6,7 +6,7 @@ of the last LAST chunks (the slope of ln(rms change) against t, /yr).
     python3 plots/plot_transient_progress.py slurms/gl_transient_32663.out slurms/gl_transient_32664.out [OUT.html]
 A run that resumes another one (the log says "resuming from .../transient_X/... (chunk N)") is placed after chunk N of the log of X, if that log is among the arguments (or give OFFSETS="32697=5000").
 A button switches the y axis between the rms change per chunk and per year (the chunks of different runs are of different lengths).
-Env: LAST=10 chunks for the growth rate, OFFSETS="job=yr ...", SHOW=0.
+Env: LAST=10 chunks for the growth rate, OFFSETS="job=yr ...". Writes the html only (never opens a browser).
 """
 import os
 import re
@@ -69,9 +69,7 @@ def main():
                           dict(label="per year", method="update", args=[{"y": yps}, {"yaxis.title.text": "rms change per model year (chunk change / chunk length)"}])])])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
-    if os.environ.get("SHOW", "1" if (os.environ.get("DISPLAY") or sys.platform == "darwin") else "0") == "1":   # never on tethys: no screen, webbrowser falls back to a text browser in the terminal
-        import webbrowser
-        webbrowser.open("file://" + os.path.abspath(out))
+    # no browser: on tethys webbrowser falls back to a text browser in the terminal (DISPLAY is set by ssh -X)
 
 
 if __name__ == "__main__":
