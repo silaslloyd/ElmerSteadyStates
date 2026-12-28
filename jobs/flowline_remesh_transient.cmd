@@ -28,6 +28,10 @@ unset ESS_SLIDING ESS_HEAT_LIMITER ESS_SEA_SPRING_DT ESS_STRAIN_HEAT_POSITIVE ES
 export ESS_CONTACT_FUNCTION=elmerstreams ESS_NEWTON_TOL=${NEWTON_TOL:-5e-5}
 # per-step output as the 3D runs (jobs/watch_run.sh JOBID): run directories named by job, every solver timed, the step check (CFL etc.)
 export ESS_RUN_LABEL=job${SLURM_JOB_ID:-local} ESS_SOLVER_TIMING=1 ESS_STEP_CHECK=${STEP_CHECK:-1}
+# the sheet's melt dependence, as jobs/scaling_tests.cmd: SHEET_MELT_N=1|<Cm MPa yr> (N = (N0 hr + Cm m)/sqrt(h^2+eps^2); 1: Cm = the ice
+# viscosity), SHEET_MELT_K=<mc m/yr> (refreezing seals the sheet)
+[ -n "$SHEET_MELT_N" ] && export ESS_SHEET_MELT_N=$SHEET_MELT_N && echo "water sheet N with the melt-opening term: Cm $SHEET_MELT_N"
+[ -n "$SHEET_MELT_K" ] && export ESS_SHEET_MELT_K=$SHEET_MELT_K && echo "water sheet K sealed by refreezing: mc $SHEET_MELT_K m/yr"
 [ -n "$CFG" ] && [ -f "$CFG" ] || { echo "CFG not set or no such file: $CFG"; exit 1; }
 [ -n "$STATE" ] && [ -f "$STATE" ] || { echo "STATE not set or no such file: $STATE"; exit 1; }
 [ -n "$TAG" ] || { echo "set TAG (the new mesh / config name)"; exit 1; }
