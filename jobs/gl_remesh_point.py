@@ -43,6 +43,10 @@ def main():
     ap.add_argument("--gl-rounds", type=int, default=6)
     ap.add_argument("--newton-its-max", type=int, default=8)
     ap.add_argument("--shelf-break", default="--strip-divide-r-km 1520.8 --r-break-km 450 --factor 30 --width-km 10")
+    ap.add_argument("--base-res", type=float, help="m: replace the config's res_points by this uniform size before the bands (default: keep them)")
+    ap.add_argument("--gl-band-km", type=float, default=0.0, help="km: a second band of --gl-fine m over x_gl +- this (default 0: none)")
+    ap.add_argument("--gl-fine", type=float, help="m: the grounding-line band's size (default --fine)")
+    ap.add_argument("--no-solve", action="store_true", help="stop after the transferred start state (<work>/<tag>/start.npz): no Newton")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     cfg = load_config(a.config)
@@ -54,9 +58,19 @@ def main():
     xgl = gl_position(s.frozen, s.diag) / 1e3
     xh = xgl - d_m / 1e3
     tag = a.tag or f"R{int(round(xh)):04d}"
+    if a.base_res:
+        base = [[0.0, a.base_res], [front_km, a.base_res]]
     pts = banded_points(base, xh - a.up_km, xh + a.down_km, a.fine, a.grade_km, front_km)
+    if a.gl_band_km > 0:
+        pts = banded_points(pts, xgl - a.gl_band_km, xgl + a.gl_band_km, a.gl_fine or a.fine, a.grade_km, front_km)
     print(f"remesh: d = {d_m / 1e3:g} km, grounding line {xgl:.3f} km, head at x = {xh:.3f} km; band {a.fine:g} m over "
-          f"[{xh - a.up_km:.3f}, {xh + a.down_km:.3f}] km, graded over {a.grade_km:g} km; res_points {pts}", flush=True)
+          f"[{xh - a.up_km:.3f}, {xh + a.down_km:.3f}] km, graded over {a.grade_km:g} km"
+          + (f"; {a.gl_fine or a.fine:g} m over x_gl +- {a.gl_band_km:g} km" if a.gl_band_km > 0 else "")
+          + (f"; base {a.base_res:g} m" if a.base_res else "") + f"; res_points {pts}", flush=True)
+    import numpy as np
+    xs = np.linspace(0.0, front_km, 200001)
+    hs = np.interp(xs, [q[0] for q in pts], [q[1] for q in pts])
+    print(f"remesh: about {int(np.sum(1e3 / hs) * (xs[1] - xs[0]))} elements along the flow (from res_points)", flush=True)
     mdir = os.path.join(work, tag)
     cfgf = os.path.join(work, "refined", f"{tag}.toml")
     os.makedirs(os.path.dirname(cfgf), exist_ok=True)
@@ -73,6 +87,9 @@ def main():
         run([py, "-u", "-m", "ess", "transfer", cfgf, "--state", st0, "--from", a.state, "--out", st1])
     if not os.path.exists(st2):
         run([py, "jobs/shelf_break.py", st1, st2] + a.shelf_break.split() + ["--force"])
+    if a.no_solve:
+        print(f"remesh: done (--no-solve): {st2}", flush=True)
+        return
     out = os.path.join(work, f"remesh_{tag}", f"seg_{tag}")
     run([py, "-u", "-m", "ess", "sweep", cfgf, "--state", st2, "--d-start-km", f"{d_m / 1e3:g}", "--d-end-km",
          f"{d_m / 1e3:g}", "--gl-rounds", str(a.gl_rounds), "--newton-its-max", str(a.newton_its_max), "--out", out])
