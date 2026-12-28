@@ -11,7 +11,7 @@ slider's time marked. Fixed axis ranges over all frames. Run it on tethys (login
 
     python3 plots/flowline_transient_slider.py work/gl_ssa_gl549/transient_U01489_dt10 [OUT.html]
 
-Env: EVERY (default: so that there are at most 150 frames), X_MIN / X_MAX (km) to zoom, TM (melting point, K, default 273.15).
+Env: START (the start state, default <run>/start.npz), LAST (only the first LAST chunk states), EVERY (default: so that there are at most 150 frames), X_MIN / X_MAX (km) to zoom, TM (melting point, K, default 273.15).
 """
 import glob
 import json
@@ -31,11 +31,13 @@ XMAX = float(os.environ["X_MAX"]) if "X_MAX" in os.environ else None
 
 def files(run):
     pts = sorted(glob.glob(os.path.join(run, "transient_chunks", "points", "state_[0-9][0-9][0-9][0-9].npz")))
+    if os.environ.get("LAST"):
+        pts = pts[:int(os.environ["LAST"])]
     every = int(os.environ.get("EVERY", max(1, int(np.ceil(len(pts) / 150)))))
     pick = pts[::every]
     if pts and pts[-1] not in pick:
         pick.append(pts[-1])
-    start = os.path.join(run, "start.npz")
+    start = os.environ.get("START") or os.path.join(run, "start.npz")      # START=<file>: the run's start (START_READY runs write none in their folder)
     return ([start] if os.path.exists(start) else []) + pick, every, len(pts)
 
 
