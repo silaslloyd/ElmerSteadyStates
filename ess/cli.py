@@ -610,6 +610,11 @@ def _cmd_run_once(args):
     if args.rotate_guess:
         model.stokes_rotate_guess = True
         log.info("run: the Stokes initial guess rotated to the normal-tangential frame before each solve")
+    if getattr(args, "save_loads", False):         # both frictional heatings comparable: the loads form exported whatever friction_heat is
+        args.add_diag = list(args.add_diag or []) + ["Friction Loads", "Flow Solution Loads 1", "Flow Solution Loads 2",
+                                                     "Flow Solution Loads 3", "Strain Heating Boundary Weights",
+                                                     "Temperature Boundary Weights"]
+        log.info("run: --save-loads: Friction Loads, Flow Solution Loads 1-3 and the boundary weights written to the states")
     for nm in args.add_diag or []:
         if nm not in model.diagnostics:
             model.diagnostics.append(nm)
@@ -1703,6 +1708,8 @@ def cmd_velocity(args):
     cfg, model, saved = _setup(args)
     model.diagnostics = list(dict.fromkeys(model.diagnostics + ["Velocity 1", "Velocity 2", "Velocity 3"]
                                            + list(args.diag or [])))   # --diag: e.g. the Stokes loads (friction heat)
+    if _marine(model) and args.gl:
+        model.gl_mode = args.gl             # as ess run --gl (contact: the thermal = elmerstreams chain needs it)
     spec = MapSpec(1e-12, 1, 1, 1.0)
     for f in files:
         out = os.path.splitext(f)[0] + "_vel.npz"
@@ -1714,6 +1721,21 @@ def cmd_velocity(args):
             log.warning(f"velocity: {f} has a different layout, skipped")
             continue
         model.frozen = s.frozen or model.frozen
+        if getattr(model, "thermal", "frozen") in ("nowater", "elmerstreams"):
+            # Elmer reads the water sheet from the state (as ess run): the state's own, frozen or diagnostic
+            from .masks import _on
+            g_ct = model.frozen[find_name(model.frozen, "ColdTempMask")][0]
+            hw = None
+            for recs in (s.frozen, s.diag):
+                try:
+                    hw = _on(*recs[find_name(recs, "Water Sheet Thickness")], g_ct, fill=np.nan)
+                    break
+                except KeyError:
+                    pass
+            if hw is None or np.isnan(hw).any():
+                raise SystemExit(f"velocity: {f}: no complete Water Sheet Thickness for thermal = {model.thermal}")
+            model.frozen = {**{k: v for k, v in model.frozen.items() if k.lower() != "water sheet thickness"},
+                            "Water Sheet Thickness": (g_ct, hw)}
         _, diag = model.run(s.x, s.p, spec, tag="velocity", want_diag=True)
         keep = {k: v for k, v in s.diag.items() if k not in diag}     # e.g. coordinates from older files
         save_state(out, s.layout, s.x, s.p, s.frozen, {**keep, **diag}, **s.meta)
@@ -1882,6 +1904,9 @@ def main(argv=None):
                    help="also write this variable with the diagnostics (repeatable; e.g. Pressure for --warm-start)")
     s.add_argument("--warm-start", metavar="STATE",
                    help="start Stokes from the velocity (and pressure) in STATE's diagnostics (same mesh)")
+    s.add_argument("--save-loads", action="store_true",
+                   help="write Friction Loads (the loads-form friction heat, nodal), Flow Solution Loads 1-3 and the "
+                        "boundary weights to the saved states (plots/friction_heat_compare.py)")
     s.add_argument("--friction-heat", choices=["loads", "flux"],
                    help="frictional heating from the Stokes loads (nodal) or as a basal flux; default [elmer] friction_heat")
     s.add_argument("--chunk-offset", type=int, default=0,
@@ -2086,6 +2111,7 @@ def main(argv=None):
     s.add_argument("--name", help="branch name: its points (all, or --points)")
     s.add_argument("--points", type=int, nargs="+", help="branch point indices (default: all)")
     s.add_argument("--force", action="store_true", help="redo states that already have a _vel.npz")
+    s.add_argument("--gl", choices=["contact", "frozen"], help="the grounding line as ess run --gl (default: the config's gl_mode)")
     s.add_argument("--diag", nargs="+", help="more Elmer variables to write to the _vel.npz (e.g. 'Flow Solution Loads 1')")
     s.set_defaults(fn=cmd_velocity)
 

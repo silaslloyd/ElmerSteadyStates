@@ -61,13 +61,18 @@ def compare(path, P):
     q_flux = C * grounded * (u[0] ** 2 + u[1] ** 2 + u[2] ** 2)
 
     # loads: frictionloads(...) / nodal bed length, on GroundedMask (Temperature Load Condition)
-    wf = field(s, "Temperature Boundary Weights") or field(s, "Strain Heating Boundary Weights")
+    wf = field(s, "Strain Heating Boundary Weights") or field(s, "Temperature Boundary Weights")
     if wf is None:
         raise SystemExit(f"{path}: no Temperature / Strain Heating Boundary Weights (ess velocity --diag ...)")
     s_i = on(wf, gb)                                    # Elmer's own: the integral of each node's basis function over the bed
     load = sum(np.maximum(-L[k] * u[k], 0.0) for k in range(3))
     if float(P["W"]) < 1:
         load = load / 2
+    fl = field(s, "Friction Loads")                      # Elmer's own frictionloads(...) export, when saved
+    if fl is not None:
+        d_ = np.nanmax(np.abs(on(fl, gb) - load)) if len(gb) else 0
+        print(f"  Elmer's Friction Loads vs frictionloads recomputed here: max |diff| {d_:.3g}")
+        load = np.nan_to_num(on(fl, gb))
     q_loads = load / s_i * grounded
     q_raw = -sum(L[k] * u[k] for k in range(3)) / s_i * grounded * (0.5 if float(P["W"]) < 1 else 1.0)
 

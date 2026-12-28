@@ -1999,8 +1999,8 @@ End
         """ElmerStreams Marine_Term's thermal chain (see [elmer] thermal)"""
         if not self.marine or self.gl_mode != "contact":
             raise ValueError("[elmer] thermal = 'elmerstreams': marine template with the contact grounding line only")
-        if self.friction_heat not in ("loads", "none"):    # none: a spin-up without frictional heating
-            raise ValueError("[elmer] thermal = 'elmerstreams' needs friction_heat = 'loads' (as ElmerStreams) or 'none'")
+        # friction_heat: loads (as ElmerStreams), flux (C(T)|u_b|^2 as a heat flux BC, as the Newton runs; the melt
+        # from the heat solver's Temperature Loads includes it, as in ess spectrum's hydrology) or none (a spin-up)
         if not self.strain_heat or self.stokes_only:
             raise ValueError("[elmer] thermal = 'elmerstreams' needs strain_heat = true and the heat solve")
         fix, halve = self.periodic_gl == "fix", self.periodic_gl == "elmerstreams"
@@ -2212,7 +2212,7 @@ End
         old = ('  Temperature Load = Variable Flow Solution Loads 1, Flow Solution Loads 2, '
                'Flow Solution Loads 3, Velocity 1, Velocity 2, Velocity 3, Coordinate 2\n'
                '    Real Lua "frictionloads(tx[0],tx[1],tx[2],tx[3],tx[4],tx[5], W, W)"')
-        if self.friction_heat == "none":                   # no friction heat load to make periodic
+        if self.friction_heat in ("none", "flux"):         # no friction heat load to make periodic (flux: the Heat Flux BC)
             old = None
         elif old not in text:
             raise ValueError("thermal: the loads friction-heating lines of the template changed")

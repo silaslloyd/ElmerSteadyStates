@@ -46,6 +46,6 @@ else
     echo "$(date +%T) resuming from $STATE (chunk ${CHUNK_OFFSET})"
 fi
 echo "$(date +%T) transient on $CFG: dt ${DT:-0.1} yr x ${STEPS:-10} steps x ${CHUNKS:-10} chunks, thermal elmerstreams, sheet solver ${SHEET:-cs}; output $OUTDIR"
-python3 -u -m ess run "$CFG" --state "$START" --dt ${DT:-0.1} --steps ${STEPS:-10} --chunks ${CHUNKS:-10} --friction-heat loads \
+python3 -u -m ess run "$CFG" --state "$START" --dt ${DT:-0.1} --steps ${STEPS:-10} --chunks ${CHUNKS:-10} --friction-heat ${FRICTION:-loads} ${SAVE_LOADS:+--save-loads} \
     --save-every ${SAVE_EVERY:-1} --hydro-diag --chunk-offset ${CHUNK_OFFSET:-0} --out "$OUTDIR/transient.npz"
 echo "$(date +%T) done"
