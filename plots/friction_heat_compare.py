@@ -40,7 +40,7 @@ def compare(path, P):
     gm = field(s, "GroundedMask")
     grounded = (on(gm, gb) > -0.5).astype(float) if gm is not None else np.ones(len(gb))
     T = on(field(s, "Temperature"), gb)
-    u = [on(field(s, f"Velocity {k}"), gb) for k in (1, 2, 3)]
+    u = [on(field(s, f"Velocity {k}"), gb) if field(s, f"Velocity {k}") is not None else np.zeros(len(gb)) for k in (1, 2, 3)]
     L = []
     for k in (1, 2, 3):
         f = field(s, f"Flow Solution Loads {k}")
