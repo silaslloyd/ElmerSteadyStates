@@ -6,6 +6,7 @@ state and every EVERY-th chunk state (and the last), along the flow:
   2. basal temperature T_b (the melting point dashed), temperate bed nodes marked;
   3. speed at the bed and at the surface (m/yr);
   4. water sheet thickness (m), where the state has it;
+  5. basal melt rate (m/yr of ice, negative = refreezing; the states' Melt Rate);
 and, under them, the grounding line and the head of the temperate bed (its upstream end on grounded ice) against model time, with the
 slider's time marked. Fixed axis ranges over all frames. Run it on tethys (login node, nice) and rsync the html.
 
@@ -95,6 +96,8 @@ def extract(path):
     out["us"] = np.interp(xb, xs[os_], on(u, gs)) if u is not None else np.full(len(gb), np.nan)
     hw = field(s, "Water Sheet Thickness")
     out["hw"] = np.where(temp & grounded, on(hw, gb), np.nan) if hw is not None else np.full(len(gb), np.nan)
+    mr = field(s, "Melt Rate")                     # m/yr of ice, negative = refreezing (the sheet's source; thermal = elmerstreams states)
+    out["mr"] = np.where(grounded, on(mr, gb), np.nan) if mr is not None else np.full(len(gb), np.nan)
     return out
 
 
@@ -121,8 +124,9 @@ def main():
             print(f"{f}: skipped ({e!r})", flush=True)
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
-    fig = make_subplots(rows=5, cols=1, shared_xaxes=False, vertical_spacing=0.045, row_heights=[0.24, 0.2, 0.2, 0.16, 0.2],
+    fig = make_subplots(rows=6, cols=1, shared_xaxes=False, vertical_spacing=0.04, row_heights=[0.2, 0.17, 0.17, 0.14, 0.14, 0.18],
                         subplot_titles=("geometry (m)", "basal temperature (K)", "speed (m/yr)", "water sheet (m)",
+                                        "basal melt rate (m/yr of ice; < 0 refreezing)",
                                         "grounding line and head of the temperate bed (km)"))
 
     def traces(d):
@@ -136,9 +140,10 @@ def main():
                 go.Scatter(x=r(d["x"]), y=r(d["ub"]), name="u bed", line=dict(color="#9467bd")),
                 go.Scatter(x=r(d["x"]), y=r(d["us"]), name="u surface", line=dict(color="#2ca02c")),
                 go.Scatter(x=r(d["x"]), y=r(d["hw"]), name="h_w", line=dict(color="#8c564b")),
+                go.Scatter(x=r(d["x"]), y=r(d["mr"]), name="melt rate", line=dict(color="#e377c2")),
                 go.Scatter(x=[d["t"], d["t"]], y=[lo_x, hi_x], name="now", mode="lines", line=dict(color="black", dash="dot"),
                            showlegend=False)]
-    rows = [1, 1, 1, 2, 2, 3, 3, 4, 5]
+    rows = [1, 1, 1, 2, 2, 3, 3, 4, 5, 6]
     t_all = np.array([d["t"] for d in S])
     xg = np.array([d["x_gl"] for d in S])
     xh = np.array([d["x_head"] for d in S])
@@ -146,10 +151,11 @@ def main():
     hi_x = float(np.nanmax(np.r_[xg, xh])) + 2 if np.isfinite(np.r_[xg, xh]).any() else 1
     for tr, rw in zip(traces(S[0]), rows):
         fig.add_trace(tr, row=rw, col=1)
-    fig.add_trace(go.Scatter(x=r(t_all), y=r(xg, 6), name="grounding line", line=dict(color="#1f77b4")), row=5, col=1)
-    fig.add_trace(go.Scatter(x=r(t_all), y=r(xh, 6), name="temperate head", line=dict(color="#ff7f0e")), row=5, col=1)
+    fig.add_trace(go.Scatter(x=r(t_all), y=r(xg, 6), name="grounding line", line=dict(color="#1f77b4")), row=6, col=1)
+    fig.add_trace(go.Scatter(x=r(t_all), y=r(xh, 6), name="temperate head", line=dict(color="#ff7f0e")), row=6, col=1)
+    fig.add_hline(y=0, line_dash="dash", line_color="#999", row=5, col=1)
     fig.add_hline(y=TM, line_dash="dash", line_color="#999", row=2, col=1)
-    idx = list(range(9))
+    idx = list(range(10))
     frames = [go.Frame(data=traces(d), traces=idx, name=str(i)) for i, d in enumerate(S)]
     fig.frames = frames
 
@@ -161,18 +167,20 @@ def main():
         a, b = float(v.min()), float(v.max())
         return [a - pad * (b - a + 1e-9), b + pad * (b - a + 1e-9)]
     xr = [XMIN, XMAX] if XMIN is not None and XMAX is not None else [0, float(max(np.nanmax(d["x"]) for d in S))]
-    for rw in (1, 2, 3, 4):
-        fig.update_xaxes(range=xr, row=rw, col=1, title_text="x (km)" if rw == 4 else None)
+    for rw in (1, 2, 3, 4, 5):
+        fig.update_xaxes(range=xr, row=rw, col=1, title_text="x (km)" if rw == 5 else None)
     fig.update_yaxes(range=rng(["zs", "zb", "bed"]), row=1, col=1)
     fig.update_yaxes(range=rng(["Tb"]), row=2, col=1)
     fig.update_yaxes(range=rng(["ub", "us"]), row=3, col=1)
     if rng(["hw"]):
         fig.update_yaxes(range=rng(["hw"]), row=4, col=1)
-    fig.update_xaxes(title_text="model time (yr)", row=5, col=1)
-    fig.update_yaxes(range=[lo_x, hi_x], row=5, col=1)
+    if rng(["mr"]):
+        fig.update_yaxes(range=rng(["mr"]), row=5, col=1)
+    fig.update_xaxes(title_text="model time (yr)", row=6, col=1)
+    fig.update_yaxes(range=[lo_x, hi_x], row=6, col=1)
     steps = [dict(method="animate", label=f"{d['t']:g}", args=[[str(i)], dict(mode="immediate", frame=dict(duration=0, redraw=True),
                                                                             transition=dict(duration=0))]) for i, d in enumerate(S)]
-    fig.update_layout(height=1500, title=f"{os.path.basename(run)}: {len(S)} states (every {every} of {n_all} chunks)",
+    fig.update_layout(height=1750, title=f"{os.path.basename(run)}: {len(S)} states (every {every} of {n_all} chunks)",
                       sliders=[dict(active=0, steps=steps, currentvalue=dict(prefix="t = ", suffix=" yr"), x=0.06, len=0.94, y=1.035, yanchor="bottom", pad=dict(t=0, b=0))],
                       margin=dict(t=190),
                       updatemenus=[dict(type="buttons", showactive=False, x=0, y=1.035, xanchor="left", yanchor="bottom", direction="down",
