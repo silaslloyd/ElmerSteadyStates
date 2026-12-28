@@ -28,6 +28,10 @@ export LIBRARY_PATH=$ELMER_PREFIX/lib/elmersolver:$ELMER_PREFIX/lib${LIBRARY_PAT
 export ESS_MPIRUN=${ESS_MPIRUN:-"mpirun -np {n} --bind-to none${MPI_HOSTFILE:+ --hostfile $MPI_HOSTFILE}"}
 unset ESS_SLIDING ESS_HEAT_LIMITER ESS_SEA_SPRING_DT ESS_STRAIN_HEAT_POSITIVE ESS_NO_CONVECTION
 export ESS_CONTACT_FUNCTION=elmerstreams
+# per-step output as the 3D runs (jobs/watch_run.sh JOBID): run directories named by job, every solver timed, the step check
+export ESS_RUN_LABEL=${ESS_RUN_LABEL:-job${SLURM_JOB_ID:-local}} ESS_SOLVER_TIMING=${ESS_SOLVER_TIMING:-1} ESS_STEP_CHECK=${ESS_STEP_CHECK:-1}
+# SHEET_MELT_K=<mc m/yr>: refreezing seals the sheet (as jobs/flowline_remesh_transient.cmd)
+[ -n "$SHEET_MELT_K" ] && export ESS_SHEET_MELT_K=$SHEET_MELT_K && echo "water sheet K sealed by refreezing: mc $SHEET_MELT_K m/yr"
 export ESS_THERMAL=elmerstreams ESS_SHEET_SOLVER=${SHEET:-cs}
 [ -n "$CFG" ] && [ -f "$CFG" ] || { echo "CFG not set or no such file: $CFG"; exit 1; }
 [ -n "$STATE" ] && [ -f "$STATE" ] || { echo "STATE not set or no such file: $STATE"; exit 1; }
