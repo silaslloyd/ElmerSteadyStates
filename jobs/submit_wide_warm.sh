@@ -10,13 +10,14 @@
 # remesh_now, elmer_overrides.txt and remesh_overrides.txt go THERE.
 #   bash jobs/submit_wide_warm.sh                      (1024 processes, as far as the 3-day limit gets)
 #   RANKS=2048 bash jobs/submit_wide_warm.sh           (another process count)
+#   FROM=work/gl_ssa_gl549/remesh_R0480/seg_R0480/points/state_00689.npz bash jobs/submit_wide_warm.sh   (the uniform start from another flowline state)
 cd /SCRATCH/slloyd/github/ElmerStreams/MasterCopy/ElmerStreams/ElmerSteadyStates || exit 1
 if [ -n "$TILE" ]; then
     S=work/coarse_rect_gl549/branch_cold_start.npz T0=63000
     TA="--tile-mesh work/coarse_rect_gl549/case/32864m008 --tile-width 65000"
     [ -d work/coarse_rect_gl549/case/32864m008 ] || { echo "no work/coarse_rect_gl549/case/32864m008"; exit 1; }
 else
-    S=work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/state_01489.npz T0=0 TA=""
+    S=${FROM:-work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/state_01489.npz} T0=0 TA=""   # FROM=<flowline state>: another uniform start
 fi
 [ -f $S ] || { echo "no $S"; exit 1; }
 if [ -n "$TILE" ]; then W=work/coarse_rect_gl549_w130 PT=W; else W=work/coarse_rect_gl549_w130u PT=U; fi   # separate work dirs
