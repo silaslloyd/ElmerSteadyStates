@@ -69,7 +69,7 @@ def main():
                           dict(label="per year", method="update", args=[{"y": yps}, {"yaxis.title.text": "rms change per model year (chunk change / chunk length)"}])])])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
-    if os.environ.get("SHOW", "1") == "1":
+    if os.environ.get("SHOW", "1" if (os.environ.get("DISPLAY") or sys.platform == "darwin") else "0") == "1":   # never on tethys: no screen, webbrowser falls back to a text browser in the terminal
         import webbrowser
         webbrowser.open("file://" + os.path.abspath(out))
 
