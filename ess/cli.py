@@ -1701,7 +1701,8 @@ def cmd_velocity(args):
         raise SystemExit("no states: give --state F [F ...] or --name B [--points K ...]")
     args.state = files[0]
     cfg, model, saved = _setup(args)
-    model.diagnostics = list(dict.fromkeys(model.diagnostics + ["Velocity 1", "Velocity 2", "Velocity 3"]))
+    model.diagnostics = list(dict.fromkeys(model.diagnostics + ["Velocity 1", "Velocity 2", "Velocity 3"]
+                                           + list(args.diag or [])))   # --diag: e.g. the Stokes loads (friction heat)
     spec = MapSpec(1e-12, 1, 1, 1.0)
     for f in files:
         out = os.path.splitext(f)[0] + "_vel.npz"
@@ -2085,6 +2086,7 @@ def main(argv=None):
     s.add_argument("--name", help="branch name: its points (all, or --points)")
     s.add_argument("--points", type=int, nargs="+", help="branch point indices (default: all)")
     s.add_argument("--force", action="store_true", help="redo states that already have a _vel.npz")
+    s.add_argument("--diag", nargs="+", help="more Elmer variables to write to the _vel.npz (e.g. 'Flow Solution Loads 1')")
     s.set_defaults(fn=cmd_velocity)
 
     s = sub.add_parser("toy-demo")
