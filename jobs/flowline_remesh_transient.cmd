@@ -26,6 +26,8 @@ export LIBRARY_PATH=$ELMER_PREFIX/lib/elmersolver:$ELMER_PREFIX/lib${LIBRARY_PAT
 export ESS_MPIRUN="mpirun -np {n} --bind-to none"
 unset ESS_SLIDING ESS_HEAT_LIMITER ESS_SEA_SPRING_DT ESS_STRAIN_HEAT_POSITIVE ESS_NO_CONVECTION
 export ESS_CONTACT_FUNCTION=elmerstreams ESS_NEWTON_TOL=${NEWTON_TOL:-5e-5}
+# per-step output as the 3D runs (jobs/watch_run.sh JOBID): run directories named by job, every solver timed, the step check (CFL etc.)
+export ESS_RUN_LABEL=job${SLURM_JOB_ID:-local} ESS_SOLVER_TIMING=1 ESS_STEP_CHECK=${STEP_CHECK:-1}
 [ -n "$CFG" ] && [ -f "$CFG" ] || { echo "CFG not set or no such file: $CFG"; exit 1; }
 [ -n "$STATE" ] && [ -f "$STATE" ] || { echo "STATE not set or no such file: $STATE"; exit 1; }
 [ -n "$TAG" ] || { echo "set TAG (the new mesh / config name)"; exit 1; }

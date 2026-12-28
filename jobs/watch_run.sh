@@ -25,6 +25,11 @@ if [ -n "$RL" ]; then
 fi
 f=slurms/scaling_$j.out
 w=$(grep -o "runs continue from [^:]*" $f 2>/dev/null | head -1 | sed 's|runs continue from ||; s|/[^/]*\.npz$||; s|/scaling_.*$||')
+if [ ! -f "$f" ]; then      # another job script (e.g. flowline_remesh_transient / gl_transient_point): its log, the work dir from its config
+    f=$(ls slurms/*_$j.out 2>/dev/null | head -1)
+    c=$(grep -o "transient on [^:]*" $f 2>/dev/null | tail -1 | sed 's/transient on //')
+    [ -n "$c" ] && w=$(python3 -c "import sys; sys.path.insert(0, '.'); from ess.config import load_config; print(load_config('$c')['_work'])" 2>/dev/null)
+fi
 [ -n "$w" ] || w=work
 # this job's newest run directory: by its label (_job<id>_), else by the job id in its sif, else the newest of all
 # by NAME (its creation time), not by modification time: packing outputs for plots touches older run directories
@@ -33,7 +38,7 @@ D=$(ls -d $w/runs/*_job${j}_*/ 2>/dev/null | sort | tail -1)
 [ -n "$D" ] || D=$(for r in $(ls -td $w/runs/*/ 2>/dev/null | head -30); do grep -q "ESS scaling .* $j\b" ${r}run.sif 2>/dev/null && { echo $r; break; }; done)
 [ -n "$D" ] || D=$(ls -td $w/runs/*/ 2>/dev/null | head -1)
 L=${D}elmer.log
-grep -h "run: chunk" slurms/scaling_${j}_*.log 2>/dev/null | tail -1 | sed 's/.*run: /  /'
+grep -h "run: chunk" slurms/scaling_${j}_*.log $f 2>/dev/null | tail -1 | sed 's/.*run: /  /'
 echo "  Elmer run $(basename $(dirname $L)): $(grep 'MAIN: Time:' $L 2>/dev/null | tail -1 | sed 's/MAIN: //')"
 echo "  Stokes per step (s), last 10: $(grep 'Solver time.*stokes-vec' $L 2>/dev/null | tail -10 | awk '{printf "%.0f ", $(NF-1)}')"
 # the whole step: every solver's time (Solver Timing, TIMING=1) summed between the MAIN: Time lines (complete steps only)
