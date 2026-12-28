@@ -16,7 +16,7 @@
 set -eo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 mkdir -p slurms
-export ELMER_MODULE=${ELMER_MODULE:-elmerfem/2026-10-28} ELMER_PREFIX=${ELMER_PREFIX:-/SCRATCH/$USER/elmer/install2}
+export ELMER_MODULE=${ELMER_MODULE:-elmerfem/2026-10-28} ELMER_PREFIX=${ELMER_PREFIX:-/SCRATCH/$USER/elmer/install6}   # the 3D runs' build: run_gl_ess.cmd rebuilds the shared elmer/*.so whenever the ElmerSolver path changes
 bash periodic_test/run_gl_ess.cmd build
 module load "$ELMER_MODULE"
 export PATH=$ELMER_PREFIX/bin:$PATH ELMER_HOME=$ELMER_PREFIX
