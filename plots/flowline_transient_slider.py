@@ -101,7 +101,7 @@ def extract(path):
     return out
 
 
-def r(a, n=4):
+def r(a, n=7):      # 7 significant digits: x to 1 m (n=4 rounded x to 0.1 km and drew staircases)
     return [None if not np.isfinite(v) else float(f"{v:.{n}g}") for v in np.asarray(a, float)]
 
 
@@ -134,7 +134,7 @@ def main():
         return [go.Scatter(x=r(d["xs"]), y=r(d["zs"]), name="Zs", line=dict(color="#1f77b4")),
                 go.Scatter(x=r(d["x"]), y=r(d["zb"]), name="Zb", line=dict(color="#17becf")),
                 go.Scatter(x=r(d["x"]), y=r(d["bed"]), name="bed", line=dict(color="#7f7f7f")),
-                go.Scatter(x=r(d["x"]), y=r(d["Tb"], 6), name="T_b", line=dict(color="#d62728")),
+                go.Scatter(x=r(d["x"]), y=r(d["Tb"], 9), name="T_b", line=dict(color="#d62728")),
                 go.Scatter(x=r(tx), y=[TM if np.isfinite(v) else None for v in tx], name="temperate", mode="markers",
                            marker=dict(color="#ff7f0e", size=4)),
                 go.Scatter(x=r(d["x"]), y=r(d["ub"]), name="u bed", line=dict(color="#9467bd")),
