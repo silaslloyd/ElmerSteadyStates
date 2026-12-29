@@ -66,7 +66,10 @@ def main():
                       template="plotly_white", height=600, legend=dict(orientation="h", y=-0.2),
                       updatemenus=[dict(type="buttons", direction="right", x=0.0, y=1.12, xanchor="left", showactive=True, active=0, buttons=[
                           dict(label="per chunk", method="update", args=[{"y": ycs}, {"yaxis.title.text": "rms change per chunk"}]),
-                          dict(label="per year", method="update", args=[{"y": yps}, {"yaxis.title.text": "rms change per model year (chunk change / chunk length)"}])])])
+                          dict(label="per year", method="update", args=[{"y": yps}, {"yaxis.title.text": "rms change per model year (chunk change / chunk length)"}])]),
+                          dict(type="buttons", direction="right", x=0.35, y=1.12, xanchor="left", showactive=True, active=0, buttons=[   # the vertical scale
+                          dict(label="log y", method="relayout", args=[{"yaxis.type": "log"}]),
+                          dict(label="linear y", method="relayout", args=[{"yaxis.type": "linear"}])])])
     fig.write_html(out, include_plotlyjs="cdn")
     print(f"wrote {out}")
     # no browser: on tethys webbrowser falls back to a text browser in the terminal (DISPLAY is set by ssh -X)
