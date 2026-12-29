@@ -10,7 +10,7 @@ One panel per field, stacked, all in true aspect (x and y on one scale): the bas
 --vmax, default 100 m/yr), the basal temperature, the water sheet, the melt rate (grounded; as the 3D page: red
 freeze-on, white 0, blue melt, its 2nd .. 98th percentile on the grounded temperate bed, or -M .. M with --melt-max);
 --surface-panel: the surface speed on top as well; --zs: on top, the surface elevation; --zs-anomaly: on top, the surface elevation minus its mean
-across y at each x (red higher, blue lower); --ct-panel: the cold / temperate bed at the bottom as well.
+across y at each x (red higher, blue lower); --no-nk: no effective pressure / sheet conductivity panels; --ct-panel: the cold / temperate bed at the bottom as well.
 Lines, each with on / off buttons: the grounding line (red, every panel), the cold/temperate boundary of the grounded bed
 (magenta, every panel), the full-Stokes | SSA boundary (--fs-ssa KM beyond the grounding line, violet, both; default 10, 0:
 none), streamlines of the basal velocity (white, basal-speed panel; of the surface velocity on the surface panel with
@@ -128,6 +128,8 @@ def main():
     args, dump = opt(args, "--dump", conv=str)          # --dump FILE.npz (with --t): the sampled maps and lines of that frame, no page
     ct_panel = "--ct-panel" in args
     surf_panel = "--surface-panel" in args
+    no_hydro_pn = "--no-nk" in args                # --no-nk: no effective pressure and sheet conductivity panels
+    args = [a_ for a_ in args if a_ != "--no-nk"]
     zs_panel = "--zs-anomaly" in args
     zs_elev = "--zs" in args                       # --zs: on top, the surface elevation itself (m)
     args, zs_bands = opt(args, "--zs-bands", default=20)   # its colours in this many bands
@@ -368,7 +370,8 @@ def main():
     smax = vmax                                    # as plot_state_3d.py: SPEED_CS, 0 .. 100 m/yr (--vmax)
     base_fields = [n for n in ("basal speed", "basal T", "water sheet", "melt rate", "cold / temperate bed",
                                "effective pressure", "sheet conductivity")
-                   if any(n in fr[1] for fr in frames)]
+                   if any(n in fr[1] for fr in frames)
+                   and not (no_hydro_pn and n in ("effective pressure", "sheet conductivity"))]
 
     def pool_temperate(name):
         """the values on the grounded temperate bed (the cold / temperate map = 1) over all frames"""
