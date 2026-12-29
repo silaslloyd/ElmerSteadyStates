@@ -70,6 +70,9 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
   INTEGER :: nBackOff                    ! ESS: Sheet Relaxation Back Off
   REAL(KIND=dp) :: relaxNow
   REAL(KIND=dp), SAVE :: relax0 = -1.0_dp   ! ESS: the set relaxation factor (read at the first call)
+  REAL(KIND=dp), SAVE :: hmaxFile = -2.0_dp   ! ESS: the cap from the work directory's sheet_hmax (-2: not read yet)
+  LOGICAL :: hmaxThere
+  INTEGER :: hmaxIos
   REAL(KIND=dp), ALLOCATABLE :: hwIt(:)     ! ESS: the sheet before this iteration's solve (non-convergence diagnostic)
   TYPE(Variable_t), POINTER :: gmDiag
   INTEGER :: jd, kd, kmax
@@ -187,7 +190,31 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
   ! cold branch (job 32887, ~133 kyr: Picard iterations to the 200 cap, the sheet 4x thicker after a remesh, patches of
   ! thousands of nodes dipping to <= 0 for one step and flipping the cold/temperate mask)
   hmax = ListGetConstReal( SolverParams, 'Maximum Water Sheet Thickness', Found )
-  IF ( .NOT. Found ) hmax = 1.0_dp
+  IF ( .NOT. Found ) THEN
+    ! ESS: without the keyword, the file "sheet_hmax" in the work directory (two levels up from the run directory,
+    ! e.g. work/coarse_rect_gl549_w130/sheet_hmax: one number, m) if there is one, else 1 m. Read at the first call of
+    ! each Elmer run (so a running job takes a new value at its next remesh, from its first step); every rank reads it.
+    IF ( hmaxFile < -1.5_dp ) THEN
+      hmaxFile = -1.0_dp
+      INQUIRE( FILE='../../sheet_hmax', EXIST=hmaxThere )
+      IF ( hmaxThere ) THEN
+        OPEN( 34, FILE='../../sheet_hmax', STATUS='OLD', ACTION='READ', IOSTAT=hmaxIos )
+        IF ( hmaxIos == 0 ) THEN
+          READ( 34, *, IOSTAT=hmaxIos ) hmaxFile
+          IF ( hmaxIos /= 0 ) hmaxFile = -1.0_dp
+          CLOSE( 34 )
+        END IF
+        IF ( hmaxFile > 0.0_dp ) THEN
+          WRITE( Message, '(A,ES12.5,A)' ) 'Maximum Water Sheet Thickness from ../../sheet_hmax: ', hmaxFile, ' m'
+          CALL Info( SolverName, Message, Level=1 )
+        ELSE
+          CALL Info( SolverName, 'sheet_hmax found but no positive number in it: the default 1 m', Level=1 )
+        END IF
+      END IF
+    END IF
+    hmax = 1.0_dp
+    IF ( hmaxFile > 0.0_dp ) hmax = hmaxFile
+  END IF
   ! ESS: "Nonnegative Sheet Diffusion" (logical): the diffusion coefficient -K dN/dh capped at 0 from below and K at 0
   ! in the potential-gradient flux: no backward diffusion where h < -eps^2/hr (dN/dh > 0) or K < 0 (N > N(0)), water
   ! conserved (the floor above is not); a negative h is then not amplified, only left as it is
