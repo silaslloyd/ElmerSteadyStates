@@ -36,7 +36,8 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
   TYPE(Variable_t), POINTER :: dVar, gmVar, ctVar, tVar
   LOGICAL, ALLOCATABLE :: isTr(:), seen(:)
   REAL(KIND=dp) :: dGL, dTr, frac, nGL, nGLc, nTr, nTrc, dminGL, dminTr, tnow, gm, ct
-  REAL(KIND=dp) :: forced
+  REAL(KIND=dp) :: forced, dtReq
+  INTEGER :: ios
   LOGICAL :: fexW, fexR
   INTEGER :: t, i, k, n, nn, minSteps, nCold, nTemp
   INTEGER, SAVE :: nCalls = 0
@@ -179,6 +180,38 @@ SUBROUTINE RemeshTrigger( Model, Solver, dt, Transient )
   IF ( forced > 0.5_dp ) THEN
     trigger = .TRUE.
     CALL Info( Caller, 'remesh_now found: remesh forced (manual trigger)', Level=1 )
+  END IF
+  ! ESS manual time step: the file "dt_now" in the work directory (two levels up, e.g. work/coarse_rect_gl549_w130/dt_now)
+  ! holding the new dt in years: the run ends after this step (Exit Condition) and the file dt_change is written as
+  ! StepCheck's time step control writes it (time, step of this run, new dt, CFL = 0); ess run carries on from this
+  ! step with that dt to the same end time (cli._dt_change; with a remesh at the same step, the remesh takes it along).
+  ! Rank 0 reads and deletes the file (one change per file); an unreadable or non-positive value is ignored.
+  dtReq = 0.0_dp
+  IF ( ParEnv % MyPe == 0 ) THEN
+    INQUIRE( FILE='../../dt_now', EXIST=fexW )
+    IF ( fexW ) THEN
+      OPEN( 33, FILE='../../dt_now', STATUS='OLD', IOSTAT=ios )
+      IF ( ios == 0 ) THEN
+        READ( 33, *, IOSTAT=ios ) dtReq
+        IF ( ios /= 0 ) dtReq = 0.0_dp
+        CLOSE( 33, STATUS='DELETE' )
+      END IF
+      IF ( dtReq <= 0.0_dp ) CALL Info( Caller, 'dt_now found but no positive number in it: ignored (deleted)', Level=1 )
+    END IF
+  END IF
+  IF ( ParEnv % PEs > 1 ) dtReq = ParallelReduction( dtReq )
+  IF ( dtReq > 0.0_dp .AND. ABS( dtReq - dt ) > 1.0e-6_dp * dt ) THEN
+    WRITE( Message, '(A,F10.3,A,I0,A,ES12.5,A,ES12.5,A)' ) 'dt_now found at t', tnow, ', step ', nCalls, &
+        ': time step ', dt, ' -> ', dtReq, ' yr (manual): this run ends after this step'
+    CALL Info( Caller, Message, Level=1 )
+    CALL ListAddConstReal( Model % Simulation, 'Exit Condition', 1.0_dp )
+    IF ( ParEnv % MyPe == 0 ) THEN
+      OPEN( 33, FILE='dt_change', STATUS='REPLACE' )
+      WRITE( 33, '(ES24.16,1X,I0,2(1X,ES24.16))' ) tnow, nCalls, dtReq, 0.0_dp
+      CLOSE( 33 )
+    END IF
+  ELSE IF ( dtReq > 0.0_dp ) THEN
+    CALL Info( Caller, 'dt_now: already this time step, nothing to do', Level=1 )
   END IF
   IF ( trigger .AND. ( nCalls >= minSteps .OR. forced > 0.5_dp ) ) THEN
     WRITE( Message, '(A,F10.3,A,I0)' ) 'REMESH NEEDED at t', tnow, ', step ', nCalls
