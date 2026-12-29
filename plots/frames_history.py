@@ -5,6 +5,7 @@ frame, and the size of the variation ACROSS the strip (the lateral perturbation:
 
     python3 plots/frames_history.py OUTBASE_seg*.npz [--dx KM] [--dy KM] [--edge KM] [--sub0 KM] [--sub1 KM] [--fit-from YR]
         [--html OUT.html]   (the temperate fraction and the grounded volume against time; the table as always)
+        [--rms-html OUT.html]   (the rms change between successive outputs: Zs, basal speed (relative), basal T)
         [--json OUT.json] [--tmax T] [--with OTHER.json LABEL]   (--json: those measures for another page's --with,
         which draws them in grey, the volume scaled by the ratio of the analysed widths; --tmax: frames up to T only)
 
@@ -69,6 +70,12 @@ def main():
         i = a.index("--with")                               # analysed width)
         withs.append((a[i + 1], a[i + 2]))
         del a[i:i + 3]
+    rms_html = None                                         # --rms-html OUT: the rms change between successive outputs
+    if "--rms-html" in a:                                   # (surface, basal speed, basal temperature on the bins)
+        i = a.index("--rms-html")
+        rms_html = a[i + 1]
+        del a[i:i + 2]
+    store = {}
     tmax_keep = None                                        # --tmax T: only frames up to model time T
     if "--tmax" in a:
         i = a.index("--tmax")
@@ -179,6 +186,8 @@ def main():
                 first_avg, first_vol = avg, vol
             dr = np.abs(avg - first_avg)
             k = int(np.nanargmax(dr)) if np.isfinite(dr).any() else 0
+            if rms_html:                                  # the binned fields of this frame, for the rms changes
+                store[round(float(t[n]), 3)] = (zs, ub, binned(bx, by, d["base_T"][n], xe, ye) if "base_T" in d else None)
             rows.append((t[n], g, np.nanmin(gl), np.nanmax(gl), vol, vol - first_vol, dr[k], xc[k], lz, lu, tf, ct_x, sT, su, sTmax,
                          vgr))
     print(f"strip y {ye[0]:.1f}..{ye[-1]:.1f} km (edges {opt['--edge']:g} km left out), bins {opt['--dx']:g} x {opt['--dy']:g} km")
@@ -196,6 +205,48 @@ def main():
     if tmax_keep is not None:
         rows = [r for r in rows if r[0] <= tmax_keep + 1e-6]
     R = sorted(rows)
+    if rms_html and len(store) > 1:
+        import plotly.graph_objects as go
+        ts = sorted(store)
+        if tmax_keep is not None:
+            ts = [t_ for t_ in ts if t_ <= tmax_keep + 1e-6]
+        tt, dz, du, dT, dtl = [], [], [], [], []
+        for t0_, t1_ in zip(ts[:-1], ts[1:]):
+            (z0, u0, T0), (z1, u1, T1) = store[t0_], store[t1_]
+            ok = np.isfinite(z0) & np.isfinite(z1)
+            tt.append(t1_)
+            dtl.append(t1_ - t0_)
+            dz.append(float(np.sqrt(np.mean((z1[ok] - z0[ok]) ** 2))) if ok.any() else np.nan)
+            if u0 is not None and u1 is not None:      # relative: the rms change over the rms speed
+                ok = np.isfinite(u0) & np.isfinite(u1)
+                du.append(float(np.sqrt(np.mean((u1[ok] - u0[ok]) ** 2)) / np.sqrt(np.mean(u0[ok] ** 2))) if ok.any() else np.nan)
+            if T0 is not None and T1 is not None:
+                ok = np.isfinite(T0) & np.isfinite(T1)
+                dT.append(float(np.sqrt(np.mean((T1[ok] - T0[ok]) ** 2))) if ok.any() else np.nan)
+        dtl = np.array(dtl)
+        series = [("surface Zs (m)", np.array(dz))]
+        if du:
+            series.append(("basal speed (relative)", np.array(du)))
+        if dT:
+            series.append(("basal temperature (K)", np.array(dT)))
+        fig = go.Figure()
+        for nm, v in series:
+            fig.add_trace(go.Scatter(x=tt, y=v, mode="lines+markers", name=nm, marker=dict(size=4)))
+        per_out = [list(v) for _, v in series]
+        per_yr = [list(v / dtl) for _, v in series]
+        fig.update_layout(title=f"{os.path.basename(files[0]).split('_seg')[0]}: rms change between successive outputs "
+                                f"({opt['--dx']:g} x {opt['--dy']:g} km bins, every output against the one before)",
+                          xaxis_title="model time (yr)", yaxis_title="rms change per output", yaxis_type="log",
+                          template="plotly_white", height=600, legend=dict(orientation="h", y=-0.2),
+                          updatemenus=[dict(type="buttons", direction="right", x=0.0, y=1.12, xanchor="left", showactive=True,
+                                            active=0, buttons=[
+                              dict(label="per output", method="update", args=[{"y": per_out}, {"yaxis.title.text": "rms change per output"}]),
+                              dict(label="per year", method="update", args=[{"y": per_yr}, {"yaxis.title.text": "rms change per model year"}])]),
+                              dict(type="buttons", direction="right", x=0.35, y=1.12, xanchor="left", showactive=True, active=0, buttons=[
+                              dict(label="log y", method="relayout", args=[{"yaxis.type": "log"}]),
+                              dict(label="linear y", method="relayout", args=[{"yaxis.type": "linear"}])])])
+        fig.write_html(rms_html, include_plotlyjs="cdn")
+        print(f"wrote {rms_html}")
     width = float(ye[-1] - ye[0])                           # the analysed width (km): the strip less the edges
     if jout:
         import json
