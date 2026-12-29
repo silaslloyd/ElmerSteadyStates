@@ -123,6 +123,12 @@ def main():
             vol = float(np.sum(H_) * 0.0625 / 1e3)   # km^3
             # grounded volume: the cells whose nearest base node is grounded (GroundedMask >= -0.5, as the GL above)
             vgr = float(np.sum(H_[m[grid[1]] >= -0.5]) * 0.0625 / 1e3) if m is not None else np.nan
+            # water sheet volume (km^3): the sheet thickness of each cell's nearest base node, grounded cells only
+            vw = np.nan
+            if "base_hw" in d:
+                hwc = d["base_hw"][n][grid[1]]
+                gw = np.isfinite(hwc) & ((m[grid[1]] >= -0.5) if m is not None else True)
+                vw = float(np.sum(hwc[gw]) * 0.0625 / 1e3)
             avg = np.nanmean(zs, axis=1)
             # grounding line per y row: the largest x of a grounded base node in that row
             gl = []
@@ -189,7 +195,7 @@ def main():
             if rms_html:                                  # the binned fields of this frame, for the rms changes
                 store[round(float(t[n]), 3)] = (zs, ub, binned(bx, by, d["base_T"][n], xe, ye) if "base_T" in d else None)
             rows.append((t[n], g, np.nanmin(gl), np.nanmax(gl), vol, vol - first_vol, dr[k], xc[k], lz, lu, tf, ct_x, sT, su, sTmax,
-                         vgr))
+                         vgr, vw))
     print(f"strip y {ye[0]:.1f}..{ye[-1]:.1f} km (edges {opt['--edge']:g} km left out), bins {opt['--dx']:g} x {opt['--dy']:g} km")
     print(f"{'t (yr)':>8} {'GL mean':>8} {'min':>7} {'max':>7} {'volume km3':>11} {'dV':>9} "
           f"{'drift <Zs> m':>12} {'at x':>6} {'lateral Zs m':>12} {'lateral u_b %':>13} {'temperate %':>11} {'C/T at x':>8}"
@@ -265,11 +271,13 @@ def main():
         import plotly.graph_objects as go
         from plotly.subplots import make_subplots
         tt = [r[0] for r in U]
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+        fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07,
                             subplot_titles=("temperate fraction of the grounded bed (%, by area)",
-                                            "grounded ice volume (km³)"))
+                                            "grounded ice volume (km³)",
+                                            "water sheet volume under grounded ice (km³ of water)"))
         fig.add_trace(go.Scatter(x=tt, y=[r[10] for r in U], mode="lines+markers", name="temperate %"), row=1, col=1)
         fig.add_trace(go.Scatter(x=tt, y=[r[15] for r in U], mode="lines+markers", name="grounded volume"), row=2, col=1)
+        fig.add_trace(go.Scatter(x=tt, y=[r[16] for r in U], mode="lines+markers", name="water sheet volume"), row=3, col=1)
         import json
         for jf, lab in withs:                               # other runs: volume x (this width / its width)
             o = json.load(open(jf))
@@ -281,15 +289,15 @@ def main():
             fig.add_trace(go.Scatter(x=o["t"], y=[v * k for v in o["grounded_volume"]], mode="lines+markers",
                                      name=f"{lab} (volume x {k:.3f})", line=dict(color="#7f7f7f"), marker=dict(size=4)),
                           row=2, col=1)
-        fig.update_xaxes(title_text="t (yr)", row=2, col=1)
-        fig.update_layout(height=750, template="simple_white", showlegend=bool(withs),
+        fig.update_xaxes(title_text="t (yr)", row=3, col=1)
+        fig.update_layout(height=1050, template="simple_white", showlegend=bool(withs),
                           title=f"{os.path.basename(files[0]).split('_seg')[0]}: strip y {ye[0]:.0f}..{ye[-1]:.0f} km "
                                 f"({opt['--edge']:g} km from the periodic sides left out)")
         # vertical scale toggle, both panels: linear / logarithmic
         fig.update_layout(updatemenus=[dict(type="buttons", direction="right", x=0.0, xanchor="left", y=1.08,
                                             yanchor="bottom", showactive=True, active=0, buttons=[
-            dict(label="linear y", method="relayout", args=[{"yaxis.type": "linear", "yaxis2.type": "linear"}]),
-            dict(label="log y", method="relayout", args=[{"yaxis.type": "log", "yaxis2.type": "log"}])])],
+            dict(label="linear y", method="relayout", args=[{"yaxis.type": "linear", "yaxis2.type": "linear", "yaxis3.type": "linear"}]),
+            dict(label="log y", method="relayout", args=[{"yaxis.type": "log", "yaxis2.type": "log", "yaxis3.type": "log"}])])],
             margin=dict(t=120))
         fig.write_html(html, include_plotlyjs="cdn")
         print(f"wrote {html}")
