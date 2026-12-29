@@ -5,6 +5,8 @@ frame, and the size of the variation ACROSS the strip (the lateral perturbation:
 
     python3 plots/frames_history.py OUTBASE_seg*.npz [--dx KM] [--dy KM] [--edge KM] [--sub0 KM] [--sub1 KM] [--fit-from YR]
         [--html OUT.html]   (the temperate fraction and the grounded volume against time; the table as always)
+        [--json OUT.json] [--tmax T] [--with OTHER.json LABEL]   (--json: those measures for another page's --with,
+        which draws them in grey, the volume scaled by the ratio of the analysed widths; --tmax: frames up to T only)
 
 Everything is binned on a regular x-y grid (--dx, --dy: 1 km and 1 km) inside the strip, staying --edge km (3) away
 from the jagged periodic sides, and the bins' means used:
@@ -56,6 +58,21 @@ def main():
     if "--html" in a:                                       # --html OUT: the global measures against time (plotly)
         i = a.index("--html")
         html = a[i + 1]
+        del a[i:i + 2]
+    jout = None                                             # --json OUT: those measures as JSON (for --with)
+    if "--json" in a:
+        i = a.index("--json")
+        jout = a[i + 1]
+        del a[i:i + 2]
+    withs = []                                              # --with JSON LABEL (repeatable): another run's measures
+    while "--with" in a:                                    # drawn on the same page (its volume scaled to this strip's
+        i = a.index("--with")                               # analysed width)
+        withs.append((a[i + 1], a[i + 2]))
+        del a[i:i + 3]
+    tmax_keep = None                                        # --tmax T: only frames up to model time T
+    if "--tmax" in a:
+        i = a.index("--tmax")
+        tmax_keep = float(a[i + 1])
         del a[i:i + 2]
     opt = {"--dx": 1.0, "--dy": 1.0, "--edge": 3.0, "--sub0": 300.0, "--sub1": 400.0, "--fit-from": 0.0}
     for k in list(opt):
@@ -176,7 +193,19 @@ def main():
         print(f"{r[0]:8.0f} {r[1]:8.2f} {r[2]:7.2f} {r[3]:7.2f} {r[4]:11.1f} {r[5]:+9.2f} {r[6]:12.2f} {r[7]:6.0f} "
               f"{r[8]:12.4f} {r[9]:13.3f} {r[10]:11.1f} {r[11]:8.1f}"
               f" | {'':>18} {r[12]:9.4f} {r[13]:9.3f} {r[14]:9.3f}")
+    if tmax_keep is not None:
+        rows = [r for r in rows if r[0] <= tmax_keep + 1e-6]
     R = sorted(rows)
+    width = float(ye[-1] - ye[0])                           # the analysed width (km): the strip less the edges
+    if jout:
+        import json
+        U = []
+        for r in R:
+            if not U or abs(r[0] - U[-1][0]) > 1e-3:
+                U.append(r)
+        json.dump(dict(width_km=width, t=[r[0] for r in U], temperate=[r[10] for r in U],
+                       grounded_volume=[r[15] for r in U]), open(jout, "w"))
+        print(f"wrote {jout}")
     if html:
         U = []
         for r in R:
@@ -190,8 +219,19 @@ def main():
                                             "grounded ice volume (km³)"))
         fig.add_trace(go.Scatter(x=tt, y=[r[10] for r in U], mode="lines+markers", name="temperate %"), row=1, col=1)
         fig.add_trace(go.Scatter(x=tt, y=[r[15] for r in U], mode="lines+markers", name="grounded volume"), row=2, col=1)
+        import json
+        for jf, lab in withs:                               # other runs: volume x (this width / its width)
+            o = json.load(open(jf))
+            k = width / o["width_km"]
+            print(f"{lab}: {len(o['t'])} frames, t {min(o['t']):g}..{max(o['t']):g} yr, volume x {k:.4f} "
+                  f"(analysed widths {width:g} / {o['width_km']:g} km)")
+            fig.add_trace(go.Scatter(x=o["t"], y=o["temperate"], mode="lines+markers", name=lab,
+                                     line=dict(color="#7f7f7f"), marker=dict(size=4)), row=1, col=1)
+            fig.add_trace(go.Scatter(x=o["t"], y=[v * k for v in o["grounded_volume"]], mode="lines+markers",
+                                     name=f"{lab} (volume x {k:.3f})", line=dict(color="#7f7f7f"), marker=dict(size=4)),
+                          row=2, col=1)
         fig.update_xaxes(title_text="t (yr)", row=2, col=1)
-        fig.update_layout(height=750, template="simple_white", showlegend=False,
+        fig.update_layout(height=750, template="simple_white", showlegend=bool(withs),
                           title=f"{os.path.basename(files[0]).split('_seg')[0]}: strip y {ye[0]:.0f}..{ye[-1]:.0f} km "
                                 f"({opt['--edge']:g} km from the periodic sides left out)")
         fig.write_html(html, include_plotlyjs="cdn")
