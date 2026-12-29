@@ -151,7 +151,7 @@ end
 
 -- ESS: hydrology overrides for a running job. If the work directory (two levels up from the run directory Elmer
 -- runs in, e.g. work/coarse_rect_gl549_w130/) holds hydro_overrides.lua, it is run here, after the parameters above,
--- so it can set e.g. "D0 = 1e5". The functions read these globals at every call, so the new values hold from the first
+-- so it can set e.g. "D0 = 1e5", or "Tsurf = 264.15" (loaded before the sections, so the sif's #Tsurf reads it). The functions read these globals at every call, so the new values hold from the first
 -- step of every Elmer run started after the file appears (force one with remesh_now). Each run then writes the values
 -- in force to hydro_overrides_applied in its run directory (the check). No file: nothing changes.
 do
@@ -164,7 +164,7 @@ do
       chunk()
       local g = io.open("hydro_overrides_applied", "w")
       if g then
-        g:write(string.format("D0 = %.6g\nk0 = %.6g\nN0 = %.6g\nhr = %.6g\n", D0, k0, N0, hr))
+        g:write(string.format("D0 = %.6g\nk0 = %.6g\nN0 = %.6g\nhr = %.6g\nTsurf = %.6g\n", D0, k0, N0, hr, Tsurf or -1))
         g:close()
       end
     else
