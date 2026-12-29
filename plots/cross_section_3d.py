@@ -15,7 +15,7 @@ The temperature also in the top --bed-m m (default 100; 0: none) of the bed belo
 each field's range its min .. max on the section (--clip P: the P .. 100-P percentiles, the extremes saturating).
 Temperature contours over every field (labelled; every --t-step K, default 1 K, 2 K over a 20 K range), the -0.5 C
 contour dashed white; a checkbox hides them.
-Velocity in m/yr, temperature in degrees C (T - 273.15).
+Velocity in m/yr, temperature in degrees C (T - 273.15). One z range for all sections (the same vertical scale).
 Flowlines in the section plane (y-z): streamlines of (v, w), the cross-flow circulation (u, out of the plane, left
 out), in true proportions (y in km, z in m, so a line's slope is w / v as in the ice); arrows show the direction; a
 checkbox hides them. --flow-density D (default 1.5, matplotlib's streamplot density); --no-flowlines: none.
@@ -167,6 +167,7 @@ def main():
     colors = {"u (m/yr)": parula, "v (m/yr)": parula, "w (m/yr)": parula, "T (deg C)": "RdBu_r"}
     cscale = lambda c: c if isinstance(c, list) else [list(c_) for c_ in get_colorscale(c)]
     data = {}                                    # "x|field" -> the section (z grid, values, colour range)
+    zall = [np.inf, -np.inf]                     # one vertical range for every section (the same z scale throughout)
     for x0 in xs:
         pts = np.c_[np.full(ny, x0), yline]
         zl = np.empty((ny, nl))
@@ -183,6 +184,7 @@ def main():
                           if np.isfinite(vl["u (m/yr)"][j]).any() else np.nan for j in range(ny)])
         zlo = np.nanmin(zl) if rock else np.nanmin(zbase) - bed_m
         zg = np.linspace(zlo, np.nanmax(zl), nz)
+        zall = [min(zall[0], float(zlo)), max(zall[1], float(np.nanmax(zl)))]
         ztop = np.array([np.nanmax(np.where(np.isfinite(vl["u (m/yr)"][j]), zl[j], np.nan))
                          if np.isfinite(vl["u (m/yr)"][j]).any() else np.nan for j in range(ny)])
         data[f"{x0:g}|base"] = [None if not np.isfinite(v) else round(float(v), 2) for v in zbase]
@@ -260,6 +262,8 @@ def main():
     fig.update_layout(title=f"{head}: x = {xs[0]:g} km, {fields[0][0]}", template="plotly_white", height=700,
                       showlegend=False,
                       xaxis_title="y (km)", yaxis_title="z (m)", margin=dict(t=110))
+    pad = 0.02 * (zall[1] - zall[0])
+    fig.update_yaxes(range=[zall[0] - pad, zall[1] + pad], autorange=False)   # the same z scale for every section
     opts_x = "".join(f'<option value="{x0:g}">x = {x0:g} km</option>' for x0 in xs)
     opts_f = "".join(f'<option value="{nm}">{nm}</option>' for nm, _ in fields)
     post = """
