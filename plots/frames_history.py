@@ -4,12 +4,13 @@ plots/vtu_frames.py): the grounding line, the ice volume, the drift of the later
 frame, and the size of the variation ACROSS the strip (the lateral perturbation: mesh-level noise, or a growing mode).
 
     python3 plots/frames_history.py OUTBASE_seg*.npz [--dx KM] [--dy KM] [--edge KM] [--sub0 KM] [--sub1 KM] [--fit-from YR]
+        [--html OUT.html]   (the temperate fraction and the grounded volume against time; the table as always)
 
 Everything is binned on a regular x-y grid (--dx, --dy: 1 km and 1 km) inside the strip, staying --edge km (3) away
 from the jagged periodic sides, and the bins' means used:
   GL        the grounding line: per y row of bins the largest x of a grounded base node (mask >= 0); mean, min, max
   volume    (Zs - Zb) on a regular 250 m grid, nearest nodes (km^3; the floating shelf included), and its change
-            from the first frame
+            from the first frame; grounded volume (--html): only the cells whose nearest base node is grounded
   drift     the laterally averaged surface: max |<Zs>(x) - <Zs>_first(x)| (m) and where
   temperate the temperate share (%) of the grounded bed by area (a 250 m grid, nearest node), and the upstream end of the temperate bed (km, the
             cold/temperate transition: per y row the smallest x of a temperate grounded node, the mean over the rows)
@@ -21,6 +22,7 @@ from the jagged periodic sides, and the bins' means used:
             growing mode grows exponentially (a straight line on a log scale): the growth time from the last frames.
 """
 import glob
+import os
 import sys
 
 import warnings
@@ -50,6 +52,11 @@ def lateral_rms(B, cols):
 
 def main():
     a = sys.argv[1:]
+    html = None
+    if "--html" in a:                                       # --html OUT: the global measures against time (plotly)
+        i = a.index("--html")
+        html = a[i + 1]
+        del a[i:i + 2]
     opt = {"--dx": 1.0, "--dy": 1.0, "--edge": 3.0, "--sub0": 300.0, "--sub1": 400.0, "--fit-from": 0.0}
     for k in list(opt):
         if k in a:
@@ -88,7 +95,10 @@ def main():
                 gx, gy = np.meshgrid(np.arange(xe[0], xe[-1], 0.25) + 0.125, np.arange(ye[0], ye[-1], 0.25) + 0.125)
                 G = np.c_[gx.ravel(), gy.ravel()]
                 grid = (cKDTree(np.c_[tx, ty]).query(G)[1], cKDTree(np.c_[bx, by]).query(G)[1])
-            vol = float(np.sum(d["top_z"][n][grid[0]] - d["base_z"][n][grid[1]]) * 0.0625 / 1e3)   # km^3
+            H_ = d["top_z"][n][grid[0]] - d["base_z"][n][grid[1]]
+            vol = float(np.sum(H_) * 0.0625 / 1e3)   # km^3
+            # grounded volume: the cells whose nearest base node is grounded (GroundedMask >= -0.5, as the GL above)
+            vgr = float(np.sum(H_[m[grid[1]] >= -0.5]) * 0.0625 / 1e3) if m is not None else np.nan
             avg = np.nanmean(zs, axis=1)
             # grounding line per y row: the largest x of a grounded base node in that row
             gl = []
@@ -152,7 +162,8 @@ def main():
                 first_avg, first_vol = avg, vol
             dr = np.abs(avg - first_avg)
             k = int(np.nanargmax(dr)) if np.isfinite(dr).any() else 0
-            rows.append((t[n], g, np.nanmin(gl), np.nanmax(gl), vol, vol - first_vol, dr[k], xc[k], lz, lu, tf, ct_x, sT, su, sTmax))
+            rows.append((t[n], g, np.nanmin(gl), np.nanmax(gl), vol, vol - first_vol, dr[k], xc[k], lz, lu, tf, ct_x, sT, su, sTmax,
+                         vgr))
     print(f"strip y {ye[0]:.1f}..{ye[-1]:.1f} km (edges {opt['--edge']:g} km left out), bins {opt['--dx']:g} x {opt['--dy']:g} km")
     print(f"{'t (yr)':>8} {'GL mean':>8} {'min':>7} {'max':>7} {'volume km3':>11} {'dV':>9} "
           f"{'drift <Zs> m':>12} {'at x':>6} {'lateral Zs m':>12} {'lateral u_b %':>13} {'temperate %':>11} {'C/T at x':>8}"
@@ -166,6 +177,25 @@ def main():
               f"{r[8]:12.4f} {r[9]:13.3f} {r[10]:11.1f} {r[11]:8.1f}"
               f" | {'':>18} {r[12]:9.4f} {r[13]:9.3f} {r[14]:9.3f}")
     R = sorted(rows)
+    if html:
+        U = []
+        for r in R:
+            if not U or abs(r[0] - U[-1][0]) > 1e-3:
+                U.append(r)
+        import plotly.graph_objects as go
+        from plotly.subplots import make_subplots
+        tt = [r[0] for r in U]
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                            subplot_titles=("temperate fraction of the grounded bed (%, by area)",
+                                            "grounded ice volume (km³)"))
+        fig.add_trace(go.Scatter(x=tt, y=[r[10] for r in U], mode="lines+markers", name="temperate %"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=tt, y=[r[15] for r in U], mode="lines+markers", name="grounded volume"), row=2, col=1)
+        fig.update_xaxes(title_text="t (yr)", row=2, col=1)
+        fig.update_layout(height=750, template="simple_white", showlegend=False,
+                          title=f"{os.path.basename(files[0]).split('_seg')[0]}: strip y {ye[0]:.0f}..{ye[-1]:.0f} km "
+                                f"({opt['--edge']:g} km from the periodic sides left out)")
+        fig.write_html(html, include_plotlyjs="cdn")
+        print(f"wrote {html}")
     # growth of the lateral variations: per interval (e-folding time of each step between outputs) and one
     # exponential fitted to all outputs from --fit-from yr on (least squares on the logarithm)
     cols = [(8, "lateral Zs"), (9, "lateral u_b"), (12, "sub lat T_b"), (13, "sub lat u_b")]
