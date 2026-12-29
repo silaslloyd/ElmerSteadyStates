@@ -126,19 +126,28 @@ def main():
     if html:
         import plotly.graph_objects as go
         from plotly.subplots import make_subplots
-        fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06,
-                            subplot_titles=("flux through the grounding line per unit y (m²/yr), last grounded column",
-                                            "the same at the first floating column", "grounding-line x (km)"))
-        for rr, lab in ((1, "last grounded column"), (2, "first floating column")):
-            qt, qa, _, _ = res[lab]
-            fig.add_trace(go.Scatter(x=yr / 1e3, y=qt, name="true: ∫u dz · n", line=dict(color="#d62728"),
-                                     showlegend=rr == 1), row=rr, col=1)
-            fig.add_trace(go.Scatter(x=yr / 1e3, y=qa, name="u_s · n × H_f(Zs)", line=dict(color="#1f77b4", dash="dash"),
-                                     showlegend=rr == 1), row=rr, col=1)
+        qt, qa, _, _ = res["last grounded column"]
+        ok = np.isfinite(qt)
+        Qt, Qa = np.sum(qt[ok]) * dy / 1e9, np.sum(qa[ok]) * dy / 1e9
+        err = 100 * (qa - qt) / qt
+        fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07,
+                            subplot_titles=("flux through the grounding line per unit y (m²/yr)",
+                                            "error of u_s·n × H_f(Zs) against the true flux (%)",
+                                            "grounding-line x (km)"))
+        fig.add_trace(go.Scatter(x=yr / 1e3, y=qt, name="true: ∫u dz · n", line=dict(color="#d62728")), row=1, col=1)
+        fig.add_trace(go.Scatter(x=yr / 1e3, y=qa, name="u_s · n × H_f(Zs)", line=dict(color="#1f77b4", dash="dash")),
+                      row=1, col=1)
+        fig.add_trace(go.Scatter(x=yr / 1e3, y=err, name="error", line=dict(color="black"), showlegend=False), row=2, col=1)
+        fig.add_hline(y=0, line=dict(color="grey", dash="dot"), row=2, col=1)
+        fig.add_annotation(xref="x2 domain", yref="y2 domain", x=0.01, y=0.97, showarrow=False, align="left",
+                           bgcolor="rgba(255,255,255,0.85)", font=dict(size=13),
+                           text=(f"integrated along the grounding line: true {Qt:.5g} km³/yr, u_s H_f {Qa:.5g} km³/yr<br>"
+                                 f"difference {Qa - Qt:+.4g} km³/yr ({100 * (Qa - Qt) / Qt:+.2f} % of the true flux)"))
         fig.add_trace(go.Scatter(x=yr / 1e3, y=xg / 1e3, name="x_g", line=dict(color="black"), showlegend=False), row=3, col=1)
         fig.update_xaxes(title_text="y (km)", row=3, col=1)
         fig.update_layout(height=900, template="simple_white",
-                          title=f"{os.path.basename(a[1])}: t = {t:g} yr, flux through the grounding line")
+                          title=f"{os.path.basename(a[1])}: t = {t:g} yr, flux through the grounding line "
+                                f"(the last grounded column of each {dy / 1e3:g} km row)")
         fig.write_html(html, include_plotlyjs="cdn")
         print(f"wrote {html}")
 
