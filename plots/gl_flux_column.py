@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""The ice flux through the grounding line of a 3D state (e.g. a run's latest checkpoint, periodic_test/
+checkpoint_state.py), two ways, along the grounding line in rows of --dy km across y:
+
+  true    q = (U - V dx_g/dy), U, V = the depth integrals of the velocity components (trapezoid over the column's
+          ice nodes, Zb .. Zs): the flux through the grounding line per unit y (m^2/yr). A grounding line x_g(y) with
+          normal n ~ (1, -dx_g/dy): q_n ds = (U - V dx_g/dy) dy, so the sum over the rows of q dy is the whole flux.
+  approx  q_a = (u_s - v_s dx_g/dy) H_f, the surface velocity times the flotation thickness from the SURFACE
+          elevation (Archimedes, sea level 0): H_f = Zs / (1 - rho_i / rho_w).
+
+The grounding-line column of a row: the most downstream column whose base node is grounded (GroundedMask >= -0.5, the
+model's grounded test); dx_g/dy from those positions (centred differences, periodic across y). Also printed: the same at
+the first floating column seaward (H_f from Zs is exact there if the shelf floats freely).
+
+    python3 plots/gl_flux_column.py PARAMS_LUA STATE.npz [--dy KM] [--html OUT.html]
+
+Totals in km^3/yr over the rows; per-row values in m^2/yr.
+"""
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+from cross_section_3d import rec_of  # noqa: E402
+from ess.case import eval_lua_parameters  # noqa: E402
+from ess.statefile import load_state  # noqa: E402
+
+
+def main():
+    a = sys.argv[1:]
+
+    def opt(name, conv=float, default=None):
+        if name in a:
+            i = a.index(name)
+            v = conv(a[i + 1])
+            del a[i:i + 2]
+            return v
+        return default
+    dy = opt("--dy", default=0.25) * 1e3
+    html = opt("--html", str)
+    if len(a) != 2:
+        raise SystemExit(__doc__)
+    P = eval_lua_parameters(a[0])
+    r = float(P["rhoi"]) / float(P["rhow"])
+    s = load_state(a[1])
+    t = float(s.meta.get("time", np.nan))
+    gX, X = rec_of(s, "coordinate 1")
+    _, Y = rec_of(s, "coordinate 2")
+    _, Z = rec_of(s, "coordinate 3")
+    o = np.argsort(gX)
+    gs = gX[o]
+
+    def on_nodes(name):
+        g, v = rec_of(s, name)
+        out = np.full(len(gX), np.nan)
+        out[o[np.searchsorted(gs, np.asarray(g))]] = v
+        return out
+    U = [on_nodes(f"velocity {c}") for c in (1, 2, 3)]
+    M = on_nodes("GroundedMask")
+    ice = np.isfinite(U[0])
+    # the columns of ice nodes (an extruded mesh: the nodes sharing x, y to 1 m)
+    idx = np.flatnonzero(ice)
+    key = np.round(X[idx]).astype(np.int64) * 10 ** 8 + np.round(Y[idx]).astype(np.int64)
+    oo = np.lexsort((Z[idx], key))
+    idx, key = idx[oo], key[oo]
+    st = np.r_[0, np.flatnonzero(np.diff(key)) + 1]
+    en = np.r_[st[1:], len(idx)]
+    nc = len(st)
+    cx, cy, zb, zs, Ui, Vi, us, vs, mb = (np.empty(nc) for _ in range(9))
+    for k, (i0, i1) in enumerate(zip(st, en)):
+        c = idx[i0:i1]                                 # bottom to top
+        z = Z[c]
+        cx[k], cy[k], zb[k], zs[k] = X[c[0]], Y[c[0]], z[0], z[-1]
+        Ui[k] = np.trapezoid(U[0][c], z) if len(c) > 1 else 0.0
+        Vi[k] = np.trapezoid(U[1][c], z) if len(c) > 1 else 0.0
+        us[k], vs[k] = U[0][c[-1]], U[1][c[-1]]
+        mb[k] = M[c[0]]
+    gr = mb >= -0.5
+    ye = np.arange(cy.min(), cy.max() + dy, dy)
+    iy = np.clip(np.searchsorted(ye, cy) - 1, 0, len(ye) - 2)
+    rows = []
+    for k in range(len(ye) - 1):
+        sr = iy == k
+        g = np.flatnonzero(sr & gr)
+        if not len(g):
+            continue
+        i = g[np.argmax(cx[g])]
+        f = np.flatnonzero(sr & ~gr & (cx > cx[i]))
+        j = f[np.argmin(cx[f])] if len(f) else -1
+        rows.append((0.5 * (ye[k] + ye[k + 1]), i, j))
+    yr = np.array([q[0] for q in rows])
+    I = np.array([q[1] for q in rows])
+    J = np.array([q[2] for q in rows])
+    xg = cx[I]
+    W = ye[-1] - ye[0]
+    # dx_g/dy, centred, periodic across the strip
+    dxg = (np.roll(xg, -1) - np.roll(xg, 1)) / ((np.roll(yr, -1) - np.roll(yr, 1)) % W)
+    Hf = lambda k_: zs[k_] / (1 - r)
+
+    def fluxes(K):
+        ok = K >= 0
+        Kk = np.where(ok, K, 0)
+        qt = np.where(ok, Ui[Kk] - Vi[Kk] * dxg, np.nan)
+        qa = np.where(ok, (us[Kk] - vs[Kk] * dxg) * Hf(Kk), np.nan)
+        H = np.where(ok, zs[Kk] - zb[Kk], np.nan)
+        return qt, qa, H, np.where(ok, Hf(Kk), np.nan)
+    print(f"{os.path.basename(a[1])}: t = {t:g} yr; rho_i/rho_w {r:.5f}; {len(rows)} rows of {dy / 1e3:g} km across "
+          f"{W / 1e3:.1f} km; grounding line x {xg.mean() / 1e3:.2f} km (min {xg.min() / 1e3:.2f}, max {xg.max() / 1e3:.2f})")
+    res = {}
+    for lab, K in (("last grounded column", I), ("first floating column", J)):
+        qt, qa, H, Hfz = fluxes(K)
+        res[lab] = (qt, qa, H, Hfz)
+        ok = np.isfinite(qt)
+        Qt, Qa = np.sum(qt[ok]) * dy / 1e9, np.sum(qa[ok]) * dy / 1e9
+        print(f"  {lab}: total flux true {Qt:.5g} km^3/yr, u_s H_f(Zs) {Qa:.5g} km^3/yr (ratio {Qa / Qt:.4f}); per unit "
+              f"width mean {np.mean(qt[ok]):.4g} / {np.mean(qa[ok]):.4g} m^2/yr; H {np.nanmean(H):.1f} m, "
+              f"H_f(Zs) {np.nanmean(Hfz):.1f} m (H/H_f {np.nanmean(H / Hfz):.4f})")
+    if html:
+        import plotly.graph_objects as go
+        from plotly.subplots import make_subplots
+        fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06,
+                            subplot_titles=("flux through the grounding line per unit y (m²/yr), last grounded column",
+                                            "the same at the first floating column", "grounding-line x (km)"))
+        for rr, lab in ((1, "last grounded column"), (2, "first floating column")):
+            qt, qa, _, _ = res[lab]
+            fig.add_trace(go.Scatter(x=yr / 1e3, y=qt, name="true: ∫u dz · n", line=dict(color="#d62728"),
+                                     showlegend=rr == 1), row=rr, col=1)
+            fig.add_trace(go.Scatter(x=yr / 1e3, y=qa, name="u_s · n × H_f(Zs)", line=dict(color="#1f77b4", dash="dash"),
+                                     showlegend=rr == 1), row=rr, col=1)
+        fig.add_trace(go.Scatter(x=yr / 1e3, y=xg / 1e3, name="x_g", line=dict(color="black"), showlegend=False), row=3, col=1)
+        fig.update_xaxes(title_text="y (km)", row=3, col=1)
+        fig.update_layout(height=900, template="simple_white",
+                          title=f"{os.path.basename(a[1])}: t = {t:g} yr, flux through the grounding line")
+        fig.write_html(html, include_plotlyjs="cdn")
+        print(f"wrote {html}")
+
+
+if __name__ == "__main__":
+    main()
