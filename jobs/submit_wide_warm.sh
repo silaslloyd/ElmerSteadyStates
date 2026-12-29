@@ -5,6 +5,8 @@
 # (the 65 km strip's own start, sweep point g: work/gl_ssa_gl549/extrap_sweep_gl549s100q_h400/newton/points/
 # state_01489.npz) carried across y (ess transfer, column by column along x) onto the new config's start mesh (ess setup
 # in the job) at t = 0, then remeshed before the first step (REMESH_FIRST): streams form by themselves, as in the 65 km run.
+# ROT=1 (default): the Stokes initial guess rotated to the normal-tangential frame before each solve, as the 65 km runs
+# (FS SSA Rotate Guess in their sif, e.g. job 32887: ~15 GCR iterations per solve; job 32900 without it: ~342).
 # TILE=1: instead the 65 km warm state at 63000 yr (branch_cold_start.npz, mesh 32864m008) tiled twice across.
 # Own work dirs: work/coarse_rect_gl549_w130u (uniform start), work/coarse_rect_gl549_w130 (TILE=1, job 32900):
 # remesh_now, elmer_overrides.txt and remesh_overrides.txt go THERE.
@@ -21,13 +23,14 @@ else
 fi
 [ -f $S ] || { echo "no $S"; exit 1; }
 if [ -n "$TILE" ]; then W=work/coarse_rect_gl549_w130 PT=W; else W=work/coarse_rect_gl549_w130u PT=U; fi   # separate work dirs
-[ -f $W/start.npz ] && { echo "$W/start.npz exists: the job would start from it (not a new tiled start)"; exit 1; }
+# RESTART=1: start again from the existing $W/start.npz (the same tiled / transferred start, set up already)
+[ -f $W/start.npz ] && [ -z "$RESTART" ] && { echo "$W/start.npz exists: the job would start from it (not a new tiled start; RESTART=1 to do that)"; exit 1; }
 for f in remesh_now elmer_overrides.txt remesh_overrides.txt; do [ -e $W/$f ] && echo "note: $W/$f exists and will be used"; done
 DT=${DT:-20}
 KEEP=$(awk -v d=$DT 'BEGIN{e = 5000 / d; if (e != int(e)) exit 1; print e}') || { echo "5000 / DT is not whole"; exit 1; }
 echo "130 km warm strip from $S (t = $T0${TILE:+, tiled}), DT $DT, outputs and checkpoints every ${EVERY:-50} steps, kept every $KEEP, ${RANKS:-1024} processes"
 export ELMER_MODULE=elmerfem/2026-10-28 ELMER_PREFIX=/SCRATCH/slloyd/elmer/install6 \
-  BED=none BIND=core CHECKPOINT_EVERY=${EVERY:-50} CHECKPOINT_KEEP_EVERY=$KEEP DIAGNOSTICS=3 DT=$DT \
+  ROT=${ROT:-1} BED=none BIND=core CHECKPOINT_EVERY=${EVERY:-50} CHECKPOINT_KEEP_EVERY=$KEEP DIAGNOSTICS=3 DT=$DT \
   ESS_REMESH_CT_FRACTION=0.01 ESS_RESIDUAL_MAP=1 \
   FRICTION_HEAT=loads FS_LINTOL=1e-9 FS_SSA=10 FS_SSA_SHELF=ssa FS_SSA_UPDATE=1 GLMODE=contact \
   HEAT=1 HEAT_FOLD=1 HEAT_SOLVER=GCR:ILUT:1e-3 HEAT_TOL=5e-9 ILU_ORDER_SELECT=1 \
