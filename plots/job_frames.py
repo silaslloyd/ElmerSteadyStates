@@ -5,7 +5,8 @@ OUTBASE_seg001.npz, OUTBASE_seg002.npz, .. in time order, each with its true mod
 them all at once (one page, the mesh changing where the run remeshed):
 
     python3 plots/job_frames.py WORKDIR JOB[,JOB2,..] OUTBASE [--every N | --every-yr Y | --last N] [--t0 T0]
-        [--from T1] [--to T2] [--phase P]   (with --every-yr: only the times P + k Y from T1 to T2, model time)
+        [--from T1] [--to T2] [--phase P] [--first]   (with --every-yr: only the times P + k Y from T1 to T2, model time;
+        --first: and the run's first step)
                                 [vtu_frames options]
     python3 plots/plot_state_3d.py OUTBASE_seg*.npz ...
 
@@ -88,6 +89,9 @@ def main():
         k = rest.index("--t0")
         t0 = float(rest[k + 1])
         del rest[k:k + 2]
+    first = "--first" in rest                      # --first (with --every-yr): the run's first step too (segment 1's
+    if first:                                      # first step on its mesh, basestart)
+        rest.remove("--first")
     every_yr = None                                # --every-yr Y: the outputs at multiples of Y yr (model time)
     if "--every-yr" in rest:
         k = rest.index("--every-yr")
@@ -199,7 +203,8 @@ def main():
             continue
         print(f"segment {k}: {os.path.basename(d)}: {nv} outputs ({len(keep)} kept), t {ts:g} .. {ts + ln:g} yr")
         has_start = bool(glob.glob(os.path.join(d, "basestart_t*.pvtu")))   # the first step on its mesh (always packed)
-        if keep or (has_start and last is None and not every_yr):   # --last / --every-yr: segments without kept
+        first_here = first and every_yr and k == 1 and has_start      # --first: the run's very first step
+        if keep or first_here or (has_start and last is None and not every_yr):   # --last / --every-yr: segments without kept
             #                                                           outputs left out
             out = f"{outbase}_seg{len(made) + 1:03d}.npz.part.npz"   # renamed when all are done (a download
                                                                       # meanwhile still finds the old set)
@@ -207,7 +212,7 @@ def main():
             # is a step later), so the output at the restart time is this job's
             extra = ["--tmax", repr(tmax + 1e-6)] if tmax is not None else []
             cmd = ([sys.executable, os.path.join(here, "vtu_frames.py"), d, out, "--t0", repr(ts),
-                    "--keep", ",".join(map(str, keep))] + (["--no-start"] if every_yr else []) + extra + rest)
+                    "--keep", ",".join(map(str, keep))] + (["--no-start"] if every_yr and not first_here else []) + extra + rest)
             # reuse: a pack of the previous call made with the same command from the same, unchanged outputs (the run
             # directory's newest output file) is linked in, not packed again (a running job adds outputs only to
             # its newest run: every other segment is unchanged)
