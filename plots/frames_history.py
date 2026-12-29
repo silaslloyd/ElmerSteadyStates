@@ -234,6 +234,12 @@ def main():
         fig.update_layout(height=750, template="simple_white", showlegend=bool(withs),
                           title=f"{os.path.basename(files[0]).split('_seg')[0]}: strip y {ye[0]:.0f}..{ye[-1]:.0f} km "
                                 f"({opt['--edge']:g} km from the periodic sides left out)")
+        # vertical scale toggle, both panels: linear / logarithmic
+        fig.update_layout(updatemenus=[dict(type="buttons", direction="right", x=0.0, xanchor="left", y=1.08,
+                                            yanchor="bottom", showactive=True, active=0, buttons=[
+            dict(label="linear y", method="relayout", args=[{"yaxis.type": "linear", "yaxis2.type": "linear"}]),
+            dict(label="log y", method="relayout", args=[{"yaxis.type": "log", "yaxis2.type": "log"}])])],
+            margin=dict(t=120))
         fig.write_html(html, include_plotlyjs="cdn")
         print(f"wrote {html}")
     # growth of the lateral variations: per interval (e-folding time of each step between outputs) and one
