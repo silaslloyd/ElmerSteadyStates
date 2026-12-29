@@ -148,3 +148,28 @@ function getmeltrate(loads,weights,friction, gm, time,y,W)
     return melt
   end
 end
+
+-- ESS: hydrology overrides for a running job. If the work directory (two levels up from the run directory Elmer
+-- runs in, e.g. work/coarse_rect_gl549_w130/) holds hydro_overrides.lua, it is run here, after the parameters above,
+-- so it can set e.g. "D0 = 1e5". The functions read these globals at every call, so the new values hold from the first
+-- step of every Elmer run started after the file appears (force one with remesh_now). Each run then writes the values
+-- in force to hydro_overrides_applied in its run directory (the check). No file: nothing changes.
+do
+  local fn = "../../hydro_overrides.lua"
+  local f = io and io.open(fn, "r")
+  if f then
+    f:close()
+    local chunk, err = loadfile(fn)
+    if chunk then
+      chunk()
+      local g = io.open("hydro_overrides_applied", "w")
+      if g then
+        g:write(string.format("D0 = %.6g\nk0 = %.6g\nN0 = %.6g\nhr = %.6g\n", D0, k0, N0, hr))
+        g:close()
+      end
+    else
+      local g = io.open("hydro_overrides_error", "w")
+      if g then g:write(tostring(err) .. "\n"); g:close() end
+    end
+  end
+end
