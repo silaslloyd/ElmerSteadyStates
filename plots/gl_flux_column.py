@@ -69,15 +69,20 @@ def main():
     st = np.r_[0, np.flatnonzero(np.diff(key)) + 1]
     en = np.r_[st[1:], len(idx)]
     nc = len(st)
-    cx, cy, zb, zs, Ui, Vi, us, vs, mb = (np.empty(nc) for _ in range(9))
-    for k, (i0, i1) in enumerate(zip(st, en)):
-        c = idx[i0:i1]                                 # bottom to top
-        z = Z[c]
-        cx[k], cy[k], zb[k], zs[k] = X[c[0]], Y[c[0]], z[0], z[-1]
-        Ui[k] = np.trapezoid(U[0][c], z) if len(c) > 1 else 0.0
-        Vi[k] = np.trapezoid(U[1][c], z) if len(c) > 1 else 0.0
-        us[k], vs[k] = U[0][c[-1]], U[1][c[-1]]
-        mb[k] = M[c[0]]
+    # depth integrals by the trapezoid rule, all columns at once (np.trapezoid / trapz differ between numpy versions):
+    # each pair of successive nodes in a column contributes (u_i + u_i+1)/2 (z_i+1 - z_i)
+    zz = Z[idx]
+    same = np.r_[key[1:] == key[:-1], False]             # node k and k+1 in one column
+    dz = np.where(same, np.r_[np.diff(zz), 0.0], 0.0)
+
+    def colint(f):
+        ff = f[idx]
+        seg = 0.5 * (ff + np.r_[ff[1:], 0.0]) * dz
+        return np.add.reduceat(seg, st)
+    Ui, Vi = colint(U[0]), colint(U[1])
+    first, last = idx[st], idx[en - 1]
+    cx, cy, zb, zs = X[first], Y[first], Z[first], Z[last]
+    us, vs, mb = U[0][last], U[1][last], M[first]
     gr = mb >= -0.5
     ye = np.arange(cy.min(), cy.max() + dy, dy)
     iy = np.clip(np.searchsorted(ye, cy) - 1, 0, len(ye) - 2)
