@@ -3,6 +3,7 @@
 #   watch -n 20 bash jobs/watch_run.sh [JOBID]        (default: your first running job)
 # chunk (long runs), the step of the current Elmer run, the last Stokes / heat times per step, the GCR iterations of
 # the last solves, and the job's last output line.
+exec < /dev/null   # never read the terminal: with no log yet (a pending job) grep/awk/tail get no file and would wait on stdin
 j=${1:-$(squeue -u $USER -h -t R -o %i | head -1)}
 [ -n "$j" ] || { echo "no running job"; squeue -u $USER; exit 0; }
 echo "job $j  $(squeue -h -j $j -o '%T %M (limit %l) on %D nodes' 2>/dev/null)"
