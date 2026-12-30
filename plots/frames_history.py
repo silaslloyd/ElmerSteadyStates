@@ -216,6 +216,17 @@ def main():
         ts = sorted(store)
         if tmax_keep is not None:
             ts = [t_ for t_ in ts if t_ <= tmax_keep + 1e-6]
+        # only the regular outputs: a frame closer than half the typical spacing to the one kept before it (a mesh's
+        # first-step frame just after an output, or another job's output at a restart) is left out, so that successive
+        # pairs are equally spaced and the per-output values comparable (they zigzagged otherwise)
+        gaps = np.diff(ts)
+        typ = float(np.median(gaps)) if len(gaps) else 0.0
+        kept_t = [ts[0]] if ts else []
+        for t_ in ts[1:]:
+            if t_ - kept_t[-1] >= 0.5 * typ:
+                kept_t.append(t_)
+        print(f"rms page: {len(kept_t)} of {len(ts)} frames (typical spacing {typ:g} yr; closer ones left out)")
+        ts = kept_t
         tt, dz, du, dT, dtl = [], [], [], [], []
         for t0_, t1_ in zip(ts[:-1], ts[1:]):
             (z0, u0, T0), (z1, u1, T1) = store[t0_], store[t1_]
