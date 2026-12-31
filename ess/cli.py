@@ -329,7 +329,8 @@ def _remesh_opt(args):
                 jitter=args.jitter, far=args.far_km * 1e3, far_h=args.far_h, shelf_h=getattr(args, "shelf_h", None), fine_ct=args.fine_margin,
                 prev=getattr(args, "prev", None), look=args.look, band_max=args.band_max_km * 1e3,
                 band_min_ct=args.band_min_ct_km * 1e3, band_min_gl=args.band_min_gl_km * 1e3,
-                ct_zoom=getattr(args, "ct_zoom", None), ct_zoom_grade=getattr(args, "ct_zoom_grade", 0.2))
+                ct_zoom=getattr(args, "ct_zoom", None), ct_zoom_grade=getattr(args, "ct_zoom_grade", 0.2),
+                warm_band=getattr(args, "warm_band", None))
 
 
 def _prev_for(args, cfg, mesh, keep_given=False):
@@ -351,6 +352,10 @@ def _add_remesh_args(s):
                    help="curves (budget): the cold/temperate transition between XMIN and XMAX (km) also at H (m) within "
                         "+- BAND (km), graded at --ct-zoom-grade away from it; the rest as without it")
     s.add_argument("--ct-zoom-grade", type=float, default=0.2, help="--ct-zoom's growth rate away from its band (m/m)")
+    s.add_argument("--warm-band", type=float, nargs=2, default=None, metavar=("DT_K", "H_M"),
+                   help="curves: the grounded COLD bed within DT_K kelvin of melting (T_b > 273.15 - DT_K: the "
+                        "subtemperate sliding zone, e.g. a stream head that is not quite temperate) at most H_M metres, "
+                        "graded away at --grade")
     s.add_argument("--coarse", type=float, default=2000.0, help="at least this on a frozen bed (m)")
     s.add_argument("--gl-band-km", type=float, default=25.0, help="fine within this of the grounding line (km)")
     s.add_argument("--fine-margin", type=float, default=250.0,

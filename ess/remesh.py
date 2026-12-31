@@ -414,6 +414,22 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
                  f"within +- {zb / 1e3:g} km, graded {zg:g} m/m")
     else:
         hz = None
+    # --warm-band DT H: the grounded cold bed within DT kelvin of melting at most H (the subtemperate sliding zone: a
+    # stream head that is not yet temperate slides on its basal temperature, beta ~ exp((Tm - T)/0.15 K), so its
+    # speed changes by e per 0.15 K there and the transition curve alone does not refine it)
+    warm = None
+    wb = opt.get("warm_band")
+    if wb:
+        dT_w, h_w = float(wb[0]), float(wb[1])
+        Tr = src.layout.to_records(src.x).get("Temperature")
+        if Tr is None:
+            log.warning("remesh: --warm-band: no Temperature in the state, ignored")
+        else:
+            lvl = _level_values(f[find_name(f, "coldtempmask")], nb)[1]
+            Tb = _level_values(Tr, nb, lvl)[0]
+            warm = cold & np.isfinite(Tb) & (Tb > 273.15 - dT_w)
+            log.info(f"remesh: warm band: {int(warm.sum())} grounded cold base nodes within {dT_w:g} K of melting "
+                     f"at most {h_w:g} m")
 
     def build(sc, bct, graded=False):
         ect = excess(cls_ct, bct / opt["ct_band"], opt.get("band_min_ct", 2e3) if prev is not None else 0.0)
@@ -433,6 +449,8 @@ def size_field_budget(src: SavedState, x, y, tri, h_res, opt):
             fl = ~grounded & (eg > 0)
             hbg[fl] = np.maximum(hbg[fl], min(opt["shelf_h"], hmax))
         h_ = np.minimum(np.minimum(hgl, hct), hbg)
+        if warm is not None:                                  # --warm-band
+            h_ = np.where(warm, np.minimum(h_, h_w), h_)
         if hz is not None:                                    # --ct-zoom: its band and its own (steeper) grading
             gn = np.where(hz < h_, zg, g)
             h_ = np.minimum(h_, hz)
