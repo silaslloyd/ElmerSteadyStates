@@ -278,7 +278,10 @@ def read_speed(path, res, X, Y):
     GeoTIFF (e.g. ITS_LIVE ..._v.tif, a URL too), or a NetCDF with VX, VY (e.g. MEaSUREs NSIDC-0484
     antarctica_ice_velocity_450m_v2.nc, read with h5py, thinned to about res; an https URL too, with the Earthdata
     token of earthdata_token(): only the plot's box is fetched)"""
-    if path.endswith((".nc", ".nc4", ".h5")):
+    if path.endswith(".npz"):                       # plots/gibs_velocity.py: x, y (m), v (m/yr)
+        d = np.load(path)
+        V, vxg, vyg, vnod = d["v"].astype(float), d["x"], d["y"], None
+    elif path.endswith((".nc", ".nc4", ".h5")):
         import h5py
         src = path
         if path.startswith(("http://", "https://")):
@@ -304,7 +307,7 @@ def read_speed(path, res, X, Y):
         print(f"  {path}: VX, VY in the box, every {st} pixels ({abs(xv[1] - xv[0]) * st:.0f} m; chunks {chunks})")
         if src is not path:
             print(f"  fetched {src.fetched / 1e6:.1f} MB of {src.size / 1e6:.0f} MB")
-    else:
+    if not path.endswith((".npz", ".nc", ".nc4", ".h5")):
         V, vxg, vyg, vnod = read_tif(path, res=res)
     # no data: the file's nodata value, negatives, zeros, and implausibly large values (> 20 km/yr: fill values such as
     # 32767 in the polar hole of the satellite coverage, which showed as a red disc)
