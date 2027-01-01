@@ -2,6 +2,7 @@
 """The ice surface of a 3D strip as a shaded grey 3D model (plotly, one HTML page; never opens a browser).
 
     python3 plots/surface_3d.py STATE.npz|FRAMES.npz OUT.html [--vexag 20] [--res 0.5] [--frame -1] [--tile 1]
+        [--ambient 0.35] [--light-elev 0.4]   (stronger shading: --ambient 0.1 --light-elev 0.15)
 
 STATE.npz: a full state (e.g. <work>/<mesh>_start.npz); FRAMES.npz: a pack of plots/job_frames.py (--frame: which
 frame, default the last). The surface Zs is interpolated linearly onto a regular grid of --res km (0.5) and drawn as one
@@ -31,6 +32,8 @@ def main():
     res = opt(a, "--res", default=0.5)
     frame = opt(a, "--frame", conv=int, default=-1)
     tile = opt(a, "--tile", conv=int, default=1)
+    amb = opt(a, "--ambient", default=0.35)     # lower: stronger shading (0.35 soft, 0.1 strong)
+    elev = opt(a, "--light-elev", default=0.4)  # the light's height against its horizontal distance (lower: grazing)
     if len(a) != 2:
         raise SystemExit(__doc__)
     src, out = a
@@ -58,8 +61,8 @@ def main():
     fig = go.Figure(go.Surface(
         x=X, y=Y, z=Z, surfacecolor=np.zeros_like(Z), colorscale=[[0, "rgb(200,200,200)"], [1, "rgb(200,200,200)"]],
         showscale=False, hovertemplate="x %{x:.1f} km<br>y %{y:.1f} km<br>Zs %{z:.0f} m<extra></extra>",
-        lighting=dict(ambient=0.35, diffuse=0.9, specular=0.15, roughness=0.6, fresnel=0.1),
-        lightposition=dict(x=-1e5, y=1e5, z=4e4)))
+        lighting=dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05),
+        lightposition=dict(x=-1e5, y=1e5, z=elev * 1.414e5)))
     fig.update_layout(
         title=f"ice surface, t {t:.6g} yr ({vexag:g}x vertical)",
         scene=dict(xaxis_title="x (km)", yaxis_title="y (km)", zaxis_title="Zs (m)",
