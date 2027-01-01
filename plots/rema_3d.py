@@ -3,12 +3,13 @@
 plots/surface_3d.py (plotly, one HTML page; never opens a browser).
 
     python3 plots/rema_3d.py REMA.tif OUT.html [--lat -86 -79] [--lon -165 -115] [--vexag 40] [--step 1]
-        [--ambient 0.1] [--light-elev 0.15] [--box X0 X1 Y0 Y1]
+        [--ambient 0.1] [--light-elev 0.15] [--hillshade Z] [--sun-alt 25] [--box X0 X1 Y0 Y1]
 
 REMA.tif: a REMA v2 mosaic GeoTIFF in Antarctic polar stereographic coordinates (EPSG:3031, metres), e.g. the 1 km
 mosaic. The box: --lat/--lon (degrees; default the Siple Coast ice streams and their catchments, about 79-86 S,
 115-165 W), or --box in polar-stereographic km. --step N: every N-th pixel (a 500 m / 100 m mosaic over a big box).
-Reads the GeoTIFF with rasterio or GDAL if installed, else tifffile (pixel scale and tie point from its tags).
+--hillshade Z: the grey is a hillshade baked into the surface (z exaggerated Z times in it, sun from the NW at
+--sun-alt degrees): much stronger relief than the 3D lighting alone. Reads the GeoTIFF with rasterio or GDAL if installed, else tifffile (pixel scale and tie point from its tags).
 No-data (< -1000 m, or the file's nodata value) and the ocean (elevation <= 0) left out.
 """
 import math
@@ -78,6 +79,20 @@ def read_tif(path):
     return z, x, y, nod
 
 
+def hillshade(Z, dx, zf, alt_deg, az_deg=315.0):
+    """a hillshade (0 dark .. 1 lit) of the grid Z (m) with spacing dx (m), z exaggerated zf times, sun at azimuth
+    az_deg (clockwise from +y) and altitude alt_deg"""
+    Zf = np.where(np.isfinite(Z), Z, np.nanmean(Z)) * zf
+    gy, gx = np.gradient(Zf, dx)
+    slope = np.arctan(np.hypot(gx, gy))
+    aspect = np.arctan2(-gx, gy)
+    alt, az = np.radians(alt_deg), np.radians(az_deg)
+    h = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
+    h = np.clip(h, 0, 1)
+    h[~np.isfinite(Z)] = np.nan
+    return h
+
+
 def main():
     a = sys.argv[1:]
     lat = opt(a, "--lat", 2, default=[-86.0, -79.0])
@@ -86,6 +101,8 @@ def main():
     vexag = opt(a, "--vexag", default=40.0)
     step = opt(a, "--step", conv=int, default=1)
     amb = opt(a, "--ambient", default=0.1)
+    hs = opt(a, "--hillshade", default=None)    # --hillshade Z: grey = a hillshade of the surface (z exaggerated Z x in it), baked in
+    hs_alt = opt(a, "--sun-alt", default=25.0)  # the hillshade's sun altitude (degrees; lower: stronger relief)
     elev = opt(a, "--light-elev", default=0.15)
     if len(a) != 2:
         raise SystemExit(__doc__)
@@ -109,12 +126,19 @@ def main():
     Z[bad] = np.nan
     X, Y = np.meshgrid(x[ix] / 1e3, y[iy] / 1e3)
     import plotly.graph_objects as go
+    if hs:
+        C = hillshade(Z, float(abs(x[ix][1]-x[ix][0])), hs, hs_alt)
+        CS = "gray"
+    else:
+        C = np.zeros_like(Z)
+        CS = [[0, "rgb(200,200,200)"], [1, "rgb(200,200,200)"]]
     zr = np.nanmax(Z) - np.nanmin(Z)
     xr, yr = X.max() - X.min(), Y.max() - Y.min()
     fig = go.Figure(go.Surface(
-        x=X, y=Y, z=Z, surfacecolor=np.zeros_like(Z), colorscale=[[0, "rgb(200,200,200)"], [1, "rgb(200,200,200)"]],
+        x=X, y=Y, z=Z, surfacecolor=C, colorscale=CS, cmin=0, cmax=1,
         showscale=False, hovertemplate="x %{x:.0f} km<br>y %{y:.0f} km<br>z %{z:.0f} m<extra></extra>",
-        lighting=dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05),
+        lighting=(dict(ambient=0.8, diffuse=0.3, specular=0.0, roughness=1.0, fresnel=0.0) if hs else
+                  dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05)),
         lightposition=dict(x=-1e5, y=1e5, z=elev * 1.414e5)))
     fig.update_layout(
         title=f"REMA surface elevation ({vexag:g}x vertical), polar stereographic x {x0 / 1e3:.0f}..{x1 / 1e3:.0f}, "
