@@ -56,12 +56,15 @@ def find_layers():
                 title = ch.text
         if name:
             out.append((name, title or ""))
-    return [l for l in out if "velocity" in (l[0] + l[1]).lower()], out
+    vel = [l for l in out if "velocity" in (l[0] + l[1]).lower()]
+    vel.sort(key=lambda l: (" " in l[0], not l[0].startswith("MEaSUREs")))   # real identifiers (no spaces) first
+    return vel, out
 
 
 def colormap(layer):
     """{(r, g, b): speed} from the GIBS colour map XML (the middle of each entry's value interval)"""
-    root = ET.fromstring(get(CMAPS + layer + ".xml"))
+    from urllib.parse import quote
+    root = ET.fromstring(get(CMAPS + quote(layer) + ".xml"))
     lut, units = {}, ""
     for e in root.iter():
         t = strip(e.tag)
@@ -100,7 +103,7 @@ def main():
     print(f"colour map: {len(lut)} colours, {min(lut.values()):g} .. {max(lut.values()):g} {units}")
     x0, x1, y0, y1 = (v * 1e3 for v in box)
     W, H = int(round((x1 - x0) / res)), int(round((y1 - y0) / res))
-    url = (f"{WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS={layer}&STYLES=&CRS=EPSG:3031"
+    url = (f"{WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS={__import__("urllib.parse").parse.quote(layer)}&STYLES=&CRS=EPSG:3031"
            f"&BBOX={x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}&WIDTH={W}&HEIGHT={H}&FORMAT=image/png&TRANSPARENT=TRUE")
     png = get(url, timeout=300)
     if not png.startswith(b"\x89PNG"):
