@@ -118,15 +118,24 @@ def add_block(fig, X, Y, Z, ZB, TB, S, SB, state_path, cmap, vtop, t_cap, vmin=N
     nl = 24
     zeta = np.linspace(0, 1, nl)[:, None]
     exact, sides = 0, []
+    ok2 = np.isfinite(Z) & np.isfinite(ZB)
     for axis, i in ((0, 0), (0, -1), (1, 0), (1, -1)):
-        if axis == 0:                                # the sides y = y0 / y1: a row of the grid
-            along, zs, zb, fixed = X[i], Z[i], ZB[i], Y[i, 0]
-            ss = S[i] if S is not None else None
-            sb = SB[i] if SB is not None else None
-        else:                                        # the ends x = x0 / x1: a column
-            along, zs, zb, fixed = Y[:, i], Z[:, i], ZB[:, i], X[0, i]
-            ss = S[:, i] if S is not None else None
-            sb = SB[:, i] if SB is not None else None
+        # the outermost grid point with data in each column (sides) or row (ends): the strip's periodic sides are
+        # jagged, so the first / last grid row has gaps; the side follows the edge of the data instead
+        M = ok2 if axis == 0 else ok2.T
+        n = M.shape[0]
+        first = np.where(M.any(axis=0), np.argmax(M, axis=0) if i == 0 else n - 1 - np.argmax(M[::-1], axis=0), -1)
+        cols = np.where(first >= 0)[0]
+        r = first[cols]
+        pick = (lambda A: A[r, cols]) if axis == 0 else (lambda A: A.T[r, cols])
+        zs, zb = pick(Z), pick(ZB)
+        ss = pick(S) if S is not None else None
+        sb = pick(SB) if SB is not None else None
+        if axis == 0:
+            along, across = pick(X), pick(Y)
+        else:
+            along, across = pick(Y), pick(X)
+        fixed = float(np.median(across))
         Zw = zb[None, :] + (zs - zb)[None, :] * zeta          # the whole side, base to surface
         Sw = None
         w = wall_from_state(state_path, 1 - axis, fixed * 1e3, along.min() * 1e3, along.max() * 1e3, nl) \
@@ -138,7 +147,7 @@ def add_block(fig, X, Y, Z, ZB, TB, S, SB, state_path, cmap, vtop, t_cap, vmin=N
         elif ss is not None and sb is not None:
             Sw = sb[None, :] + (ss - sb)[None, :] * zeta
         A = np.broadcast_to(along[None, :], Zw.shape)
-        F = np.full(Zw.shape, fixed)
+        F = np.broadcast_to(across[None, :], Zw.shape)
         xw, yw = (A, F) if axis == 0 else (F, A)
         fig.add_trace(go.Surface(x=xw, y=yw, z=Zw, surfacecolor=np.zeros_like(Zw), colorscale=grey, cmin=0, cmax=1,
                                  showscale=False, name="side", lighting=dict(ambient=0.75, diffuse=0.4),
