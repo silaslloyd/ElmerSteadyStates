@@ -3,7 +3,8 @@
 plots/surface_3d.py (plotly, one HTML page; never opens a browser).
 
     python3 plots/rema_3d.py REMA.tif OUT.html [--lat -86 -79] [--lon -165 -115] [--vexag 40] [--step 1]
-        [--ambient 0.1] [--light-elev 0.15] [--hillshade Z] [--sun-alt 25] [--box X0 X1 Y0 Y1]
+        [--ambient 0.1] [--light-elev 0.15] [--hillshade Z] [--sun-alt 25]
+        [--vel SPEED.tif [--vel-max 1000]]   (a toggled speed overlay, e.g. the ITS_LIVE Antarctic speed mosaic) [--box X0 X1 Y0 Y1]
 
 REMA.tif: a REMA v2 mosaic GeoTIFF in Antarctic polar stereographic coordinates (EPSG:3031, metres), e.g. the 1 km
 mosaic. The box: --lat/--lon (degrees; default the Siple Coast ice streams and their catchments, about 79-86 S,
@@ -39,8 +40,9 @@ def ps_xy(lat, lon):
     return rho * np.sin(lam), rho * np.cos(lam)
 
 
-def read_tif(path):
-    """elevation array, x of the columns, y of the rows (m, pixel centres), nodata"""
+def read_tif(path, res=None):
+    """elevation array, x of the columns, y of the rows (m, pixel centres), nodata. res (m): with tifffile, the coarsest
+    overview level of a cloud-optimised GeoTIFF whose pixels are still <= res (a 240 m velocity mosaic read at ~2 km)"""
     try:
         import rasterio
         with rasterio.open(path) as r:
@@ -66,17 +68,64 @@ def read_tif(path):
     import tifffile
     with tifffile.TiffFile(path) as tf:
         pg = tf.pages[0]
-        z = pg.asarray().astype(float)
         tags = pg.tags
         sc = tags["ModelPixelScaleTag"].value
         tp = tags["ModelTiepointTag"].value
         nod = tags["GDAL_NODATA"].value if "GDAL_NODATA" in tags else None
+        levels = tf.series[0].levels
+        H0, W0 = levels[0].shape[-2:]
+        pick = 0
+        if res:
+            for k, lv in enumerate(levels):
+                if sc[0] * W0 / lv.shape[-1] <= res:
+                    pick = k
+        lv = levels[pick]
+        z = lv.asarray().astype(float)
+        while z.ndim > 2:
+            z = z[0]
+        fx, fy = W0 / z.shape[1], H0 / z.shape[0]
+        if pick:
+            print(f"  {path}: overview level {pick}, {sc[0] * fx:.0f} m pixels ({z.shape[1]} x {z.shape[0]})")
     nod = float(str(nod).strip("\x00 ")) if nod not in (None, "") else None
     x0 = tp[3] - tp[0] * sc[0]
     y0 = tp[4] + tp[1] * sc[1]
-    x = x0 + sc[0] * (np.arange(z.shape[1]) + 0.5)
-    y = y0 - sc[1] * (np.arange(z.shape[0]) + 0.5)
+    x = x0 + sc[0] * fx * (np.arange(z.shape[1]) + 0.5)
+    y = y0 - sc[1] * fy * (np.arange(z.shape[0]) + 0.5)
     return z, x, y, nod
+
+
+def bilinear(V, vx, vy, X, Y):
+    """V on the regular grid (rows vy, columns vx; either order) at the points X, Y (same units); nan outside"""
+    if vx[1] < vx[0]:
+        vx, V = vx[::-1], V[:, ::-1]
+    if vy[1] < vy[0]:
+        vy, V = vy[::-1], V[::-1]
+    fx = (X - vx[0]) / (vx[1] - vx[0])
+    fy = (Y - vy[0]) / (vy[1] - vy[0])
+    i = np.clip(np.floor(fx).astype(int), 0, len(vx) - 2)
+    j = np.clip(np.floor(fy).astype(int), 0, len(vy) - 2)
+    tx, ty = np.clip(fx - i, 0, 1), np.clip(fy - j, 0, 1)
+    out = ((1 - tx) * (1 - ty) * V[j, i] + tx * (1 - ty) * V[j, i + 1] + (1 - tx) * ty * V[j + 1, i]
+           + tx * ty * V[j + 1, i + 1])
+    out[(fx < 0) | (fx > len(vx) - 1) | (fy < 0) | (fy > len(vy) - 1)] = np.nan
+    return out
+
+
+def add_speed_overlay(fig, X, Y, Z, S, vmin, vmax, lift):
+    """a second surface just above Z coloured by log10 speed (semi-transparent, hidden at first) and a button that
+    switches it on and off"""
+    import plotly.graph_objects as go
+    L = np.log10(np.clip(S, vmin, vmax))
+    ticks = [v for v in (1, 3, 10, 30, 100, 300, 1000, 3000) if vmin <= v <= vmax]
+    fig.add_trace(go.Surface(
+        x=X, y=Y, z=Z + lift, surfacecolor=L, colorscale="Turbo", cmin=np.log10(vmin), cmax=np.log10(vmax),
+        opacity=0.55, visible=False, showscale=True, name="speed",
+        colorbar=dict(title="speed (m/yr)", tickvals=np.log10(ticks).tolist(), ticktext=[f"{v:g}" for v in ticks]),
+        lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0), customdata=S,
+        hovertemplate="speed %{customdata:.0f} m/yr<extra></extra>"))
+    fig.update_layout(updatemenus=[dict(type="buttons", direction="left", x=0.0, y=1.06, xanchor="left", buttons=[
+        dict(label="shading only", method="restyle", args=[{"visible": [True, False]}]),
+        dict(label="speed overlay", method="restyle", args=[{"visible": [True, True]}])])])
 
 
 def hillshade(Z, dx, zf, alt_deg, az_deg=315.0):
@@ -101,6 +150,8 @@ def main():
     vexag = opt(a, "--vexag", default=40.0)
     step = opt(a, "--step", conv=int, default=1)
     amb = opt(a, "--ambient", default=0.1)
+    vel = opt(a, "--vel", conv=str)             # --vel SPEED.tif: a speed mosaic (m/yr, EPSG:3031), the toggled overlay
+    vmax = opt(a, "--vel-max", default=1000.0)
     hs = opt(a, "--hillshade", default=None)    # --hillshade Z: grey = a hillshade of the surface (z exaggerated Z x in it), baked in
     hs_alt = opt(a, "--sun-alt", default=25.0)  # the hillshade's sun altitude (degrees; lower: stronger relief)
     elev = opt(a, "--light-elev", default=0.15)
@@ -141,6 +192,14 @@ def main():
         lighting=(dict(ambient=0.8, diffuse=0.3, specular=0.0, roughness=1.0, fresnel=0.0) if hs else
                   dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05)),
         lightposition=dict(x=-1e5, y=1e5, z=elev * 1.414e5)))
+    if vel:
+        dxg = float(abs(x[ix][1] - x[ix][0])) if len(ix) > 1 else 1000.0
+        V, vxg, vyg, vnod = read_tif(vel, res=dxg)
+        V[~np.isfinite(V) | (V < 0) | ((V == vnod) if vnod is not None else False)] = np.nan
+        S = bilinear(V, vxg, vyg, X * 1e3, Y * 1e3)
+        S[~np.isfinite(Z)] = np.nan
+        add_speed_overlay(fig, X, Y, Z, S, 1.0, vmax, lift=0.004 * zr * 40 / vexag + 5)
+        print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle button)")
     fig.update_layout(
         title=f"REMA surface elevation ({vexag:g}x vertical), polar stereographic x {x0 / 1e3:.0f}..{x1 / 1e3:.0f}, "
               f"y {y0 / 1e3:.0f}..{y1 / 1e3:.0f} km",

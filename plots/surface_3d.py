@@ -2,12 +2,14 @@
 """The ice surface of a 3D strip as a shaded grey 3D model (plotly, one HTML page; never opens a browser).
 
     python3 plots/surface_3d.py STATE.npz|FRAMES.npz OUT.html [--vexag 20] [--res 0.5] [--frame -1] [--tile 1]
-        [--ambient 0.35] [--light-elev 0.4] [--hillshade Z] [--sun-alt 25]   (stronger shading: --ambient 0.1 --light-elev 0.15)
+        [--ambient 0.35] [--light-elev 0.4] [--hillshade Z] [--sun-alt 25] [--vel-max V]   (stronger shading: --ambient 0.1 --light-elev 0.15)
 
 STATE.npz: a full state (e.g. <work>/<mesh>_start.npz); FRAMES.npz: a pack of plots/job_frames.py (--frame: which
 frame, default the last). The surface Zs is interpolated linearly onto a regular grid of --res km (0.5) and drawn as one
 uniform grey surface lit from the north-west (the shading alone shows the relief), z exaggerated --vexag times (20)
 against x and y.
+The surface speed (from the state's velocity) as a semi-transparent colour overlay, switched on and off with a
+button (log scale up to --vel-max, default the largest speed).
 --hillshade Z: the grey is a hillshade baked into the surface (z exaggerated Z times in it, sun from the NW at
 --sun-alt degrees): much stronger relief than the 3D lighting alone. --tile N: the periodic strip drawn N times side by side in y.
 """
@@ -48,6 +50,7 @@ def main():
     res = opt(a, "--res", default=0.5)
     frame = opt(a, "--frame", conv=int, default=-1)
     tile = opt(a, "--tile", conv=int, default=1)
+    vmax = opt(a, "--vel-max", default=None)    # the speed overlay's top (m/yr; default the largest speed)
     amb = opt(a, "--ambient", default=0.35)     # lower: stronger shading (0.35 soft, 0.1 strong)
     hs = opt(a, "--hillshade", default=None)    # --hillshade Z: grey = a hillshade of the surface (z exaggerated Z x in it), baked in
     hs_alt = opt(a, "--sun-alt", default=25.0)  # the hillshade's sun altitude (degrees; lower: stronger relief)
@@ -69,10 +72,18 @@ def main():
     gy = np.arange(y.min(), y.max() + 1e-9, res)
     X, Y = np.meshgrid(gx, gy)
     Z = LinearNDInterpolator(np.c_[x, y], z)(X, Y)
+    S = None
+    if "top_vx" in d and "top_vy" in d:                # the surface speed, for the toggled overlay
+        sp = np.hypot(np.asarray(d["top_vx"][frame], float), np.asarray(d["top_vy"][frame], float))
+        S = LinearNDInterpolator(np.c_[x, y], sp)(X, Y)
+    else:
+        print("  no surface velocity in this file: no speed overlay")
     if tile > 1:
         Y = np.vstack([Y + k * W for k in range(tile)])
         X = np.vstack([X] * tile)
         Z = np.vstack([Z] * tile)
+        if S is not None:
+            S = np.vstack([S] * tile)
     import plotly.graph_objects as go
     if hs:
         C = hillshade(Z, res*1e3, hs, hs_alt)
@@ -89,6 +100,11 @@ def main():
         lighting=(dict(ambient=0.8, diffuse=0.3, specular=0.0, roughness=1.0, fresnel=0.0) if hs else
                   dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05)),
         lightposition=dict(x=-1e5, y=1e5, z=elev * 1.414e5)))
+    if S is not None:
+        from rema_3d import add_speed_overlay
+        top = vmax or float(np.nanmax(S))
+        add_speed_overlay(fig, X, Y, Z, S, max(0.1, top / 1000), top, lift=0.004 * zr * 40 / vexag + 2)
+        print(f"  speed overlay: surface speed {np.nanmin(S):.2f} .. {np.nanmax(S):.1f} m/yr (toggle button)")
     fig.update_layout(
         title=f"ice surface, t {t:.6g} yr ({vexag:g}x vertical)",
         scene=dict(xaxis_title="x (km)", yaxis_title="y (km)", zaxis_title="Zs (m)",
