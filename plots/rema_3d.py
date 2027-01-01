@@ -4,7 +4,8 @@ plots/surface_3d.py (plotly, one HTML page; never opens a browser).
 
     python3 plots/rema_3d.py REMA.tif OUT.html [--lat -86 -79] [--lon -165 -115] [--vexag 40] [--step 1]
         [--ambient 0.1] [--light-elev 0.15] [--hillshade Z] [--sun-alt 25]
-        [--vel SPEED.tif [--vel-max 1000]]   (a toggled speed overlay, e.g. the ITS_LIVE Antarctic speed mosaic) [--box X0 X1 Y0 Y1]
+        [--vel SPEED.tif [--vel-max 1000]]   (a toggled speed overlay, e.g. the ITS_LIVE Antarctic speed mosaic; a URL works:
+        only the overview level needed is fetched, by HTTP range requests) [--box X0 X1 Y0 Y1]
 
 REMA.tif: a REMA v2 mosaic GeoTIFF in Antarctic polar stereographic coordinates (EPSG:3031, metres), e.g. the 1 km
 mosaic. The box: --lat/--lon (degrees; default the Siple Coast ice streams and their catchments, about 79-86 S,
@@ -40,10 +41,72 @@ def ps_xy(lat, lon):
     return rho * np.sin(lam), rho * np.cos(lam)
 
 
+class HTTPRangeFile:
+    """a read-only, seekable file over HTTP range requests (blocks of 1 MiB cached), so tifffile reads only the
+    header and the tiles it needs of a remote cloud-optimised GeoTIFF: an overview level of a 5 GB mosaic is a few
+    tens of MB"""
+    BLOCK = 1 << 20
+
+    def __init__(self, url):
+        import urllib.request
+        self.url, self.pos, self.cache, self.fetched = url, 0, {}, 0
+        req = urllib.request.Request(url, method="HEAD")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            self.size = int(r.headers["Content-Length"])
+        self.name = url
+
+    def _block(self, k):
+        if k not in self.cache:
+            import urllib.request
+            a, b = k * self.BLOCK, min(self.size, (k + 1) * self.BLOCK) - 1
+            req = urllib.request.Request(self.url, headers={"Range": f"bytes={a}-{b}"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                if r.status != 206:
+                    raise OSError(f"{self.url}: the server ignores range requests (HTTP {r.status}): download the file")
+                self.cache[k] = r.read()
+            self.fetched += len(self.cache[k])
+        return self.cache[k]
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self.size - self.pos
+        n = max(0, min(n, self.size - self.pos))
+        out = bytearray()
+        while len(out) < n:
+            k, off = divmod(self.pos + len(out), self.BLOCK)
+            out += self._block(k)[off:off + n - len(out)]
+        self.pos += n
+        return bytes(out)
+
+    def readinto(self, b):
+        data = self.read(len(b))
+        b[:len(data)] = data
+        return len(data)
+
+    def seek(self, off, whence=0):
+        self.pos = off if whence == 0 else (self.pos + off if whence == 1 else self.size + off)
+        return self.pos
+
+    def tell(self):
+        return self.pos
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def close(self):
+        pass
+
+
 def read_tif(path, res=None):
     """elevation array, x of the columns, y of the rows (m, pixel centres), nodata. res (m): with tifffile, the coarsest
     overview level of a cloud-optimised GeoTIFF whose pixels are still <= res (a 240 m velocity mosaic read at ~2 km)"""
+    remote = path.startswith(("http://", "https://"))
     try:
+        if remote:
+            raise ImportError
         import rasterio
         with rasterio.open(path) as r:
             z = r.read(1).astype(float)
@@ -55,6 +118,8 @@ def read_tif(path, res=None):
     except ImportError:
         pass
     try:
+        if remote:
+            raise ImportError
         from osgeo import gdal
         ds = gdal.Open(path)
         b = ds.GetRasterBand(1)
@@ -66,7 +131,8 @@ def read_tif(path, res=None):
     except ImportError:
         pass
     import tifffile
-    with tifffile.TiffFile(path) as tf:
+    src = HTTPRangeFile(path) if remote else path
+    with tifffile.TiffFile(src) as tf:
         pg = tf.pages[0]
         tags = pg.tags
         sc = tags["ModelPixelScaleTag"].value
@@ -86,6 +152,8 @@ def read_tif(path, res=None):
         fx, fy = W0 / z.shape[1], H0 / z.shape[0]
         if pick:
             print(f"  {path}: overview level {pick}, {sc[0] * fx:.0f} m pixels ({z.shape[1]} x {z.shape[0]})")
+        if remote:
+            print(f"  fetched {src.fetched / 1e6:.1f} MB of {src.size / 1e6:.0f} MB")
     nod = float(str(nod).strip("\x00 ")) if nod not in (None, "") else None
     x0 = tp[3] - tp[0] * sc[0]
     y0 = tp[4] + tp[1] * sc[1]
