@@ -100,10 +100,11 @@ def main():
         lighting=(dict(ambient=0.8, diffuse=0.3, specular=0.0, roughness=1.0, fresnel=0.0) if hs else
                   dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05)),
         lightposition=dict(x=-1e5, y=1e5, z=elev * 1.414e5)))
+    post = None
     if S is not None:
         from rema_3d import add_speed_overlay
         top = vmax or float(np.nanmax(S))
-        add_speed_overlay(fig, X, Y, Z, S, max(0.1, top / 1000), top, lift=0.004 * zr * 40 / vexag + 2)
+        post = add_speed_overlay(fig, S, C, hs, max(0.1, top / 1000), top)
         print(f"  speed overlay: surface speed {np.nanmin(S):.2f} .. {np.nanmax(S):.1f} m/yr (toggle button)")
     fig.update_layout(
         title=f"ice surface, t {t:.6g} yr ({vexag:g}x vertical)",
@@ -111,7 +112,7 @@ def main():
                    aspectmode="manual", aspectratio=dict(x=1, y=yr / xr, z=vexag * zr / 1e3 / xr),
                    camera=dict(eye=dict(x=-0.6, y=-1.4, z=0.6))),
         height=800, margin=dict(l=0, r=0, t=40, b=0))
-    fig.write_html(out, include_plotlyjs="cdn", auto_open=False)
+    fig.write_html(out, include_plotlyjs="cdn", auto_open=False, post_script=post)
     print(f"{out}: t {t:.6g} yr, grid {len(gx)} x {len(gy)} at {res:g} km, Zs {np.nanmin(Z):.0f} .. {np.nanmax(Z):.0f} m, "
           f"{vexag:g}x vertical")
 

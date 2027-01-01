@@ -179,21 +179,59 @@ def bilinear(V, vx, vy, X, Y):
     return out
 
 
-def add_speed_overlay(fig, X, Y, Z, S, vmin, vmax, lift):
-    """a second surface just above Z coloured by log10 speed (semi-transparent, hidden at first) and a button that
-    switches it on and off"""
+def add_speed_overlay(fig, S, C, hs, vmin, vmax, nS=32, nH=10):
+    """the speed as colour on the SAME surface (no second surface: two coincident surfaces z-fight into moire
+    stripes), toggled by two HTML buttons. The colour of each point: the Turbo colour of its log speed (nS bins) times
+    its hillshade C (nH levels; flat = 1) when hs, one discrete colour scale of nS x nH entries. Returns the page's
+    post_script (the buttons and the switch); the colour bar is a tiny invisible marker trace shown with the speed."""
+    import json
+    import plotly.colors as pc
     import plotly.graph_objects as go
-    L = np.log10(np.clip(S, vmin, vmax))
-    ticks = [v for v in (1, 3, 10, 30, 100, 300, 1000, 3000) if vmin <= v <= vmax]
-    fig.add_trace(go.Surface(
-        x=X, y=Y, z=Z + lift, surfacecolor=L, colorscale="Turbo", cmin=np.log10(vmin), cmax=np.log10(vmax),
-        opacity=0.55, visible=False, showscale=True, name="speed",
-        colorbar=dict(title="speed (m/yr)", tickvals=np.log10(ticks).tolist(), ticktext=[f"{v:g}" for v in ticks]),
-        lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0), customdata=S,
-        hovertemplate="speed %{customdata:.0f} m/yr<extra></extra>"))
-    fig.update_layout(updatemenus=[dict(type="buttons", direction="left", x=0.0, y=1.06, xanchor="left", buttons=[
-        dict(label="shading only", method="restyle", args=[{"visible": [True, False]}]),
-        dict(label="speed overlay", method="restyle", args=[{"visible": [True, True]}])])])
+    L = (np.log10(np.clip(S, vmin, vmax)) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin))
+    si = np.clip((L * nS).astype(int), 0, nS - 1)
+    if hs:
+        sh = np.clip(C / 1.6, 0, 1)                           # 0 .. 1 (flat ground 0.625)
+        hi = np.clip((sh * nH).astype(int), 0, nH - 1)
+    else:
+        hi = np.full(si.shape, nH - 1)
+    idx = (si * nH + hi).astype(float) + 0.5
+    idx[~np.isfinite(S)] = np.nan
+    N = nS * nH
+    base = pc.sample_colorscale("Turbo", [(k + 0.5) / nS for k in range(nS)])
+    stops = []
+    for k in range(nS):
+        r, g, b = (float(v) for v in base[k][base[k].index("(") + 1:-1].split(","))
+        for h in range(nH):
+            f = (0.35 + 0.65 * (h + 0.5) / nH / 0.625) if hs else 1.0      # flat ground ~1, shaded down to 0.35
+            col = f"rgb({min(255, r * f):.0f},{min(255, g * f):.0f},{min(255, b * f):.0f})"
+            q = k * nH + h
+            stops += [[q / N, col], [(q + 1) / N, col]]
+    ticks = [v for v in (0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000) if vmin <= v <= vmax]
+    lv = [(np.log10(v) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin)) for v in ticks]
+    fig.add_trace(go.Scatter3d(x=[None], y=[None], z=[None], mode="markers", visible=False, showlegend=False,
+                               hoverinfo="skip", marker=dict(size=0.1, color=[0], cmin=0, cmax=1, colorscale="Turbo",
+                               showscale=True, colorbar=dict(title="speed (m/yr)", tickvals=lv,
+                                                             ticktext=[f"{v:g}" for v in ticks]))))
+    fig.data[0].customdata = np.where(np.isfinite(S), np.round(S, 1), np.nan)
+    fig.data[0].hovertemplate = "x %{x:.0f} km<br>y %{y:.0f} km<br>z %{z:.0f} m<br>speed %{customdata:.0f} m/yr<extra></extra>"
+    js_idx = json.dumps(np.where(np.isfinite(idx), idx, None).tolist(), separators=(",", ":"))
+    return ("""
+var gd = document.getElementById('{plot_id}');
+var grey = {sc: gd.data[0].surfacecolor, cs: gd.data[0].colorscale, cmin: gd.data[0].cmin, cmax: gd.data[0].cmax};
+var spd = {sc: %s, cs: %s, cmin: 0, cmax: %d};
+function essShow(m) {
+  var d = m ? spd : grey;
+  Plotly.restyle(gd, {surfacecolor: [d.sc], colorscale: [d.cs], cmin: [d.cmin], cmax: [d.cmax]}, [0]);
+  Plotly.restyle(gd, {visible: [m]}, [1]);
+}
+var bar = document.createElement('div');
+bar.style = 'position:absolute;top:4px;left:8px;z-index:10';
+[['shading only', false], ['speed overlay', true]].forEach(function (b) {
+  var e = document.createElement('button'); e.textContent = b[0]; e.style = 'margin-right:6px;font-size:14px';
+  e.onclick = function () { essShow(b[1]); }; bar.appendChild(e);
+});
+gd.parentNode.style.position = 'relative'; gd.parentNode.insertBefore(bar, gd);
+""" % (js_idx, json.dumps(stops), N))
 
 
 def hillshade(Z, dx, zf, alt_deg, az_deg=315.0):
@@ -260,21 +298,24 @@ def main():
         lighting=(dict(ambient=0.8, diffuse=0.3, specular=0.0, roughness=1.0, fresnel=0.0) if hs else
                   dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05)),
         lightposition=dict(x=-1e5, y=1e5, z=elev * 1.414e5)))
+    post = None
     if vel:
         dxg = float(abs(x[ix][1] - x[ix][0])) if len(ix) > 1 else 1000.0
         V, vxg, vyg, vnod = read_tif(vel, res=dxg)
-        V[~np.isfinite(V) | (V < 0) | ((V == vnod) if vnod is not None else False)] = np.nan
+        # no data: the file's nodata value, negatives, and implausibly large values (> 20 km/yr: fill values such as
+        # 32767 in the polar hole of the satellite coverage, which showed as a red disc)
+        V[~np.isfinite(V) | (V < 0) | (V > 2e4) | ((V == vnod) if vnod is not None else False)] = np.nan
         S = bilinear(V, vxg, vyg, X * 1e3, Y * 1e3)
         S[~np.isfinite(Z)] = np.nan
-        add_speed_overlay(fig, X, Y, Z, S, 1.0, vmax, lift=0.004 * zr * 40 / vexag + 5)
-        print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle button)")
+        post = add_speed_overlay(fig, S, C, hs, 1.0, vmax)
+        print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle buttons; no-data above the 20 km/yr cut: {int(np.sum(~np.isfinite(S) & np.isfinite(Z)))} points)")
     fig.update_layout(
         title=f"REMA surface elevation ({vexag:g}x vertical), polar stereographic x {x0 / 1e3:.0f}..{x1 / 1e3:.0f}, "
               f"y {y0 / 1e3:.0f}..{y1 / 1e3:.0f} km",
         scene=dict(xaxis_title="x (km)", yaxis_title="y (km)", zaxis_title="z (m)", aspectmode="manual",
                    aspectratio=dict(x=1, y=yr / xr, z=vexag * zr / 1e3 / xr)),
         height=850, margin=dict(l=0, r=0, t=40, b=0))
-    fig.write_html(out, include_plotlyjs="cdn", auto_open=False)
+    fig.write_html(out, include_plotlyjs="cdn", auto_open=False, post_script=post)
     print(f"{out}: {len(ix)} x {len(iy)} pixels, z {np.nanmin(Z):.0f} .. {np.nanmax(Z):.0f} m, {vexag:g}x vertical")
 
 
