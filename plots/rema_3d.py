@@ -4,7 +4,7 @@ plots/surface_3d.py (plotly, one HTML page; never opens a browser).
 
     python3 plots/rema_3d.py REMA.tif OUT.html [--lat -86 -79] [--lon -165 -115] [--vexag 40] [--step 1]
         [--ambient 0.1] [--light-elev 0.15] [--hillshade Z] [--sun-alt 25]
-        [--vel SPEED.tif [--vel-max 1000]]   (a toggled speed overlay, e.g. the ITS_LIVE Antarctic speed mosaic; a URL works:
+        [--vel SPEED.tif [--vel-fill OTHER] [--vel-max 1000]]   (a toggled speed overlay, e.g. the ITS_LIVE Antarctic speed mosaic; a URL works:
         only the overview level needed is fetched, by HTTP range requests) [--box X0 X1 Y0 Y1]
 
 REMA.tif: a REMA v2 mosaic GeoTIFF in Antarctic polar stereographic coordinates (EPSG:3031, metres), e.g. the 1 km
@@ -236,6 +236,34 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
     return None
 
 
+def read_speed(path, res, X, Y):
+    """the speed (m/yr) of a velocity product at the points X, Y (m, EPSG:3031), nan where it has none: a speed
+    GeoTIFF (e.g. ITS_LIVE ..._v.tif, a URL too), or a NetCDF with VX, VY (e.g. MEaSUREs NSIDC-0484
+    antarctica_ice_velocity_450m_v2.nc, read with h5py, thinned to about res)"""
+    if path.endswith((".nc", ".nc4", ".h5")):
+        import h5py
+        with h5py.File(path, "r") as f:
+            names = {k.lower(): k for k in f.keys()}
+            xv, yv = f[names["x"]][:], f[names["y"]][:]
+            st = max(1, int(round(res / abs(xv[1] - xv[0]))))
+            vx = f[names["vx"]][::st, ::st].astype(float)
+            vy = f[names["vy"]][::st, ::st].astype(float)
+            fv = [f[names[n]].attrs.get("_FillValue") for n in ("vx", "vy")]
+        for a_, fv_ in ((vx, fv[0]), (vy, fv[1])):
+            if fv_ is not None:
+                a_[a_ == np.asarray(fv_).ravel()[0]] = np.nan
+        V = np.hypot(vx, vy)
+        vxg, vyg = xv[::st], yv[::st]
+        vnod = None
+        print(f"  {path}: VX, VY every {st} pixels ({abs(xv[1] - xv[0]) * st:.0f} m)")
+    else:
+        V, vxg, vyg, vnod = read_tif(path, res=res)
+    # no data: the file's nodata value, negatives, zeros, and implausibly large values (> 20 km/yr: fill values such as
+    # 32767 in the polar hole of the satellite coverage, which showed as a red disc)
+    V[~np.isfinite(V) | (V <= 0) | (V > 2e4) | ((V == vnod) if vnod is not None else False)] = np.nan
+    return bilinear(V, vxg, vyg, X, Y)
+
+
 def hillshade(Z, dx, zf, alt_deg, az_deg=315.0):
     """a hillshade (0 dark .. 1 lit) of the grid Z (m) with spacing dx (m), z exaggerated zf times, sun at azimuth
     az_deg (clockwise from +y) and altitude alt_deg"""
@@ -259,6 +287,7 @@ def main():
     step = opt(a, "--step", conv=int, default=1)
     amb = opt(a, "--ambient", default=0.1)
     vel = opt(a, "--vel", conv=str)             # --vel SPEED.tif: a speed mosaic (m/yr, EPSG:3031), the toggled overlay
+    vel_fill = opt(a, "--vel-fill", conv=str)   # --vel-fill F: a second velocity product where the first has no data
     vmax = opt(a, "--vel-max", default=1000.0)
     hs = opt(a, "--hillshade", default=None)    # --hillshade Z: grey = a hillshade of the surface (z exaggerated Z x in it), baked in
     hs_alt = opt(a, "--sun-alt", default=25.0)  # the hillshade's sun altitude (degrees; lower: stronger relief)
@@ -303,11 +332,12 @@ def main():
     post = None
     if vel:
         dxg = float(abs(x[ix][1] - x[ix][0])) if len(ix) > 1 else 1000.0
-        V, vxg, vyg, vnod = read_tif(vel, res=dxg)
-        # no data: the file's nodata value, negatives, and implausibly large values (> 20 km/yr: fill values such as
-        # 32767 in the polar hole of the satellite coverage, which showed as a red disc)
-        V[~np.isfinite(V) | (V < 0) | (V > 2e4) | ((V == vnod) if vnod is not None else False)] = np.nan
-        S = bilinear(V, vxg, vyg, X * 1e3, Y * 1e3)
+        S = read_speed(vel, dxg, X * 1e3, Y * 1e3)
+        if vel_fill:
+            gap = ~np.isfinite(S) & np.isfinite(Z)
+            S2 = read_speed(vel_fill, dxg, X * 1e3, Y * 1e3)
+            S = np.where(np.isfinite(S), S, S2)
+            print(f"  {vel_fill}: filled {int(np.sum(gap & np.isfinite(S)))} of {int(gap.sum())} points without speed")
         S[~np.isfinite(Z)] = np.nan
         post = add_speed_overlay(fig, X, Y, Z, S, C, hs, 1.0, vmax)
         print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle buttons; no-data above the 20 km/yr cut: {int(np.sum(~np.isfinite(S) & np.isfinite(Z)))} points)")
