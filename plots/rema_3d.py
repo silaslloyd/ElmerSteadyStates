@@ -128,14 +128,15 @@ def main():
     import plotly.graph_objects as go
     if hs:
         C = hillshade(Z, float(abs(x[ix][1]-x[ix][0])), hs, hs_alt)
-        CS = "gray"
+        C = np.clip(C / np.sin(np.radians(hs_alt)), 0, 1.6)   # flat ground = 1: light grey, not the raw (dark) value
+        CS = [[0, "rgb(70,70,70)"], [1 / 1.6, "rgb(215,215,215)"], [1, "rgb(255,255,255)"]]
     else:
         C = np.zeros_like(Z)
         CS = [[0, "rgb(200,200,200)"], [1, "rgb(200,200,200)"]]
     zr = np.nanmax(Z) - np.nanmin(Z)
     xr, yr = X.max() - X.min(), Y.max() - Y.min()
     fig = go.Figure(go.Surface(
-        x=X, y=Y, z=Z, surfacecolor=C, colorscale=CS, cmin=0, cmax=1,
+        x=X, y=Y, z=Z, surfacecolor=C, colorscale=CS, cmin=0, cmax=(1.6 if hs else 1),
         showscale=False, hovertemplate="x %{x:.0f} km<br>y %{y:.0f} km<br>z %{z:.0f} m<extra></extra>",
         lighting=(dict(ambient=0.8, diffuse=0.3, specular=0.0, roughness=1.0, fresnel=0.0) if hs else
                   dict(ambient=amb, diffuse=1.0, specular=0.1, roughness=0.7, fresnel=0.05)),
