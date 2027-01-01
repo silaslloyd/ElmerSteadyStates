@@ -47,19 +47,46 @@ class HTTPRangeFile:
     tens of MB"""
     BLOCK = 1 << 20
 
-    def __init__(self, url):
+    def __init__(self, url, token=None):
+        """token: a NASA Earthdata login token (Bearer). The data server answers with a redirect to a signed cloud
+        URL, which is then used for every range request WITHOUT the token (the cloud store refuses two kinds of
+        authentication at once); the signed URL stays valid for about an hour, long enough for one plot."""
+        import urllib.error
         import urllib.request
-        self.url, self.pos, self.cache, self.fetched = url, 0, {}, 0
-        req = urllib.request.Request(url, method="HEAD")
+        self.pos, self.cache, self.fetched, self.name = 0, {}, 0, url
+        if token:
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *a, **k):
+                    return None
+            op = urllib.request.build_opener(NoRedirect)
+            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Range": "bytes=0-0"})
+            loc = None
+            try:
+                with op.open(req, timeout=60) as r:          # no redirect: the server serves it itself
+                    loc = url
+            except urllib.error.HTTPError as e:
+                if e.code in (301, 302, 303, 307, 308):
+                    loc = e.headers["Location"]
+                else:
+                    raise OSError(f"{url}: HTTP {e.code} with the Earthdata token (expired, or not authorised for "
+                                  f"this dataset?)") from None
+            if loc is None or "urs.earthdata.nasa.gov" in loc:
+                raise OSError(f"{url}: redirected to the Earthdata login page: the token was not accepted")
+            self.headers = {} if loc != url else {"Authorization": f"Bearer {token}"}
+            url = loc
+        else:
+            self.headers = {}
+        self.url = url
+        req = urllib.request.Request(url, headers={**self.headers, "Range": "bytes=0-0"})
         with urllib.request.urlopen(req, timeout=60) as r:
-            self.size = int(r.headers["Content-Length"])
-        self.name = url
+            cr = r.headers.get("Content-Range")
+            self.size = int(cr.split("/")[-1]) if cr else int(r.headers["Content-Length"])
 
     def _block(self, k):
         if k not in self.cache:
             import urllib.request
             a, b = k * self.BLOCK, min(self.size, (k + 1) * self.BLOCK) - 1
-            req = urllib.request.Request(self.url, headers={"Range": f"bytes={a}-{b}"})
+            req = urllib.request.Request(self.url, headers={**self.headers, "Range": f"bytes={a}-{b}"})
             with urllib.request.urlopen(req, timeout=120) as r:
                 if r.status != 206:
                     raise OSError(f"{self.url}: the server ignores range requests (HTTP {r.status}): download the file")
@@ -236,26 +263,47 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
     return None
 
 
+def earthdata_token():
+    """a NASA Earthdata login token: $EDL_TOKEN, else the file ~/.edl_token (made at urs.earthdata.nasa.gov, Generate
+    Token); None if neither"""
+    import os
+    t = os.environ.get("EDL_TOKEN")
+    if not t and os.path.exists(os.path.expanduser("~/.edl_token")):
+        t = open(os.path.expanduser("~/.edl_token")).read().strip()
+    return t or None
+
+
 def read_speed(path, res, X, Y):
     """the speed (m/yr) of a velocity product at the points X, Y (m, EPSG:3031), nan where it has none: a speed
     GeoTIFF (e.g. ITS_LIVE ..._v.tif, a URL too), or a NetCDF with VX, VY (e.g. MEaSUREs NSIDC-0484
-    antarctica_ice_velocity_450m_v2.nc, read with h5py, thinned to about res)"""
+    antarctica_ice_velocity_450m_v2.nc, read with h5py, thinned to about res; an https URL too, with the Earthdata
+    token of earthdata_token(): only the plot's box is fetched)"""
     if path.endswith((".nc", ".nc4", ".h5")):
         import h5py
-        with h5py.File(path, "r") as f:
+        src = path
+        if path.startswith(("http://", "https://")):
+            src = HTTPRangeFile(path, token=earthdata_token())
+        with h5py.File(src, "r") as f:
             names = {k.lower(): k for k in f.keys()}
             xv, yv = f[names["x"]][:], f[names["y"]][:]
             st = max(1, int(round(res / abs(xv[1] - xv[0]))))
-            vx = f[names["vx"]][::st, ::st].astype(float)
-            vy = f[names["vy"]][::st, ::st].astype(float)
+            # only the box of the plot (plus a margin), every st-th pixel: a remote file is read for that part only
+            xin = np.where((xv >= np.nanmin(X) - 5 * res) & (xv <= np.nanmax(X) + 5 * res))[0]
+            yin = np.where((yv >= np.nanmin(Y) - 5 * res) & (yv <= np.nanmax(Y) + 5 * res))[0]
+            i0, i1, j0, j1 = xin.min(), xin.max() + 1, yin.min(), yin.max() + 1
+            vx = f[names["vx"]][j0:j1:st, i0:i1:st].astype(float)
+            vy = f[names["vy"]][j0:j1:st, i0:i1:st].astype(float)
             fv = [f[names[n]].attrs.get("_FillValue") for n in ("vx", "vy")]
+            chunks = f[names["vx"]].chunks
         for a_, fv_ in ((vx, fv[0]), (vy, fv[1])):
             if fv_ is not None:
                 a_[a_ == np.asarray(fv_).ravel()[0]] = np.nan
         V = np.hypot(vx, vy)
-        vxg, vyg = xv[::st], yv[::st]
+        vxg, vyg = xv[i0:i1:st], yv[j0:j1:st]
         vnod = None
-        print(f"  {path}: VX, VY every {st} pixels ({abs(xv[1] - xv[0]) * st:.0f} m)")
+        print(f"  {path}: VX, VY in the box, every {st} pixels ({abs(xv[1] - xv[0]) * st:.0f} m; chunks {chunks})")
+        if src is not path:
+            print(f"  fetched {src.fetched / 1e6:.1f} MB of {src.size / 1e6:.0f} MB")
     else:
         V, vxg, vyg, vnod = read_tif(path, res=res)
     # no data: the file's nodata value, negatives, zeros, and implausibly large values (> 20 km/yr: fill values such as
