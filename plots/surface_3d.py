@@ -104,7 +104,7 @@ def main():
     if S is not None:
         from rema_3d import add_speed_overlay
         top = vmax or float(np.nanmax(S))
-        post = add_speed_overlay(fig, S, C, hs, max(0.1, top / 1000), top)
+        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, max(0.1, top / 1000), top)
         print(f"  speed overlay: surface speed {np.nanmin(S):.2f} .. {np.nanmax(S):.1f} m/yr (toggle button)")
     fig.update_layout(
         title=f"ice surface, t {t:.6g} yr ({vexag:g}x vertical)",

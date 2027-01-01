@@ -179,59 +179,61 @@ def bilinear(V, vx, vy, X, Y):
     return out
 
 
-def add_speed_overlay(fig, S, C, hs, vmin, vmax, nS=32, nH=10):
-    """the speed as colour on the SAME surface (no second surface: two coincident surfaces z-fight into moire
-    stripes), toggled by two HTML buttons. The colour of each point: the Turbo colour of its log speed (nS bins) times
-    its hillshade C (nH levels; flat = 1) when hs, one discrete colour scale of nS x nH entries. Returns the page's
-    post_script (the buttons and the switch); the colour bar is a tiny invisible marker trace shown with the speed."""
-    import json
+def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
+    """the speed as a second, separately toggled trace: a triangle mesh on the same points, each vertex coloured with
+    the Turbo colour of its log speed times its hillshade C (exact RGB, interpolated smoothly over the triangles).
+    Only one of the two is visible at a time (buttons), so they never z-fight (the moire stripes of the first
+    version, which drew both at once), and no index colour scale is needed (the WebGL surface refuses colour scales of
+    more than 256 stops; a binned one left dark seams at the bin edges). Trace 0: the grey surface; 1: the mesh; 2: a
+    tiny marker trace carrying the speed colour bar."""
     import plotly.colors as pc
     import plotly.graph_objects as go
-    L = (np.log10(np.clip(S, vmin, vmax)) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin))
-    si = np.clip((L * nS).astype(int), 0, nS - 1)
-    if hs:
-        sh = np.clip(C / 1.6, 0, 1)                           # 0 .. 1 (flat ground 0.625)
-        hi = np.clip((sh * nH).astype(int), 0, nH - 1)
+    ny, nx = Z.shape
+    L = (np.log10(np.clip(np.where(np.isfinite(S), S, vmin), vmin, vmax)) - np.log10(vmin)) / \
+        (np.log10(vmax) - np.log10(vmin))
+    lut = np.array([[float(v) for v in c[c.index("(") + 1:-1].split(",")]
+                    for c in pc.sample_colorscale("Turbo", list(np.linspace(0, 1, 256)))])
+    rgb = lut[np.clip((L * 255).round().astype(int), 0, 255)]
+    if hs:                                                   # flat ground (C = 1) keeps the colour; shaded down to 0.35
+        f = np.clip(0.35 + 0.65 * np.clip(C, 0, 1.6), 0.35, 1.3)
     else:
-        hi = np.full(si.shape, nH - 1)
-    idx = (si * nH + hi).astype(float) + 0.5
-    idx[~np.isfinite(S)] = np.nan
-    N = nS * nH
-    base = pc.sample_colorscale("Turbo", [(k + 0.5) / nS for k in range(nS)])
-    stops = []
-    for k in range(nS):
-        r, g, b = (float(v) for v in base[k][base[k].index("(") + 1:-1].split(","))
-        for h in range(nH):
-            f = (0.35 + 0.65 * (h + 0.5) / nH / 0.625) if hs else 1.0      # flat ground ~1, shaded down to 0.35
-            col = f"rgb({min(255, r * f):.0f},{min(255, g * f):.0f},{min(255, b * f):.0f})"
-            q = k * nH + h
-            stops += [[q / N, col], [(q + 1) / N, col]]
+        f = np.ones_like(Z)
+    rgb = np.clip(rgb * f[..., None], 0, 255)
+    nodata = ~np.isfinite(S)                                 # no speed: the plain grey of the hillshade
+    g = 215 * (np.clip(C, 0, 1.6) if hs else np.ones_like(Z))
+    rgb[nodata] = np.clip(g[nodata], 70, 255)[:, None]
+    ok = np.isfinite(Z)
+    k = np.arange(ny * nx).reshape(ny, nx)
+    a, b, c_, d = k[:-1, :-1].ravel(), k[:-1, 1:].ravel(), k[1:, :-1].ravel(), k[1:, 1:].ravel()
+    okf = ok.ravel()
+    t1 = okf[a] & okf[b] & okf[c_]
+    t2 = okf[b] & okf[d] & okf[c_]
+    I = np.r_[a[t1], b[t2]]
+    J = np.r_[b[t1], d[t2]]
+    K = np.r_[c_[t1], c_[t2]]
+    used = np.zeros(ny * nx, bool)
+    used[I] = used[J] = used[K] = True
+    new = -np.ones(ny * nx, int)
+    new[used] = np.arange(used.sum())
+    col = [f"rgb({r:.0f},{gg:.0f},{bb:.0f})" for r, gg, bb in rgb.reshape(-1, 3)[used]]
+    fig.add_trace(go.Mesh3d(
+        x=X.ravel()[used].astype(np.float32), y=Y.ravel()[used].astype(np.float32),
+        z=Z.ravel()[used].astype(np.float32), i=new[I].astype(np.int32), j=new[J].astype(np.int32),
+        k=new[K].astype(np.int32), vertexcolor=col,
+        visible=False, flatshading=False, name="speed", showscale=False,
+        lighting=dict(ambient=0.8, diffuse=0.3, specular=0.0, roughness=1.0, fresnel=0.0),
+        customdata=np.round(np.where(np.isfinite(S), S, -1)).ravel()[used].astype(np.float32),
+        hovertemplate="x %{x:.0f} km<br>y %{y:.0f} km<br>z %{z:.0f} m<br>speed %{customdata:.0f} m/yr<extra></extra>"))
     ticks = [v for v in (0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000) if vmin <= v <= vmax]
     lv = [(np.log10(v) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin)) for v in ticks]
     fig.add_trace(go.Scatter3d(x=[None], y=[None], z=[None], mode="markers", visible=False, showlegend=False,
                                hoverinfo="skip", marker=dict(size=0.1, color=[0], cmin=0, cmax=1, colorscale="Turbo",
                                showscale=True, colorbar=dict(title="speed (m/yr)", tickvals=lv,
                                                              ticktext=[f"{v:g}" for v in ticks]))))
-    fig.data[0].customdata = np.where(np.isfinite(S), np.round(S, 1), np.nan)
-    fig.data[0].hovertemplate = "x %{x:.0f} km<br>y %{y:.0f} km<br>z %{z:.0f} m<br>speed %{customdata:.0f} m/yr<extra></extra>"
-    js_idx = json.dumps(np.where(np.isfinite(idx), idx, None).tolist(), separators=(",", ":"))
-    return ("""
-var gd = document.getElementById('{plot_id}');
-var grey = {sc: gd.data[0].surfacecolor, cs: gd.data[0].colorscale, cmin: gd.data[0].cmin, cmax: gd.data[0].cmax};
-var spd = {sc: %s, cs: %s, cmin: 0, cmax: %d};
-function essShow(m) {
-  var d = m ? spd : grey;
-  Plotly.restyle(gd, {surfacecolor: [d.sc], colorscale: [d.cs], cmin: [d.cmin], cmax: [d.cmax]}, [0]);
-  Plotly.restyle(gd, {visible: [m]}, [1]);
-}
-var bar = document.createElement('div');
-bar.style = 'position:absolute;top:4px;left:8px;z-index:10';
-[['shading only', false], ['speed overlay', true]].forEach(function (b) {
-  var e = document.createElement('button'); e.textContent = b[0]; e.style = 'margin-right:6px;font-size:14px';
-  e.onclick = function () { essShow(b[1]); }; bar.appendChild(e);
-});
-gd.parentNode.style.position = 'relative'; gd.parentNode.insertBefore(bar, gd);
-""" % (js_idx, json.dumps(stops), N))
+    fig.update_layout(updatemenus=[dict(type="buttons", direction="left", x=0.0, y=1.06, xanchor="left", buttons=[
+        dict(label="shading only", method="restyle", args=[{"visible": [True, False, False]}]),
+        dict(label="speed overlay", method="restyle", args=[{"visible": [False, True, True]}])])])
+    return None
 
 
 def hillshade(Z, dx, zf, alt_deg, az_deg=315.0):
@@ -307,7 +309,7 @@ def main():
         V[~np.isfinite(V) | (V < 0) | (V > 2e4) | ((V == vnod) if vnod is not None else False)] = np.nan
         S = bilinear(V, vxg, vyg, X * 1e3, Y * 1e3)
         S[~np.isfinite(Z)] = np.nan
-        post = add_speed_overlay(fig, S, C, hs, 1.0, vmax)
+        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, 1.0, vmax)
         print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle buttons; no-data above the 20 km/yr cut: {int(np.sum(~np.isfinite(S) & np.isfinite(Z)))} points)")
     fig.update_layout(
         title=f"REMA surface elevation ({vexag:g}x vertical), polar stereographic x {x0 / 1e3:.0f}..{x1 / 1e3:.0f}, "
