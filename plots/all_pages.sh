@@ -2,7 +2,7 @@
 # The standard set of pages (tethys, login node, nice 19, never a browser):
 #   bash plots/all_pages.sh
 # 3D tiled 130 km run (work/coarse_rect_gl549_w130, jobs $TJ):
-#   w130_maps.html     the strip maps of the last $N3 marks every $STEP yr (--zs --no-nk --fs-ssa 10 --vmax 50)
+#   w130_maps.html     the strip maps of the last $N3 marks every $STEP yr (--zs --no-nk --fs-ssa 10 --vmax 250 --vel-cmap rignot; env VMAX, VCMAP)
 #   w130_global.html   temperate fraction, grounded volume, water sheet volume against time (+ the 65 km warm run)
 #   w130_rms.html      rms change between successive regular outputs
 # flowline (work/gl_ssa_gl549/transient_R0480f_dt10, job $FJ):
@@ -24,7 +24,7 @@ print(max(float(np.load(f, allow_pickle=True)['frame_times'].max()) for f in glo
 T2=$(awk -v t=$TL -v s=$STEP 'BEGIN{print int(t / s) * s}'); T1=$((T2 - STEP * (N3 - 1)))
 echo "== 3D: maps of $T1 .. $T2 (latest output t = $TL)"
 $N plots/job_frames.py $T $TJ $T/w130_maps_frames --every-yr $STEP --from $T1 --to $T2 --uncompressed | tail -1 \
-  && $N plots/strip_maps.py $T/w130_maps_frames_seg*.npz --zs --no-nk --fs-ssa 10 --vmax 50 --out $T/w130_maps.html | tail -1
+  && $N plots/strip_maps.py $T/w130_maps_frames_seg*.npz --zs --no-nk --fs-ssa 10 --vmax ${VMAX:-250} --vel-cmap ${VCMAP:-rignot} --out $T/w130_maps.html | tail -1
 echo "== 3D: trends and rms"
 $N plots/frames_history.py "$T/w130_seg*.npz" --edge 0 --html $T/w130_global.html --rms-html $T/w130_rms.html \
   --with $H/warm65_trend_e0.json "65 km warm run (32864)" | grep "rms page\|wrote"
