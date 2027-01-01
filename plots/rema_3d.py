@@ -379,6 +379,11 @@ def main():
     vexag = opt(a, "--vexag", default=40.0)
     step = opt(a, "--step", conv=int, default=1)
     amb = opt(a, "--ambient", default=0.1)
+    marks = []                                  # --mark NAME LAT LON (repeatable; degrees, south and west negative)
+    while "--mark" in a:
+        i = a.index("--mark")
+        marks.append((a[i + 1], float(a[i + 2]), float(a[i + 3])))
+        del a[i:i + 4]
     vel = opt(a, "--vel", conv=str)             # --vel SPEED.tif: a speed mosaic (m/yr, EPSG:3031), the toggled overlay
     vel_fill = opt(a, "--vel-fill", conv=str)   # --vel-fill F: a second velocity product where the first has no data
     vmax = opt(a, "--vel-max", default=1000.0)
@@ -436,6 +441,19 @@ def main():
         S[~np.isfinite(Z)] = np.nan
         post = add_speed_overlay(fig, X, Y, Z, S, C, hs, 1.0, vmax, lin_max, cmap)
         print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle buttons; no-data above the 20 km/yr cut: {int(np.sum(~np.isfinite(S) & np.isfinite(Z)))} points)")
+    for name, la, lo in marks:                  # --mark NAME LAT LON: a labelled dot on the surface
+        mx, my = ps_xy(la, lo)
+        mz = float(bilinear(Z, x[ix] / 1e3, y[iy] / 1e3, np.array([mx / 1e3]), np.array([my / 1e3]))[0])
+        if not np.isfinite(mz):
+            print(f"  mark {name} ({la}, {lo}): outside the box or no elevation there: left out")
+            continue
+        lift = 0.02 * zr * 120 / vexag               # just above the surface, whatever the exaggeration
+        fig.add_trace(go.Scatter3d(x=[mx / 1e3], y=[my / 1e3], z=[mz + lift], mode="markers+text", text=[name],
+                                   textposition="top center", textfont=dict(size=14, color="black"), showlegend=False,
+                                   marker=dict(size=6, color="black", line=dict(color="white", width=2)),
+                                   hovertemplate=f"{name}<br>{abs(la):.2f} S, {abs(lo):.2f} W<br>"
+                                                 f"z {mz:.0f} m<extra></extra>"))
+        print(f"  mark {name}: {la}, {lo} -> x {mx / 1e3:.0f} km, y {my / 1e3:.0f} km, surface {mz:.0f} m")
     fig.update_layout(
         title=f"REMA surface elevation ({vexag:g}x vertical), polar stereographic x {x0 / 1e3:.0f}..{x1 / 1e3:.0f}, "
               f"y {y0 / 1e3:.0f}..{y1 / 1e3:.0f} km",
