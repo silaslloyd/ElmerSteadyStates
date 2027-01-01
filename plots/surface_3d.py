@@ -100,65 +100,84 @@ def wall_from_state(state_path, axis, value, lo, hi, nl=24):
         if ok.sum() < 2:
             continue
         zc, sc = zc[ok], sc[ok]                     # the velocity exists on ice nodes only (not in the rock)
-        Zw[:, k] = zc[0] + (zc[-1] - zc[0]) * zeta
-        Sw[:, k] = np.interp(Zw[:, k], zc, sc)
+        Zw[:, k] = zc[0] + (zc[-1] - zc[0]) * zeta          # the state's own heights (not used for drawing: its
+        Sw[:, k] = np.interp(Zw[:, k], zc, sc)              # z may differ from the plotted surface); the speed vs zeta
     return cols / 1e3, Zw, Sw
 
 
-def add_block(fig, X, Y, Z, ZB, TB, S, SB, state_path, cmap, vtop, t_cap):
-    """the four sides of the strip coloured by speed (linear 0 .. vtop, the --vel-cmap colours; from the full 3D state
-    when the input is a state, else linear in zeta between the basal and the surface speed) and the ice base coloured
-    by basal temperature (C; melting and above dark red), each with its colour bar"""
+def add_block(fig, X, Y, Z, ZB, TB, S, SB, state_path, cmap, vtop, t_cap, vmin=None, vmax=None):
+    """the four sides of the strip, filling each side from the ice base to the surface: plain grey, and coloured by
+    speed only while the speed overlay is on (its log / linear buttons; the overlay's colour bar stands for them too).
+    The speed on a side: from the full 3D state when the input is a state (each column's profile against
+    zeta = (z - base) / (surface - base), drawn between the grid's base and surface at that edge), else linear in zeta
+    between the basal and the surface speed. The ice base coloured by basal temperature (C, with its colour bar)."""
     import plotly.graph_objects as go
     from rema_3d import colour_lut
     cs = colour_lut(cmap)[1]
+    grey = [[0, "rgb(175,175,175)"], [1, "rgb(175,175,175)"]]
     nl = 24
     zeta = np.linspace(0, 1, nl)[:, None]
-    exact = 0
-    sides = [("y", 0, 0), ("y", -1, 0), ("x", 0, 1), ("x", -1, 1)]
-    for name, i, axis in sides:
+    exact, sides = 0, []
+    for axis, i in ((0, 0), (0, -1), (1, 0), (1, -1)):
         if axis == 0:                                # the sides y = y0 / y1: a row of the grid
-            along = X[i]
-            zs, zb = Z[i], ZB[i]
+            along, zs, zb, fixed = X[i], Z[i], ZB[i], Y[i, 0]
             ss = S[i] if S is not None else None
             sb = SB[i] if SB is not None else None
-            fixed, ax_value = Y[i, 0], Y[i, 0] * 1e3
         else:                                        # the ends x = x0 / x1: a column
-            along = Y[:, i]
-            zs, zb = Z[:, i], ZB[:, i]
+            along, zs, zb, fixed = Y[:, i], Z[:, i], ZB[:, i], X[0, i]
             ss = S[:, i] if S is not None else None
             sb = SB[:, i] if SB is not None else None
-            fixed, ax_value = X[0, i], X[0, i] * 1e3
-        w = wall_from_state(state_path, 1 - axis, ax_value, along.min() * 1e3, along.max() * 1e3) \
+        Zw = zb[None, :] + (zs - zb)[None, :] * zeta          # the whole side, base to surface
+        Sw = None
+        w = wall_from_state(state_path, 1 - axis, fixed * 1e3, along.min() * 1e3, along.max() * 1e3, nl) \
             if state_path else None
-        if w is not None:
-            al, Zw, Sw = w
+        if w is not None:                                     # the state's profiles against zeta, onto this edge
+            al, _, Sp = w
+            Sw = np.array([np.interp(along, al, Sp[k], left=np.nan, right=np.nan) for k in range(nl)])
             exact += 1
-        else:
-            if ss is None or sb is None:
-                continue
-            al = along
-            Zw = zb[None, :] + (zs - zb)[None, :] * zeta
+        elif ss is not None and sb is not None:
             Sw = sb[None, :] + (ss - sb)[None, :] * zeta
-        A = np.broadcast_to(al[None, :], Zw.shape)
+        A = np.broadcast_to(along[None, :], Zw.shape)
         F = np.full(Zw.shape, fixed)
         xw, yw = (A, F) if axis == 0 else (F, A)
-        fig.add_trace(go.Surface(x=xw, y=yw, z=Zw, surfacecolor=np.clip(Sw, 0, vtop), colorscale=cs, cmin=0,
-                                 cmax=vtop, showscale=(name == "y" and i == 0), name="side speed",
-                                 colorbar=dict(title="side speed (m/yr)", x=1.12, len=0.45, y=0.75),
-                                 lighting=dict(ambient=0.9, diffuse=0.2), customdata=Sw,
+        fig.add_trace(go.Surface(x=xw, y=yw, z=Zw, surfacecolor=np.zeros_like(Zw), colorscale=grey, cmin=0, cmax=1,
+                                 showscale=False, name="side", lighting=dict(ambient=0.75, diffuse=0.4),
+                                 customdata=Sw if Sw is not None else np.zeros_like(Zw),
                                  hovertemplate="z %{z:.0f} m<br>speed %{customdata:.1f} m/yr<extra></extra>"))
+        sides.append((len(fig.data) - 1, Sw))
     if TB is not None:
         T = TB - 273.15
         lo = t_cap if t_cap is not None else float(np.floor(np.nanmin(T)))
         fig.add_trace(go.Surface(x=X, y=Y, z=ZB, surfacecolor=np.clip(T, lo, 0), colorscale="RdYlBu_r", cmin=lo, cmax=0,
-                                 name="base", colorbar=dict(title="basal T (C)", x=1.12, len=0.45, y=0.25),
+                                 name="base", colorbar=dict(title="basal T (C)", x=-0.02, xanchor="right", len=0.5),
                                  lighting=dict(ambient=0.9, diffuse=0.2), customdata=T,
                                  hovertemplate="x %{x:.1f} km<br>y %{y:.1f} km<br>Zb %{z:.0f} m<br>T %{customdata:.2f} C"
                                                "<extra></extra>"))
-    print(f"  sides: {exact} of 4 from the full 3D state" + ("" if exact == 4 else
-          " (the rest linear in height between the basal and the surface speed)") + "; base: basal temperature")
-
+    # the speed buttons also recolour the sides: grey with "shading only", the overlay's log / linear colours otherwise
+    menus = fig.layout.updatemenus
+    if menus and all(Sw is not None for _, Sw in sides) and vmin and vmax:
+        lmax = vtop
+        def norm(Sw, mode):
+            Sf = np.where(np.isfinite(Sw), Sw, 0.0)
+            if mode == "log":
+                return (np.log10(np.clip(Sf, vmin, vmax)) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin))
+            return np.clip(Sf / lmax, 0, 1)
+        buttons = []
+        idx = [k for k, _ in sides]
+        for b in menus[0].buttons:
+            args0, tr = dict(b.args[0]), list(b.args[1])
+            n0 = len(tr)
+            for key in list(args0):
+                args0[key] = list(args0[key]) + [None] * len(idx)
+            lab = b.label
+            mode = "log" if "log" in lab else ("linear" if "linear" in lab else None)
+            args0["surfacecolor"] = [None] * n0 + [np.zeros_like(Sw) if mode is None else norm(Sw, mode)
+                                                   for _, Sw in sides]
+            args0["colorscale"] = [None] * n0 + [grey if mode is None else cs] * len(idx)
+            buttons.append(dict(label=lab, method="restyle", args=[args0, tr + idx]))
+        fig.update_layout(updatemenus=[dict(menus[0].to_plotly_json(), buttons=buttons)])
+    print(f"  sides: {exact} of 4 speed profiles from the full 3D state" + ("" if exact == 4 else
+          " (the rest linear in height between the basal and the surface speed)") + "; grey unless the speed is on")
 
 def main():
     a = sys.argv[1:]
@@ -238,8 +257,9 @@ def main():
         post = add_speed_overlay(fig, X, Y, Z, S, C, hs, max(0.1, top / 1000), top, lin_max, cmap)
         print(f"  speed overlay: surface speed {np.nanmin(S):.2f} .. {np.nanmax(S):.1f} m/yr (toggle button)")
     if tile == 1 and not no_block:
-        add_block(fig, X, Y, Z, ZB, TB, S, SB, state_path, cmap, lin_max or vmax or
-                  float(np.nanmax(S)) if S is not None else 100.0, t_cap)
+        top_ = (vmax or float(np.nanmax(S))) if S is not None else None
+        add_block(fig, X, Y, Z, ZB, TB, S, SB, state_path, cmap, lin_max or top_ or 100.0, t_cap,
+                  vmin=max(0.1, top_ / 1000) if top_ else None, vmax=top_)
     fig.update_layout(
         title=f"ice surface, t {t:.6g} yr ({vexag:g}x vertical)",
         scene=dict(xaxis_title="x (km)", yaxis_title="y (km)", zaxis_title="Zs (m)",
