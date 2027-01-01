@@ -4,7 +4,7 @@ plain plotly heatmaps on a regular grid (no 3D), so the page is small.
 
     python3 plots/strip_maps.py FRAMES_seg001.npz [FRAMES_seg002.npz ..] [--x XMIN XMAX] [--res KM] [--fs-ssa KM]
         [--stream-km KM] [--sheet-km KM] [--ct-panel] [--surface-panel] [--bedT-min T] [--bedT-max T] [--hw-max H]
-        [--melt-max M] [--vmax V] [--t YEARS] [--cache DIR] [--out FILE.html] [--dump FILE.npz]
+        [--melt-max M] [--vmax V] [--vel-cmap rignot] [--t YEARS] [--cache DIR] [--out FILE.html] [--dump FILE.npz]
 
 One panel per field, stacked, all in true aspect (x and y on one scale): the basal speed (the 3D page's colours: 0 ..
 --vmax, default 100 m/yr), the basal temperature, the water sheet, the melt rate (grounded; as the 3D page: red
@@ -123,6 +123,7 @@ def main():
     args, tmax = opt(args, "--t-max")                  # --t-max YEARS / --t-min YEARS: only the frames in that time range
     args, tmin = opt(args, "--t-min")              # --t-every E: the frames nearest E, 2E, 3E, .. yr (with --dump: one file each)
     args, vmax = opt(args, "--vmax", default=P3.VMAX)
+    args, vel_cmap = opt(args, "--vel-cmap", conv=str, default="default")   # default | rignot (the MEaSUREs map's colours)
     args, cache = opt(args, "--cache", conv=str)
     args, arrow_km = opt(args, "--sheet-arrow-km", default=4.0)
     args, dump = opt(args, "--dump", conv=str)          # --dump FILE.npz (with --t): the sampled maps and lines of that frame, no page
@@ -379,8 +380,12 @@ def main():
              for fr in frames if name in fr[1]]
         v = np.concatenate(v) if v else np.zeros(0)
         return v[np.isfinite(v)]
-    style = {"surface speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="surface speed (m/yr)"),
-             "basal speed": dict(colorscale=P3.SPEED_CS, zmin=0, zmax=smax, title="basal speed (m/yr)")}
+    scs = P3.SPEED_CS
+    if vel_cmap == "rignot":                       # the colour ramp of the MEaSUREs Antarctic velocity map (rema_3d.RIGNOT)
+        from rema_3d import colour_lut
+        scs = colour_lut("rignot")[1]
+    style = {"surface speed": dict(colorscale=scs, zmin=0, zmax=smax, title="surface speed (m/yr)"),
+             "basal speed": dict(colorscale=scs, zmin=0, zmax=smax, title="basal speed (m/yr)")}
     if "basal T" in base_fields:
         tv = pool("basal T")
         style["basal T"] = dict(colorscale="RdYlBu_r", zmin=bt0 if bt0 is not None else float(np.percentile(tv, 1)),
