@@ -4,7 +4,7 @@ plots/surface_3d.py (plotly, one HTML page; never opens a browser).
 
     python3 plots/rema_3d.py REMA.tif OUT.html [--lat -86 -79] [--lon -165 -115] [--vexag 40] [--step 1]
         [--ambient 0.1] [--light-elev 0.15] [--hillshade Z] [--sun-alt 25]
-        [--vel SPEED.tif [--vel-fill OTHER] [--vel-max 1000]]   (a toggled speed overlay, e.g. the ITS_LIVE Antarctic speed mosaic; a URL works:
+        [--vel SPEED.tif [--vel-fill OTHER] [--vel-max 1000] [--lin-max V]]   (a toggled speed overlay, e.g. the ITS_LIVE Antarctic speed mosaic; a URL works:
         only the overview level needed is fetched, by HTTP range requests) [--box X0 X1 Y0 Y1]
 
 REMA.tif: a REMA v2 mosaic GeoTIFF in Antarctic polar stereographic coordinates (EPSG:3031, metres), e.g. the 1 km
@@ -206,7 +206,7 @@ def bilinear(V, vx, vy, X, Y):
     return out
 
 
-def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
+def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax, lin_max=None):
     """the speed as a second, separately toggled trace: a triangle mesh on the same points, each vertex coloured with
     the Turbo colour of its log speed times its hillshade C (exact RGB, interpolated smoothly over the triangles).
     Only one of the two is visible at a time (buttons), so they never z-fight (the moire stripes of the first
@@ -218,7 +218,8 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
     ny, nx = Z.shape
     Sf = np.where(np.isfinite(S), S, vmin)
     Llog = (np.log10(np.clip(Sf, vmin, vmax)) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin))
-    Llin = np.clip(Sf / vmax, 0, 1)
+    lmax = lin_max or vmax                                   # the linear scale's top (--lin-max; default vmax)
+    Llin = np.clip(Sf / lmax, 0, 1)
     lut = np.array([[float(v) for v in c[c.index("(") + 1:-1].split(",")]
                     for c in pc.sample_colorscale("Turbo", list(np.linspace(0, 1, 256)))])
     def shaded(L):
@@ -265,11 +266,11 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
                                showscale=True, colorbar=dict(title="speed (m/yr)", tickvals=lv,
                                                              ticktext=[f"{v:g}" for v in ticks]))))
     # linear colour bar ticks: a round step giving about five ticks from 0 to vmax
-    stp = 10 ** np.floor(np.log10(vmax / 4))
-    stp *= 2 if vmax / stp > 8 else 1
-    tlin = list(np.arange(0, vmax + 1e-9, stp))
+    stp = 10 ** np.floor(np.log10(lmax / 4))
+    stp *= 2 if lmax / stp > 8 else 1
+    tlin = list(np.arange(0, lmax + 1e-9, stp))
     cb_log = dict(tickvals=lv, ticktext=[f"{v:g}" for v in ticks])
-    cb_lin = dict(tickvals=[t / vmax for t in tlin], ticktext=[f"{t:g}" for t in tlin])
+    cb_lin = dict(tickvals=[t / lmax for t in tlin], ticktext=[f"{t:g}" for t in tlin])
     # restyle with one entry per trace (0 grey surface, 1 mesh, 2 colour bar); attributes a trace does not have are
     # ignored by it
     fig.update_layout(updatemenus=[dict(type="buttons", direction="left", x=0.0, y=1.06, xanchor="left", buttons=[
@@ -362,6 +363,7 @@ def main():
     vel = opt(a, "--vel", conv=str)             # --vel SPEED.tif: a speed mosaic (m/yr, EPSG:3031), the toggled overlay
     vel_fill = opt(a, "--vel-fill", conv=str)   # --vel-fill F: a second velocity product where the first has no data
     vmax = opt(a, "--vel-max", default=1000.0)
+    lin_max = opt(a, "--lin-max", default=None)   # the linear colour scale's top (m/yr; default --vel-max)
     hs = opt(a, "--hillshade", default=None)    # --hillshade Z: grey = a hillshade of the surface (z exaggerated Z x in it), baked in
     hs_alt = opt(a, "--sun-alt", default=25.0)  # the hillshade's sun altitude (degrees; lower: stronger relief)
     elev = opt(a, "--light-elev", default=0.15)
@@ -412,7 +414,7 @@ def main():
             S = np.where(np.isfinite(S), S, S2)
             print(f"  {vel_fill}: filled {int(np.sum(gap & np.isfinite(S)))} of {int(gap.sum())} points without speed")
         S[~np.isfinite(Z)] = np.nan
-        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, 1.0, vmax)
+        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, 1.0, vmax, lin_max)
         print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle buttons; no-data above the 20 km/yr cut: {int(np.sum(~np.isfinite(S) & np.isfinite(Z)))} points)")
     fig.update_layout(
         title=f"REMA surface elevation ({vexag:g}x vertical), polar stereographic x {x0 / 1e3:.0f}..{x1 / 1e3:.0f}, "
