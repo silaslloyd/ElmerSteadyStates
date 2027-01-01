@@ -16,6 +16,7 @@ import re
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
+from urllib.parse import quote
 
 import numpy as np
 
@@ -63,7 +64,6 @@ def find_layers():
 
 def colormap(layer):
     """{(r, g, b): speed} from the GIBS colour map XML (the middle of each entry's value interval)"""
-    from urllib.parse import quote
     root = ET.fromstring(get(CMAPS + quote(layer) + ".xml"))
     lut, units = {}, ""
     for e in root.iter():
@@ -103,7 +103,7 @@ def main():
     print(f"colour map: {len(lut)} colours, {min(lut.values()):g} .. {max(lut.values()):g} {units}")
     x0, x1, y0, y1 = (v * 1e3 for v in box)
     W, H = int(round((x1 - x0) / res)), int(round((y1 - y0) / res))
-    url = (f"{WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS={__import__("urllib.parse").parse.quote(layer)}&STYLES=&CRS=EPSG:3031"
+    url = (f"{WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS={quote(layer)}&STYLES=&CRS=EPSG:3031"
            f"&BBOX={x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}&WIDTH={W}&HEIGHT={H}&FORMAT=image/png&TRANSPARENT=TRUE")
     png = get(url, timeout=300)
     if not png.startswith(b"\x89PNG"):
