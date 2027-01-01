@@ -272,6 +272,17 @@ SUBROUTINE SheetSolverhw( Model,Solver,dt,TransientSimulation )
     relax0 = 1.0_dp
     IF ( Found ) relax0 = relaxNow
   END IF
+  ! ESS "Sheet Relaxation Start" (real): the relaxation factor each step starts from, read at EVERY call, so a live
+  ! override (elmer_overrides.txt, applied from step 2 of a run) takes effect. "Nonlinear System Relaxation Factor"
+  ! cannot do that: it is read once (above) and then overwritten by this solver itself every step.
+  relaxNow = ListGetConstReal( SolverParams, 'Sheet Relaxation Start', Found )
+  IF ( Found .AND. relaxNow > 0.0_dp .AND. relaxNow <= 1.0_dp ) THEN
+    IF ( ABS( relaxNow - relax0 ) > 1.0e-12_dp ) THEN
+      WRITE( Message, '(A,F6.3,A,F6.3)' ) 'Sheet Relaxation Start: relaxation factor ', relax0, ' -> ', relaxNow
+      CALL Info( SolverName, Message, Level=1 )
+    END IF
+    relax0 = relaxNow
+  END IF
   nBackOff = ListGetInteger( SolverParams, 'Sheet Relaxation Back Off', Found )
   relaxNow = relax0
   CALL ListAddConstReal( SolverParams, 'Nonlinear System Relaxation Factor', relaxNow )
