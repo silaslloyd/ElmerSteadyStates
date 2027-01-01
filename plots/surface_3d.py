@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""The ice surface of a 3D strip as a shaded grey 3D model (plotly, one HTML page; never opens a browser).
+
+    python3 plots/surface_3d.py STATE.npz|FRAMES.npz OUT.html [--vexag 20] [--res 0.5] [--frame -1] [--tile 1]
+
+STATE.npz: a full state (e.g. <work>/<mesh>_start.npz); FRAMES.npz: a pack of plots/job_frames.py (--frame: which
+frame, default the last). The surface Zs is interpolated linearly onto a regular grid of --res km (0.5) and drawn as one
+uniform grey surface lit from the north-west (the shading alone shows the relief), z exaggerated --vexag times (20)
+against x and y. --tile N: the periodic strip drawn N times side by side in y.
+"""
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
+def opt(a, name, conv=float, default=None):
+    if name not in a:
+        return default
+    i = a.index(name)
+    v = conv(a[i + 1])
+    del a[i:i + 2]
+    return v
+
+
+def main():
+    a = sys.argv[1:]
+    vexag = opt(a, "--vexag", default=20.0)
+    res = opt(a, "--res", default=0.5)
+    frame = opt(a, "--frame", conv=int, default=-1)
+    tile = opt(a, "--tile", conv=int, default=1)
+    if len(a) != 2:
+        raise SystemExit(__doc__)
+    src, out = a
+    import plot_state_3d as P3
+    if not P3.is_frames(src):
+        from strip_maps import state_pack
+        src = state_pack(src)
+    d = np.load(src, allow_pickle=True)
+    t = float(d["frame_times"][frame])
+    x, y = d["top_x"] / 1e3, d["top_y"] / 1e3
+    z = np.asarray(d["top_z"][frame], float)
+    from scipy.interpolate import LinearNDInterpolator
+    W = y.max() - y.min()
+    gx = np.arange(x.min(), x.max() + 1e-9, res)
+    gy = np.arange(y.min(), y.max() + 1e-9, res)
+    X, Y = np.meshgrid(gx, gy)
+    Z = LinearNDInterpolator(np.c_[x, y], z)(X, Y)
+    if tile > 1:
+        Y = np.vstack([Y + k * W for k in range(tile)])
+        X = np.vstack([X] * tile)
+        Z = np.vstack([Z] * tile)
+    import plotly.graph_objects as go
+    zr = np.nanmax(Z) - np.nanmin(Z)
+    xr, yr = X.max() - X.min(), Y.max() - Y.min()
+    fig = go.Figure(go.Surface(
+        x=X, y=Y, z=Z, surfacecolor=np.zeros_like(Z), colorscale=[[0, "rgb(200,200,200)"], [1, "rgb(200,200,200)"]],
+        showscale=False, hovertemplate="x %{x:.1f} km<br>y %{y:.1f} km<br>Zs %{z:.0f} m<extra></extra>",
+        lighting=dict(ambient=0.35, diffuse=0.9, specular=0.15, roughness=0.6, fresnel=0.1),
+        lightposition=dict(x=-1e5, y=1e5, z=4e4)))
+    fig.update_layout(
+        title=f"ice surface, t {t:.6g} yr ({vexag:g}x vertical)",
+        scene=dict(xaxis_title="x (km)", yaxis_title="y (km)", zaxis_title="Zs (m)",
+                   aspectmode="manual", aspectratio=dict(x=1, y=yr / xr, z=vexag * zr / 1e3 / xr),
+                   camera=dict(eye=dict(x=-0.6, y=-1.4, z=0.6))),
+        height=800, margin=dict(l=0, r=0, t=40, b=0))
+    fig.write_html(out, include_plotlyjs="cdn", auto_open=False)
+    print(f"{out}: t {t:.6g} yr, grid {len(gx)} x {len(gy)} at {res:g} km, Zs {np.nanmin(Z):.0f} .. {np.nanmax(Z):.0f} m, "
+          f"{vexag:g}x vertical")
+
+
+if __name__ == "__main__":
+    main()
