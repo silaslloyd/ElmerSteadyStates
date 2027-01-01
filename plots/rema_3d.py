@@ -293,15 +293,15 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax, lin_max=None, cmap="tu
     # restyle with one entry per trace (0 grey surface, 1 mesh, 2 colour bar); attributes a trace does not have are
     # ignored by it
     fig.update_layout(updatemenus=[dict(type="buttons", direction="left", x=0.0, y=1.06, xanchor="left", buttons=[
-        dict(label="shading only", method="restyle", args=[{"visible": [True, False, False]}]),
+        dict(label="shading only", method="restyle", args=[{"visible": [True, False, False]}, [0, 1, 2]]),
         dict(label="speed (log)", method="restyle", args=[{
             "visible": [False, True, True], "vertexcolor": [None, col, None],
             "marker.colorbar.tickvals": [None, None, cb_log["tickvals"]],
-            "marker.colorbar.ticktext": [None, None, cb_log["ticktext"]]}]),
+            "marker.colorbar.ticktext": [None, None, cb_log["ticktext"]]}, [0, 1, 2]]),
         dict(label="speed (linear)", method="restyle", args=[{
             "visible": [False, True, True], "vertexcolor": [None, col_lin, None],
             "marker.colorbar.tickvals": [None, None, cb_lin["tickvals"]],
-            "marker.colorbar.ticktext": [None, None, cb_lin["ticktext"]]}])])])
+            "marker.colorbar.ticktext": [None, None, cb_lin["ticktext"]]}, [0, 1, 2]])])])
     return None
 
 
