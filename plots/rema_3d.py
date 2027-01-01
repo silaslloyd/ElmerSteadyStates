@@ -216,19 +216,23 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
     import plotly.colors as pc
     import plotly.graph_objects as go
     ny, nx = Z.shape
-    L = (np.log10(np.clip(np.where(np.isfinite(S), S, vmin), vmin, vmax)) - np.log10(vmin)) / \
-        (np.log10(vmax) - np.log10(vmin))
+    Sf = np.where(np.isfinite(S), S, vmin)
+    Llog = (np.log10(np.clip(Sf, vmin, vmax)) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin))
+    Llin = np.clip(Sf / vmax, 0, 1)
     lut = np.array([[float(v) for v in c[c.index("(") + 1:-1].split(",")]
                     for c in pc.sample_colorscale("Turbo", list(np.linspace(0, 1, 256)))])
-    rgb = lut[np.clip((L * 255).round().astype(int), 0, 255)]
-    if hs:                                                   # flat ground (C = 1) keeps the colour; shaded down to 0.35
-        f = np.clip(0.35 + 0.65 * np.clip(C, 0, 1.6), 0.35, 1.3)
-    else:
-        f = np.ones_like(Z)
-    rgb = np.clip(rgb * f[..., None], 0, 255)
-    nodata = ~np.isfinite(S)                                 # no speed: the plain grey of the hillshade
-    g = 215 * (np.clip(C, 0, 1.6) if hs else np.ones_like(Z))
-    rgb[nodata] = np.clip(g[nodata], 70, 255)[:, None]
+    def shaded(L):
+        rgb = lut[np.clip((L * 255).round().astype(int), 0, 255)]
+        if hs:                                                   # flat ground (C = 1) keeps the colour; shaded down to 0.35
+            f = np.clip(0.35 + 0.65 * np.clip(C, 0, 1.6), 0.35, 1.3)
+        else:
+            f = np.ones_like(Z)
+        rgb = np.clip(rgb * f[..., None], 0, 255)
+        nodata = ~np.isfinite(S)                                 # no speed: the plain grey of the hillshade
+        g = 215 * (np.clip(C, 0, 1.6) if hs else np.ones_like(Z))
+        rgb[nodata] = np.clip(g[nodata], 70, 255)[:, None]
+        return rgb
+
     ok = np.isfinite(Z)
     k = np.arange(ny * nx).reshape(ny, nx)
     a, b, c_, d = k[:-1, :-1].ravel(), k[:-1, 1:].ravel(), k[1:, :-1].ravel(), k[1:, 1:].ravel()
@@ -242,7 +246,10 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
     used[I] = used[J] = used[K] = True
     new = -np.ones(ny * nx, int)
     new[used] = np.arange(used.sum())
-    col = [f"rgb({r:.0f},{gg:.0f},{bb:.0f})" for r, gg, bb in rgb.reshape(-1, 3)[used]]
+    def strings(rgb):
+        return [f"rgb({r:.0f},{gg:.0f},{bb:.0f})" for r, gg, bb in rgb.reshape(-1, 3)[used]]
+    col = strings(shaded(Llog))
+    col_lin = strings(shaded(Llin))
     fig.add_trace(go.Mesh3d(
         x=X.ravel()[used].astype(np.float32), y=Y.ravel()[used].astype(np.float32),
         z=Z.ravel()[used].astype(np.float32), i=new[I].astype(np.int32), j=new[J].astype(np.int32),
@@ -257,9 +264,24 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax):
                                hoverinfo="skip", marker=dict(size=0.1, color=[0], cmin=0, cmax=1, colorscale="Turbo",
                                showscale=True, colorbar=dict(title="speed (m/yr)", tickvals=lv,
                                                              ticktext=[f"{v:g}" for v in ticks]))))
+    # linear colour bar ticks: a round step giving about five ticks from 0 to vmax
+    stp = 10 ** np.floor(np.log10(vmax / 4))
+    stp *= 2 if vmax / stp > 8 else 1
+    tlin = list(np.arange(0, vmax + 1e-9, stp))
+    cb_log = dict(tickvals=lv, ticktext=[f"{v:g}" for v in ticks])
+    cb_lin = dict(tickvals=[t / vmax for t in tlin], ticktext=[f"{t:g}" for t in tlin])
+    # restyle with one entry per trace (0 grey surface, 1 mesh, 2 colour bar); attributes a trace does not have are
+    # ignored by it
     fig.update_layout(updatemenus=[dict(type="buttons", direction="left", x=0.0, y=1.06, xanchor="left", buttons=[
         dict(label="shading only", method="restyle", args=[{"visible": [True, False, False]}]),
-        dict(label="speed overlay", method="restyle", args=[{"visible": [False, True, True]}])])])
+        dict(label="speed (log)", method="restyle", args=[{
+            "visible": [False, True, True], "vertexcolor": [None, col, None],
+            "marker.colorbar.tickvals": [None, None, cb_log["tickvals"]],
+            "marker.colorbar.ticktext": [None, None, cb_log["ticktext"]]}]),
+        dict(label="speed (linear)", method="restyle", args=[{
+            "visible": [False, True, True], "vertexcolor": [None, col_lin, None],
+            "marker.colorbar.tickvals": [None, None, cb_lin["tickvals"]],
+            "marker.colorbar.ticktext": [None, None, cb_lin["ticktext"]]}])])])
     return None
 
 
