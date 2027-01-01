@@ -2,7 +2,7 @@
 """The ice surface of a 3D strip as a shaded grey 3D model (plotly, one HTML page; never opens a browser).
 
     python3 plots/surface_3d.py STATE.npz|FRAMES.npz OUT.html [--vexag 20] [--res 0.5] [--frame -1] [--tile 1]
-        [--ambient 0.35] [--light-elev 0.4] [--hillshade Z] [--sun-alt 25] [--vel-max V] [--lin-max V]   (stronger shading: --ambient 0.1 --light-elev 0.15)
+        [--ambient 0.35] [--light-elev 0.4] [--hillshade Z] [--sun-alt 25] [--vel-max V] [--lin-max V] [--vel-cmap turbo|rignot]   (stronger shading: --ambient 0.1 --light-elev 0.15)
 
 STATE.npz: a full state (e.g. <work>/<mesh>_start.npz); FRAMES.npz: a pack of plots/job_frames.py (--frame: which
 frame, default the last). The surface Zs is interpolated linearly onto a regular grid of --res km (0.5) and drawn as one
@@ -51,7 +51,8 @@ def main():
     frame = opt(a, "--frame", conv=int, default=-1)
     tile = opt(a, "--tile", conv=int, default=1)
     vmax = opt(a, "--vel-max", default=None)
-    lin_max = opt(a, "--lin-max", default=None)   # the linear colour scale's top (m/yr; default the log scale's top)    # the speed overlay's top (m/yr; default the largest speed)
+    lin_max = opt(a, "--lin-max", default=None)   # the linear colour scale's top (m/yr; default the log scale's top)
+    cmap = opt(a, "--vel-cmap", conv=str, default="turbo")   # turbo | rignot (the MEaSUREs Antarctic map's colours)    # the speed overlay's top (m/yr; default the largest speed)
     amb = opt(a, "--ambient", default=0.35)     # lower: stronger shading (0.35 soft, 0.1 strong)
     hs = opt(a, "--hillshade", default=None)    # --hillshade Z: grey = a hillshade of the surface (z exaggerated Z x in it), baked in
     hs_alt = opt(a, "--sun-alt", default=25.0)  # the hillshade's sun altitude (degrees; lower: stronger relief)
@@ -105,7 +106,7 @@ def main():
     if S is not None:
         from rema_3d import add_speed_overlay
         top = vmax or float(np.nanmax(S))
-        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, max(0.1, top / 1000), top, lin_max)
+        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, max(0.1, top / 1000), top, lin_max, cmap)
         print(f"  speed overlay: surface speed {np.nanmin(S):.2f} .. {np.nanmax(S):.1f} m/yr (toggle button)")
     fig.update_layout(
         title=f"ice surface, t {t:.6g} yr ({vexag:g}x vertical)",

@@ -206,7 +206,27 @@ def bilinear(V, vx, vy, X, Y):
     return out
 
 
-def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax, lin_max=None):
+# the colour ramp of the MEaSUREs Antarctic velocity map (Rignot, Mouginot & Scheuchl; IceVelocityMapVer2.png on
+# Rignot's UCI page): pale pink - cream - green - cyan - blue - purple - magenta - red, sampled along its colour bar
+# (log 1.5 .. 2750 m/yr there; here stretched over whatever range the overlay uses), as (position 0..1, r, g, b)
+RIGNOT = [(0.0, 239, 184, 170), (0.0244, 243, 198, 171), (0.0488, 246, 210, 172), (0.0732, 249, 220, 172), (0.0976, 249, 231, 172), (0.122, 252, 240, 172), (0.1463, 251, 245, 175), (0.1707, 245, 241, 173), (0.1951, 236, 238, 171), (0.2195, 230, 235, 168), (0.2439, 223, 232, 164), (0.2683, 217, 229, 161), (0.2927, 208, 223, 156), (0.3171, 187, 214, 146), (0.3415, 171, 208, 138), (0.3659, 167, 207, 149), (0.3902, 164, 206, 159), (0.4146, 160, 206, 171), (0.439, 157, 206, 182), (0.4634, 154, 206, 192), (0.4878, 150, 206, 202), (0.5122, 147, 206, 214), (0.5366, 141, 206, 224), (0.5854, 107, 195, 239), (0.6098, 99, 162, 214), (0.6341, 72, 100, 171), (0.6585, 66, 86, 161), (0.6829, 63, 82, 159), (0.7073, 69, 83, 159), (0.7317, 84, 83, 158), (0.7561, 95, 82, 157), (0.7805, 111, 83, 156), (0.8049, 126, 83, 156), (0.8293, 138, 83, 155), (0.8537, 153, 85, 155), (0.9024, 179, 85, 153), (0.9268, 193, 82, 150), (0.9512, 217, 58, 135), (0.9756, 218, 55, 89), (1.0, 217, 56, 57)]
+
+
+def colour_lut(name):
+    """256 x 3 RGB of the colour scale: "turbo" (plotly) or "rignot" (RIGNOT above), and the plotly colorscale list"""
+    import plotly.colors as pc
+    t = np.linspace(0, 1, 256)
+    if name == "rignot":
+        P = np.array(RIGNOT, float)
+        lut = np.stack([np.interp(t, P[:, 0], P[:, k]) for k in (1, 2, 3)], axis=1)
+        cs = [[float(q), f"rgb({r:.0f},{g:.0f},{b:.0f})"] for q, r, g, b in P]
+        cs[0][0], cs[-1][0] = 0.0, 1.0
+        return lut, cs
+    lut = np.array([[float(v) for v in c[c.index("(") + 1:-1].split(",")] for c in pc.sample_colorscale("Turbo", list(t))])
+    return lut, "Turbo"
+
+
+def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax, lin_max=None, cmap="turbo"):
     """the speed as a second, separately toggled trace: a triangle mesh on the same points, each vertex coloured with
     the Turbo colour of its log speed times its hillshade C (exact RGB, interpolated smoothly over the triangles).
     Only one of the two is visible at a time (buttons), so they never z-fight (the moire stripes of the first
@@ -220,8 +240,7 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax, lin_max=None):
     Llog = (np.log10(np.clip(Sf, vmin, vmax)) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin))
     lmax = lin_max or vmax                                   # the linear scale's top (--lin-max; default vmax)
     Llin = np.clip(Sf / lmax, 0, 1)
-    lut = np.array([[float(v) for v in c[c.index("(") + 1:-1].split(",")]
-                    for c in pc.sample_colorscale("Turbo", list(np.linspace(0, 1, 256)))])
+    lut, cscale = colour_lut(cmap)
     def shaded(L):
         rgb = lut[np.clip((L * 255).round().astype(int), 0, 255)]
         if hs:                                                   # flat ground (C = 1) keeps the colour; shaded down to 0.35
@@ -262,12 +281,12 @@ def add_speed_overlay(fig, X, Y, Z, S, C, hs, vmin, vmax, lin_max=None):
     ticks = [v for v in (0.1, 0.3, 1, 3, 10, 30, 100, 300, 1000, 3000) if vmin <= v <= vmax]
     lv = [(np.log10(v) - np.log10(vmin)) / (np.log10(vmax) - np.log10(vmin)) for v in ticks]
     fig.add_trace(go.Scatter3d(x=[None], y=[None], z=[None], mode="markers", visible=False, showlegend=False,
-                               hoverinfo="skip", marker=dict(size=0.1, color=[0], cmin=0, cmax=1, colorscale="Turbo",
+                               hoverinfo="skip", marker=dict(size=0.1, color=[0], cmin=0, cmax=1, colorscale=cscale,
                                showscale=True, colorbar=dict(title="speed (m/yr)", tickvals=lv,
                                                              ticktext=[f"{v:g}" for v in ticks]))))
     # linear colour bar ticks: a round step giving about five ticks from 0 to vmax
-    stp = 10 ** np.floor(np.log10(lmax / 4))
-    stp *= 2 if lmax / stp > 8 else 1
+    base = 10 ** np.floor(np.log10(lmax / 5))
+    stp = next(m * base for m in (1, 2, 2.5, 5, 10) if lmax / (m * base) <= 6)   # at most ~6 round ticks
     tlin = list(np.arange(0, lmax + 1e-9, stp))
     cb_log = dict(tickvals=lv, ticktext=[f"{v:g}" for v in ticks])
     cb_lin = dict(tickvals=[t / lmax for t in tlin], ticktext=[f"{t:g}" for t in tlin])
@@ -364,6 +383,7 @@ def main():
     vel_fill = opt(a, "--vel-fill", conv=str)   # --vel-fill F: a second velocity product where the first has no data
     vmax = opt(a, "--vel-max", default=1000.0)
     lin_max = opt(a, "--lin-max", default=None)   # the linear colour scale's top (m/yr; default --vel-max)
+    cmap = opt(a, "--vel-cmap", conv=str, default="turbo")   # turbo | rignot (the MEaSUREs map's colours)
     hs = opt(a, "--hillshade", default=None)    # --hillshade Z: grey = a hillshade of the surface (z exaggerated Z x in it), baked in
     hs_alt = opt(a, "--sun-alt", default=25.0)  # the hillshade's sun altitude (degrees; lower: stronger relief)
     elev = opt(a, "--light-elev", default=0.15)
@@ -414,7 +434,7 @@ def main():
             S = np.where(np.isfinite(S), S, S2)
             print(f"  {vel_fill}: filled {int(np.sum(gap & np.isfinite(S)))} of {int(gap.sum())} points without speed")
         S[~np.isfinite(Z)] = np.nan
-        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, 1.0, vmax, lin_max)
+        post = add_speed_overlay(fig, X, Y, Z, S, C, hs, 1.0, vmax, lin_max, cmap)
         print(f"  speed overlay from {vel}: {np.nanmin(S):.1f} .. {np.nanmax(S):.0f} m/yr (toggle buttons; no-data above the 20 km/yr cut: {int(np.sum(~np.isfinite(S) & np.isfinite(Z)))} points)")
     fig.update_layout(
         title=f"REMA surface elevation ({vexag:g}x vertical), polar stereographic x {x0 / 1e3:.0f}..{x1 / 1e3:.0f}, "
