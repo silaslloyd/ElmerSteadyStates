@@ -2,12 +2,15 @@
 """Put the bedrock of a state in equilibrium with a new geothermal flux, for a restart with a changed G: the 10.7 km
 bedrock would otherwise take ~2 Myr (d^2/kappa_rock) to carry the new bottom flux up to the bed.
 
-    python3 periodic_test/reset_rock.py IN.npz OUT.npz GTHF_W_M2 [PARAMS.lua]
+    python3 periodic_test/reset_rock.py IN.npz OUT.npz GTHF_W_M2 [PARAMS.lua] [--top T_K]
 
 Per column of the extruded mesh (nodes with the same x, y): the top of the rock is the highest node at or below
 bedrock - minh (the bottom of the thin filler layer; parameters.lua minh, 1 m); its temperature is kept, and every
 node below it gets T = T_top + (G / k_rock) (z_top - z), the linear conductive profile that carries G (W/m^2) with the
 rock conductivity of PARAMS (default case/parameters.lua). The ice, the filler and everything else are unchanged.
+--top T_K: the rock top set to T_K in every column as well (e.g. 273.15 under a fully temperate bed), so the rock
+carries no lateral pattern at all (without it each column keeps its own top temperature, and the profile below it
+carries that offset: a faint imprint of the old bed pattern, though never in the flux).
 Set the same flux for the run: gthf = G * yearinsec / MPainPa in the work directory's hydro_overrides.lua.
 """
 import os
@@ -32,10 +35,16 @@ def lookup(allf, name, g):
 
 
 def main():
-    if len(sys.argv) not in (4, 5):
+    argv = sys.argv[1:]
+    top = None
+    if "--top" in argv:
+        i = argv.index("--top")
+        top = float(argv[i + 1])
+        del argv[i:i + 2]
+    if len(argv) not in (3, 4):
         raise SystemExit(__doc__)
-    src, out, G = sys.argv[1], sys.argv[2], float(sys.argv[3])
-    P = eval_lua_parameters(sys.argv[4] if len(sys.argv) == 5 else "case/parameters.lua")
+    src, out, G = argv[0], argv[1], float(argv[2])
+    P = eval_lua_parameters(argv[3] if len(argv) == 4 else "case/parameters.lua")
     kr = P["heatconductivityrock"] * P["MPainPa"] / P["yearinsec"]     # W m^-1 K^-1
     minh = float(P.get("minh", 1.0))
     s = load_state(src)
@@ -59,6 +68,11 @@ def main():
     istop = rock & (z == ztop[inv])
     Ttop = np.full(nc, np.nan)
     Ttop[inv[istop]] = T[istop]
+    if top is not None:                            # a uniform rock top: no lateral pattern left in the rock
+        print(f"  rock top: {np.nanmin(Ttop) - 273.15:.2f} .. {np.nanmax(Ttop) - 273.15:.2f} C before, all "
+              f"{top - 273.15:.2f} C now")
+        T[istop] = top
+        Ttop[np.isfinite(Ttop)] = top
     below = rock & ~istop
     ok = below & np.isfinite(Ttop[inv])
     Tnew = Ttop[inv[ok]] + G / kr * (ztop[inv[ok]] - z[ok])

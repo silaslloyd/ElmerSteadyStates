@@ -1,7 +1,8 @@
 #!/bin/bash
 # Restart a 130 km wide run from the latest checkpoint of its newest Elmer run, on that run's mesh (no remesh first):
 #   TSURF=264.15 bash jobs/restart_wide.sh JOB [WORKDIR]
-#   (RESET_ROCK_G=0.065: the bedrock reset to that geothermal flux, W/m^2, needs gthf in hydro_overrides.lua; DT, UNTIL passed on)
+#   (RESET_ROCK_G=0.065: the bedrock reset to that geothermal flux, W/m^2, needs gthf in hydro_overrides.lua; DT, UNTIL passed on;
+#    RESET_ROCK_TOP=273.15: the rock top uniform at that temperature too, no lateral pattern left in the rock)
 # JOB: the job whose newest run directory holds the checkpoint (e.g. 32917); WORKDIR (default work/coarse_rect_gl549_w130,
 # the tiled run; work/coarse_rect_gl549_w130u for the uniform one). Waits up to 5 min for the job to leave the queue (it
 # must have ended, so its last checkpoint is final; this script does NOT scancel). Finds the run's mesh (run.sif Mesh DB)
@@ -49,6 +50,7 @@ mv $W/restart_tmp.npz $W/restart_${T0}.npz
 echo "checkpoint at model time $T0 yr on $MESH -> $W/restart_${T0}.npz"
 if [ -n "$RESET_ROCK_G" ]; then           # a new geothermal flux (W/m^2): the bedrock in equilibrium with it (periodic_test/reset_rock.py)
     python3 periodic_test/reset_rock.py $W/restart_${T0}.npz $W/restart_${T0}_G${RESET_ROCK_G}.npz $RESET_ROCK_G case/parameters.lua \
+      ${RESET_ROCK_TOP:+--top $RESET_ROCK_TOP} \
       2>&1 | grep -v "cannot evaluate" || exit 1
     [ -f $W/restart_${T0}_G${RESET_ROCK_G}.npz ] || exit 1
     grep -q "gthf" $W/hydro_overrides.lua 2>/dev/null || { echo "RESET_ROCK_G set but no gthf in $W/hydro_overrides.lua: not submitting"; exit 1; }
