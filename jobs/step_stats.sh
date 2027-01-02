@@ -13,6 +13,11 @@ N=${2:-20}
 W=${3:-work/coarse_rect_gl549_w130}
 D=$(ls -td $W/runs/*_job${J}_*/ 2>/dev/null | head -1)
 [ -n "$D" ] || { echo "no run directory of job $J in $W/runs"; exit 1; }
+# a run that has only just started (after a remesh or a dt change) has no finished step yet: show the one before it
+if [ "$(grep -c 'MAIN: Time:' ${D}elmer.log 2>/dev/null)" -lt 2 ]; then
+    P=$(ls -td $W/runs/*_job${J}_*/ | sed -n 2p)
+    [ -n "$P" ] && { echo "($(basename $D) has just started: showing the run before it)"; D=$P; }
+fi
 L=${D}elmer.log
 echo "job $J  run $(basename $D)  $(grep 'MAIN: Time:' $L 2>/dev/null | tail -1 | sed 's/MAIN: //')"
 [ -f ${D}hydro_overrides_applied ] && echo "applied: $(tr '\n' ';' < ${D}hydro_overrides_applied)"
